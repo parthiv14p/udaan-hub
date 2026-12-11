@@ -558,6 +558,120 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(dup_res.status_code, 200)
         self.assertIn("Duplicate UTR warning", dup_res.get_json()["message"])
 
+        # Rupee symbol misread as leading '2' (e.g. '26,255' -> 6255 and '26,555' -> 6555)
+        r2_fix = self.client.post(
+            f"/registrations/{rid2}/ocr",
+            json={"ocr_text": "Completed\n26,255\nUTR: 671009445980"},
+            headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf},
+        )
+        self.assertEqual(r2_fix.get_json()["row"]["ocr_amount"], 6255)
+        self.assertIn("6,255", r2_fix.get_json()["message"])
+
+        r1_fix = self.client.post(
+            f"/registrations/{rid1}/ocr",
+            json={"ocr_text": "Completed\n26,555\nUTR: 998877665544"},
+            headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf},
+        )
+        self.assertTrue(r1_fix.get_json()["ok"])
+        self.assertEqual(r1_fix.get_json()["row"]["ocr_amount"], 6555)
+
+    def test_duplicate_slab_url_guard_webhook_and_og_gang_import(self) -> None:
+        csrf = self._login()
+
+        # 1. Saving the exact same Apps Script URL on Slab 1 and Slab 2 must be blocked
+        dup_save = self.client.post(
+            "/google-sync",
+            data={
+                "_csrf": csrf,
+                "url_slab_1": "https://script.google.com/macros/s/shared/exec",
+                "token_slab_1": "tok123",
+                "url_slab_2": "https://script.google.com/macros/s/shared/exec",
+                "token_slab_2": "tok123",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(dup_save.status_code, 200)
+        self.assertIn("cannot reuse the same Apps Script URL", dup_save.get_data(as_text=True))
+
+        # 2. Save valid Slab 1 connection and verify /api/google-webhook instant push
+        self.client.post(
+            "/google-sync",
+            data={
+                "_csrf": csrf,
+                "url_slab_1": "https://script.google.com/macros/s/slab1/exec",
+                "token_slab_1": "tok-live",
+            },
+            follow_redirects=True,
+        )
+
+        # Unauthorized webhook token returns 401
+        bad_wh = self.client.post("/api/google-webhook", json={"token": "wrong"})
+        self.assertEqual(bad_wh.status_code, 401)
+
+        class FakeWebhookSheet:
+            ok = True
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return {
+                    "ok": True,
+                    "headers": ["Timestamp", "Email", "Full Name", "Mobile Number"],
+                    "rows": [
+                        {"rowNumber": 2, "values": ["11/12/2026 15:00:00", "wh@example.com", "Webhook User", "9777766666"]}
+                    ],
+                }
+
+        with patch("udaan_hub.services.requests.get", return_value=FakeWebhookSheet()):
+            good_wh = self.client.post("/api/google-webhook", json={"token": "tok-live"})
+            self.assertEqual(good_wh.status_code, 200)
+            self.assertEqual(good_wh.get_json()["imported"], 1)
+
+        # 3. Close OG Gang slab, then bulk-import historical OG Gang registrations + payments via CSV
+        self.client.post(
+            "/slabs",
+            data={"_csrf": csrf, "slab_id": "1", "price": "6255"},
+            follow_redirects=True,
+        )
+        imp_page = self.client.get("/registrations/import")
+        self.assertEqual(imp_page.status_code, 200)
+
+        tsv_data = (
+            "Full Name\tMobile Number\tEmail\tHome Club\tPayment Status\tUTR\n"
+            "OG Member One\t9666655555\tog1@example.com\tRC Jodhpur\tPaid\t671009445981\n"
+            "OG Member Two\t9555544444\tog2@example.com\tRC Bikaner\tPending\t\n"
+        )
+        imp_res = self.client.post(
+            "/registrations/import",
+            data={
+                "_csrf": csrf,
+                "default_slab_id": "1",
+                "force_slab": "on",
+                "payment_mode": "csv",
+                "csv_text": tsv_data,
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(imp_res.status_code, 200)
+        html = imp_res.get_data(as_text=True)
+        self.assertIn("2 registration(s) added", html)
+        self.assertIn("OG Member One", html)
+
+        # Re-importing the exact same data skips both duplicates cleanly
+        imp_dup = self.client.post(
+            "/registrations/import",
+            data={
+                "_csrf": csrf,
+                "default_slab_id": "1",
+                "force_slab": "on",
+                "payment_mode": "csv",
+                "csv_text": tsv_data,
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("0 registration(s) added, 2 duplicate", imp_dup.get_data(as_text=True))
+
 
 if __name__ == "__main__":
     unittest.main()

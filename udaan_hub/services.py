@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import csv
 import io
 import ipaddress
 import mimetypes
@@ -194,10 +195,10 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
                 SELECT 1 FROM registrations
                 WHERE source_key = ?
                    OR source_key = ?
-                   OR (source_key LIKE ? AND created_at = ? AND phone = ?)
+                   OR (source_key LIKE 'google:%' AND created_at = ? AND phone = ?)
                 LIMIT 1
                 """,
-                (source_key_value, legacy_source_key, f"google:{source_key}:%", raw_ts, phone),
+                (source_key_value, legacy_source_key, raw_ts, phone),
             ).fetchone()
             deleted = con.execute(
                 "SELECT 1 FROM deleted_sources WHERE key = ? OR key = ? LIMIT 1",
@@ -245,8 +246,17 @@ def sync_google_sheets(notify: bool = True) -> tuple[int, int]:
     total_imported = 0
     total_skipped = 0
     errors: list[str] = []
+    seen_endpoints: dict[tuple[str, str], str] = {}
 
     for source_key, slab_name, script_url, token in sources:
+        endpoint_sig = (script_url.rstrip("/"), token)
+        if endpoint_sig in seen_endpoints:
+            first_slab = seen_endpoints[endpoint_sig]
+            errors.append(
+                f"{slab_name}: shares the exact same Apps Script URL as {first_slab} (skipped to prevent duplicate TBD entries — clear {slab_name} in Google Sync)"
+            )
+            continue
+        seen_endpoints[endpoint_sig] = slab_name
         try:
             imported, skipped = sync_one_google_sheet(source_key, slab_name, script_url, token)
             total_imported += imported
@@ -461,25 +471,52 @@ def apply_ocr_text(rid: int, text: str) -> dict[str, Any]:
     """Parse amount and 12-digit UTR from OCR text and persist results."""
     with db_conn() as con:
         row = con.execute("SELECT * FROM registrations WHERE id = ?", (rid,)).fetchone()
+        slab_prices = {
+            int(s["price"])
+            for s in con.execute("SELECT price FROM slabs WHERE price IS NOT NULL").fetchall()
+        }
     if not row:
         raise LookupError("Registration not found.")
+
+    expected = row["amount"]
+    known_prices = set(slab_prices)
+    if expected is not None:
+        known_prices.add(int(expected))
 
     raw_matches = re.findall(
         r"(?:₹|INR|Rs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d{1,2},\d{3}(?:\.\d{2})?)\b",
         text,
         re.I,
     )
-    candidates: set[int] = set()
+    prefixed_candidates: set[int] = set()
+    unprefixed_candidates: set[int] = set()
     for a, b in raw_matches:
         val_str = (a or b).replace(",", "")
         try:
             val = int(float(val_str))
-            if val > 0:
-                candidates.add(val)
+            if val <= 0:
+                continue
+            if a:
+                prefixed_candidates.add(val)
+            else:
+                unprefixed_candidates.add(val)
         except ValueError:
             pass
 
-    expected = row["amount"]
+    # Tesseract frequently misreads the Indian Rupee glyph '₹' as '2' or '7' before comma-formatted amounts
+    # (e.g. '₹6,255' -> '26,255' or '₹6,555' -> '26,555'). Correct this when suffix matches a known slab price.
+    corrected_unprefixed: set[int] = set()
+    for val in unprefixed_candidates:
+        s = str(val)
+        if val not in known_prices and len(s) >= 5 and s[0] in ("2", "7"):
+            stripped = int(s[1:])
+            if stripped in known_prices:
+                corrected_unprefixed.add(stripped)
+                continue
+        corrected_unprefixed.add(val)
+
+    candidates = prefixed_candidates | corrected_unprefixed
+
     if not candidates and expected:
         plain_nums = {
             int(float(n.replace(",", "")))
@@ -487,6 +524,12 @@ def apply_ocr_text(rid: int, text: str) -> dict[str, Any]:
         }
         if expected in plain_nums:
             candidates.add(expected)
+        else:
+            for n in plain_nums:
+                s = str(n)
+                if len(s) >= 5 and s[0] in ("2", "7") and int(s[1:]) == expected:
+                    candidates.add(expected)
+                    break
 
     detected: int | None = None
     if expected and expected in candidates:
@@ -494,9 +537,14 @@ def apply_ocr_text(rid: int, text: str) -> dict[str, Any]:
     elif len(candidates) == 1:
         detected = next(iter(candidates))
     elif candidates:
-        plausible = [c for c in candidates if 500 <= c <= 200000]
-        if len(plausible) == 1:
-            detected = plausible[0]
+        # Prefer known slab prices if one matches cleanly, else plausible registration fees (>= 500)
+        slab_hits = [c for c in candidates if c in known_prices]
+        if len(slab_hits) == 1:
+            detected = slab_hits[0]
+        else:
+            plausible = [c for c in candidates if 500 <= c <= 200000]
+            if len(plausible) == 1:
+                detected = plausible[0]
 
     phone_digits_12 = normalize_phone_digits(row["phone"] or "")
     m = re.search(
@@ -1084,3 +1132,153 @@ def restore_backup_zip_file(zip_file: Any) -> None:
                                 """,
                                 (safe_name, ctype, item.read_bytes(), datetime.now().isoformat(timespec="seconds")),
                             )
+
+
+def find_sources_for_token(token: str) -> list[tuple[str, str, str, str]]:
+    clean = (token or "").strip()
+    if not clean:
+        return []
+    return [src for src in configured_sources() if secrets.compare_digest(src[3], clean)]
+
+
+def _parse_amount_cell(raw: str, fallback: int | None) -> int | None:
+    cleaned = re.sub(r"(?:₹|INR|Rs\.?|,|\s)", "", raw or "", flags=re.I)
+    if not cleaned:
+        return fallback
+    try:
+        val = int(float(cleaned))
+        return val if val >= 0 else fallback
+    except ValueError:
+        return fallback
+
+
+def _parse_payment_status_cell(raw: str, mode: str) -> str:
+    if mode == "paid":
+        return "Paid"
+    if mode == "pending":
+        return "Pending"
+    val = (raw or "").strip().lower()
+    if val in {"paid", "yes", "y", "verified", "approved", "completed", "complete", "done", "1", "true", "received"}:
+        return "Paid"
+    if val in {"rejected", "failed", "declined", "cancelled", "canceled"}:
+        return "Rejected"
+    return "Pending"
+
+
+def import_registrations_csv(
+    csv_text: str,
+    default_slab_id: int | None = None,
+    force_slab: bool = False,
+    payment_mode: str = "csv",
+) -> tuple[int, int]:
+    """Import historical or external CSV/TSV registrations (including closed slabs like OG Gang)."""
+    text = (csv_text or "").lstrip("\ufeff").strip()
+    if not text:
+        raise ValueError("Please upload a CSV file or paste rows to import.")
+
+    first_line = text.splitlines()[0]
+    delimiter = "\t" if ("\t" in first_line and first_line.count("\t") >= first_line.count(",")) else ","
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    rows = [r for r in reader if any(str(c).strip() for c in r)]
+    if len(rows) < 2:
+        raise ValueError("CSV must contain a header row and at least one data row.")
+
+    headers = [str(h or "").strip() for h in rows[0]]
+    imported = 0
+    skipped = 0
+
+    with db_conn() as con:
+        slabs = con.execute("SELECT * FROM slabs ORDER BY id").fetchall()
+        slabs_by_id = {int(s["id"]): s for s in slabs}
+        slabs_by_name = {str(s["name"]).strip().lower(): s for s in slabs}
+        fallback_slab = slabs_by_id.get(default_slab_id) if default_slab_id else (slabs[0] if slabs else None)
+        if not fallback_slab:
+            raise ValueError("No registration slabs found.")
+
+        existing_keys: set[tuple[str, int]] = set()
+        for er in con.execute("SELECT phone, slab_id FROM registrations").fetchall():
+            norm = normalize_phone_digits(er["phone"])
+            if norm:
+                existing_keys.add((norm, int(er["slab_id"])))
+
+        for values in rows[1:]:
+            name = pick_cell(headers, values, "full name", "participant name", "name")
+            phone = pick_cell(headers, values, "mobile number", "phone number", "phone", "contact number", "whatsapp")
+            if not name or not phone:
+                skipped += 1
+                continue
+
+            email = pick_cell(headers, values, "email address", "email", "e-mail")
+            slab_cell = pick_cell(headers, values, "slab type", "slab", "category", "tier")
+            chosen_slab = fallback_slab
+            if not force_slab and slab_cell:
+                matched = slabs_by_name.get(slab_cell.strip().lower())
+                if matched:
+                    chosen_slab = matched
+
+            slab_id = int(chosen_slab["id"])
+            norm_phone = normalize_phone_digits(phone)
+            if norm_phone and (norm_phone, slab_id) in existing_keys:
+                skipped += 1
+                continue
+
+            amount_raw = pick_cell(headers, values, "amount inr", "amount", "fee", "paid amount")
+            amount = _parse_amount_cell(amount_raw, chosen_slab["price"])
+            status_raw = pick_cell(headers, values, "payment status", "status", "paid")
+            payment_status = _parse_payment_status_cell(status_raw, payment_mode)
+
+            home_club = pick_cell(headers, values, "home club", "club")
+            zone = pick_cell(headers, values, "zone")
+            food = pick_cell(headers, values, "food preference", "food")
+            payment_method = pick_cell(headers, values, "payment method", "mode of payment")
+            room = pick_cell(headers, values, "room", "cottage")
+            transport = pick_cell(headers, values, "transport", "bus", "pickup")
+            notes = pick_cell(headers, values, "notes", "note", "remarks")
+            utr = pick_cell(headers, values, "utr", "reference", "transaction id", "ref")
+            payment_url = pick_cell(headers, values, "payment screenshot", "payment proof")
+            id_url = pick_cell(headers, values, "id proof", "identity proof")
+            created_at = pick_cell(headers, values, "timestamp", "created at", "date") or datetime.now().isoformat(timespec="seconds")
+
+            con.execute(
+                """
+                INSERT INTO registrations (
+                    name, email, phone, slab_id, amount, payment_status,
+                    payment_file_url, id_file_url, home_club, zone, food,
+                    payment_method, room, transport, notes, ocr_reference,
+                    source_key, qr_token, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    name,
+                    email,
+                    phone,
+                    slab_id,
+                    amount,
+                    payment_status,
+                    payment_url,
+                    id_url,
+                    home_club,
+                    zone,
+                    food,
+                    payment_method,
+                    room,
+                    transport,
+                    notes,
+                    utr or None,
+                    f"csv:{slab_id}:{norm_phone or secrets.token_hex(4)}:{secrets.token_hex(4)}",
+                    secrets.token_urlsafe(20),
+                    created_at,
+                ),
+            )
+            if norm_phone:
+                existing_keys.add((norm_phone, slab_id))
+            imported += 1
+
+    if imported:
+        publish_event(
+            "registration_imported",
+            f"Imported {imported} registration(s) via CSV/Sheet.",
+            scope="all",
+            extra={"imported": imported},
+        )
+    return imported, skipped

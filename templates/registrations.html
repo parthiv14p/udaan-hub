@@ -12,6 +12,7 @@
       <input type="hidden" name="_csrf" value="{{ csrf }}">
       <button class="btn">↻ Sync Forms</button>
     </form>
+    <a class="btn" href="{{ url_for('main.import_registrations') }}">⇪ Import CSV / Sheet</a>
     <a class="btn primary" href="{{ url_for('main.registration_form') }}">＋ Add registration</a>
   </div>
 </div>

@@ -35,8 +35,8 @@ _SYNC_LOCK = threading.Lock()
 
 
 def _background_google_sync() -> None:
-    # Run initial check shortly after boot, then every 60s while app stays open.
-    time.sleep(8)
+    # Run initial check shortly after boot, then every 20s while app stays open.
+    time.sleep(5)
     while True:
         try:
             if configured_sources():
@@ -45,7 +45,7 @@ def _background_google_sync() -> None:
                     print(f"[UDAAN HUB] Auto-sync imported {imported} new Google Form response(s).")
         except Exception as exc:
             print(f"[UDAAN HUB] Google auto-sync warning: {exc}")
-        time.sleep(60)
+        time.sleep(20)
 
 
 def start_background_sync() -> None:

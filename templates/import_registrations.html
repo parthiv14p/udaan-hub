@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Import Registrations — UDAAN HUB{% endblock %}
+{% block heading %}Import CSV or Sheet data{% endblock %}
+{% block live_attrs %}data-no-auto-refresh="1"{% endblock %}
+{% block content %}
+<div class="notice-banner">
+  <div>
+    <strong>Import historical registrations (like OG Gang) &amp; prior payments in one click.</strong>
+    Works even when a slab is marked <em>Closed</em> for new registrations. Duplicate phone numbers in the same slab are skipped automatically.
+  </div>
+</div>
+
+<div class="card" style="max-width:860px">
+  <form method="post" enctype="multipart/form-data" style="display:grid;gap:16px">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+
+    <div class="form-grid">
+      <div class="field">
+        <label for="imp-slab">Default / Target Slab *</label>
+        <select id="imp-slab" name="default_slab_id" required>
+          {% for s in slabs %}
+            <option value="{{ s.id }}">
+              {{ s.name }} — {{ s.price|inr }}{% if not s.is_open %} (Closed){% endif %}
+            </option>
+          {% endfor %}
+        </select>
+        <label class="check-row" style="margin-top:4px;font-size:12.5px">
+          <input type="checkbox" name="force_slab" checked>
+          Assign all imported rows to this slab (ignore CSV Slab column)
+        </label>
+      </div>
+
+      <div class="field">
+        <label for="imp-status">Payment Status for Imported Rows</label>
+        <select id="imp-status" name="payment_mode">
+          <option value="csv">Read from CSV column (Paid / Pending) — default Pending</option>
+          <option value="paid">Mark ALL imported rows as Paid (Verified)</option>
+          <option value="pending">Mark ALL imported rows as Pending review</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="imp-file">Option A: Upload CSV file (exported from Excel or Google Sheets)</label>
+      <input id="imp-file" type="file" name="csv_file" accept=".csv,.tsv,.txt">
+    </div>
+
+    <div class="field">
+      <label for="imp-text">Option B: Or paste rows directly from Excel / Google Sheets (with header row)</label>
+      <textarea id="imp-text" name="csv_text" rows="8" placeholder="Full Name, Mobile Number, Email, Home Club, Zone, Food, Payment Status, UTR&#10;Rohan Sharma, 9876543210, rohan@example.com, RC Jaipur, Zone 1, Veg, Paid, 671009445980"></textarea>
+    </div>
+
+    <p class="card-subtitle" style="margin:0">
+      Recognized columns: <code>Full Name</code>, <code>Mobile Number</code>, <code>Email</code>, <code>Slab</code>, <code>Amount</code>, <code>Payment Status</code>, <code>Home Club</code>, <code>Zone</code>, <code>Food</code>, <code>Room</code>, <code>Transport</code>, <code>UTR</code>, <code>Payment Screenshot</code>, <code>ID Proof</code>.
+    </p>
+
+    <div class="actions-row">
+      <button class="btn primary">Import registrations</button>
+      <a class="btn" href="{{ url_for('main.registrations') }}">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

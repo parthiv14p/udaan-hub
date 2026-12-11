@@ -40,9 +40,11 @@ from .db import db_conn, delete_setting, get_setting, init_db, set_setting
 from .realtime import broker, publish_event
 from .services import (
     export_backup_zip_bytes,
+    find_sources_for_token,
     get_lan_urls,
     get_public_base_url,
     get_uploaded_file,
+    import_registrations_csv,
     legacy_connection_info,
     normalize_phone_digits,
     restore_backup_zip_file,
@@ -51,6 +53,7 @@ from .services import (
     send_payment_confirmation,
     source_config,
     sync_google_sheets,
+    sync_one_google_sheet,
     tunnel_manager,
 )
 
@@ -86,6 +89,9 @@ def login_required(fn):
 @bp.before_app_request
 def protect_mutations():
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        # Apps Script webhook authenticates via its own private ACCESS_TOKEN instead of browser session CSRF.
+        if request.path == "/api/google-webhook":
+            return
         sent = request.form.get("_csrf", "") or request.headers.get("X-CSRF-Token", "")
         if not sent and request.is_json:
             body = request.get_json(silent=True) or {}
@@ -294,6 +300,46 @@ def registrations():
         q=q,
         status_filter=status_filter,
     )
+
+
+@bp.route("/registrations/import", methods=["GET", "POST"])
+@login_required
+def import_registrations():
+    with db_conn() as con:
+        slabs = con.execute("SELECT * FROM slabs ORDER BY id").fetchall()
+
+    if request.method == "POST":
+        default_slab_id = request.form.get("default_slab_id", type=int)
+        force_slab = request.form.get("force_slab") == "on"
+        payment_mode = request.form.get("payment_mode", "csv").strip()
+        if payment_mode not in {"csv", "paid", "pending"}:
+            payment_mode = "csv"
+
+        csv_text = request.form.get("csv_text", "")
+        uploaded = request.files.get("csv_file")
+        if uploaded and getattr(uploaded, "filename", ""):
+            raw = uploaded.read()
+            try:
+                csv_text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                csv_text = raw.decode("latin-1", errors="replace")
+
+        try:
+            imported, skipped = import_registrations_csv(
+                csv_text=csv_text,
+                default_slab_id=default_slab_id,
+                force_slab=force_slab,
+                payment_mode=payment_mode,
+            )
+            flash(
+                f"Import complete: {imported} registration(s) added, {skipped} duplicate or blank row(s) skipped.",
+                "success",
+            )
+            return redirect(url_for("main.registrations"))
+        except Exception as exc:
+            flash(f"Import failed: {exc}", "error")
+
+    return render_template("import_registrations.html", slabs=slabs)
 
 
 @bp.route("/registrations/new", methods=["GET", "POST"])
@@ -903,20 +949,32 @@ def google_sync():
             flash("Legacy connection notice dismissed.", "success")
             return redirect(url_for("main.google_sync"))
 
+        planned: list[tuple[str, str, str, str]] = []
+        seen_urls: dict[str, str] = {}
         for source_key, slab_name in SLAB_SOURCES:
             url = request.form.get(f"url_{source_key}", "").strip()
             token_value = request.form.get(f"token_{source_key}", "").strip()
             _, existing_token = source_config(source_key)
             if url:
-                set_setting(f"google_source_{source_key}_url", url)
-                if token_value:
-                    set_setting(f"google_source_{source_key}_token", token_value)
-                elif not existing_token:
+                norm_url = url.rstrip("/")
+                if norm_url in seen_urls:
+                    flash(
+                        f"{slab_name} cannot reuse the same Apps Script URL as {seen_urls[norm_url]}. "
+                        "Use a separate Google Form/Sheet per slab or leave unused slabs blank.",
+                        "error",
+                    )
+                    return redirect(url_for("main.google_sync"))
+                seen_urls[norm_url] = slab_name
+                if not token_value and not existing_token:
                     flash(f"Please enter the access token for {slab_name}.", "error")
                     return redirect(url_for("main.google_sync"))
+                planned.append((source_key, slab_name, url, token_value or existing_token))
             else:
-                set_setting(f"google_source_{source_key}_url", "")
-                set_setting(f"google_source_{source_key}_token", "")
+                planned.append((source_key, slab_name, "", ""))
+
+        for source_key, _, url, token_value in planned:
+            set_setting(f"google_source_{source_key}_url", url)
+            set_setting(f"google_source_{source_key}_token", token_value)
 
         flash("Google Form connections saved.", "success")
         return redirect(url_for("main.google_sync"))
@@ -960,6 +1018,35 @@ def google_sync_run():
             return jsonify({"ok": False, "error": msg}), 400
         flash(msg, "error")
     return redirect(request.referrer or url_for("main.google_sync"))
+
+
+@bp.post("/api/google-webhook")
+def google_webhook():
+    """Instant webhook called by Google Apps Script onFormSubmit trigger."""
+    body = request.get_json(silent=True) or {}
+    token = str(body.get("token") or request.form.get("token") or "").strip()
+    matches = find_sources_for_token(token)
+    if not matches:
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
+
+    total_imported = 0
+    total_skipped = 0
+    for source_key, slab_name, script_url, src_token in matches:
+        try:
+            imp, skp = sync_one_google_sheet(source_key, slab_name, script_url, src_token)
+            total_imported += imp
+            total_skipped += skp
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 500
+
+    if total_imported > 0:
+        publish_event(
+            "registration_imported",
+            f"Google Form received {total_imported} new submission(s).",
+            scope="all",
+            extra={"imported": total_imported},
+        )
+    return jsonify({"ok": True, "imported": total_imported, "skipped": total_skipped})
 
 
 @bp.get("/reports.csv")

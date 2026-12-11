@@ -11,6 +11,27 @@
 
 const ACCESS_TOKEN = "REPLACE_WITH_A_LONG_RANDOM_SECRET";
 const RESPONSE_SHEET_NAME = ""; // Leave blank to use the first sheet, or enter e.g. "Form Responses 1".
+// Optional: paste https://YOUR-RENDER-URL/api/google-webhook and add an "On form submit" trigger for instant (<1s) sync.
+const HUB_WEBHOOK_URL = "";
+
+
+/**
+ * Optional Apps Script installable trigger: Triggers > Add Trigger > onFormSubmit > From spreadsheet > On form submit.
+ * Instantly notifies UDAAN HUB when a new Google Form response arrives.
+ */
+function onFormSubmit() {
+  if (!HUB_WEBHOOK_URL) return;
+  try {
+    UrlFetchApp.fetch(HUB_WEBHOOK_URL, {
+      method: "post",
+      contentType: "application/json",
+      payload: JSON.stringify({token: ACCESS_TOKEN}),
+      muteHttpExceptions: true
+    });
+  } catch (err) {
+    Logger.log("Webhook notify warning: " + err);
+  }
+}
 
 
 /**

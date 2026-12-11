@@ -69,7 +69,7 @@
     <div class="card-header">
       <div>
         <h3 class="card-title">Live synchronization</h3>
-        <p class="card-subtitle">Background auto-sync runs every 60 seconds while the Desktop/Server app is running.</p>
+        <p class="card-subtitle">Background auto-sync checks connected forms every 20 seconds while running.</p>
       </div>
     </div>
     {% if last_sync_message %}
@@ -85,8 +85,11 @@
 
   <div class="card">
     <h3 class="card-title" style="margin-bottom:8px">Apps Script bridge setup</h3>
+    <p class="card-subtitle" style="margin-bottom:10px">
+      In each response Google Sheet: <strong>Extensions → Apps Script</strong>, paste <code>google_apps_script.gs</code>, set a private <code>ACCESS_TOKEN</code>, run <code>authorizeServices</code>, and deploy as Web App (Execute as: Me, Access: Anyone). Do <strong>not</strong> reuse the same Web App URL across multiple slab cards.
+    </p>
     <p class="card-subtitle" style="margin-bottom:14px">
-      In each response Google Sheet: <strong>Extensions → Apps Script</strong>, paste <code>google_apps_script.gs</code>, set a private <code>ACCESS_TOKEN</code>, run <code>authorizeServices</code>, and deploy as Web App (Execute as: Me, Access: Anyone). Updating existing scripts with the latest version also enables automatic Drive screenshot previews and OCR.
+      For instant (&lt;1s) push on form submit, set <code>HUB_WEBHOOK_URL</code> to <code class="mono">{{ public_url }}/api/google-webhook</code> and add an <em>On form submit</em> trigger for <code>onFormSubmit</code>.
     </p>
     <a class="btn" href="{{ url_for('static', filename='google_apps_script.gs') }}" download="google_apps_script.gs">Download google_apps_script.gs</a>
   </div>
