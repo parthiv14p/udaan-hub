@@ -278,6 +278,80 @@
     }, delayMs);
   }
 
+  // ---------- In-Browser OCR Fallback (when server Tesseract binary is absent) ----------
+  let tesseractPromise = null;
+  function loadTesseractJs() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    if (!tesseractPromise) {
+      tesseractPromise = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+        s.onload = () => (window.Tesseract ? resolve(window.Tesseract) : reject(new Error("Tesseract.js failed")));
+        s.onerror = () => reject(new Error("Could not load Tesseract.js from CDN"));
+        document.head.appendChild(s);
+      });
+    }
+    return tesseractPromise;
+  }
+
+  async function preprocessImageForOcr(imageUrl) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    await new Promise((res, rej) => {
+      img.onload = res;
+      img.onerror = rej;
+      img.src = imageUrl;
+    });
+    const scale = img.width < 1100 ? Math.min(3, 1400 / Math.max(1, img.width)) : 1;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const d = imgData.data;
+    let sumLuma = 0;
+    for (let i = 0; i < d.length; i += 16) {
+      sumLuma += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    }
+    const avgLuma = sumLuma / Math.max(1, d.length / 16);
+    const invert = avgLuma < 120;
+    for (let i = 0; i < d.length; i += 4) {
+      let g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      if (invert) g = 255 - g;
+      d[i] = d[i + 1] = d[i + 2] = g;
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return canvas;
+  }
+
+  async function runBrowserOcr(imageUrl, postOcrUrl, submitBtn) {
+    try {
+      if (submitBtn) submitBtn.textContent = "Reading OCR…";
+      showToast("Reading screenshot in browser…", "info");
+      const Tesseract = await loadTesseractJs();
+      const source = await preprocessImageForOcr(imageUrl).catch(() => imageUrl);
+      const result = await Tesseract.recognize(source, "eng");
+      const text = result?.data?.text || "";
+
+      const res = await fetch(postOcrUrl, {
+        method: "POST",
+        headers: {
+          "X-Requested-With": "XMLHttpRequest",
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrf,
+        },
+        body: JSON.stringify({ ocr_text: text }),
+      });
+      const data = await res.json().catch(() => ({}));
+      showToast(data.message || "OCR complete.", data.category === "error" ? "error" : "success");
+    } catch (err) {
+      showToast(`Browser OCR unavailable: ${err.message}`, "error");
+    }
+  }
+
   // ---------- AJAX Forms (Instant Zero-Reload Mutations) ----------
   document.addEventListener("submit", async (e) => {
     const form = e.target;
@@ -306,7 +380,7 @@
     const origHtml = submitBtn ? submitBtn.innerHTML : "";
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = "Saving…";
+      submitBtn.textContent = "Working…";
     }
 
     try {
@@ -322,8 +396,13 @@
         body: formData,
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.ok === false) {
+      if (data.fallback === "browser_ocr" && data.image_url) {
+        await runBrowserOcr(data.image_url, form.dataset.ocrUrl || form.action, submitBtn);
+        await refreshLiveBadges();
+        await softRefreshView();
+      } else if (!res.ok || data.ok === false) {
         showToast(data.error || data.message || "Action could not be completed.", "error");
+        await softRefreshView();
       } else {
         showToast(data.message || "Saved.", data.category === "error" ? "error" : "success");
         await refreshLiveBadges();

@@ -466,6 +466,98 @@ class UdaanHubTestCase(unittest.TestCase):
                 self.assertIsNotNone(gun_app)
                 mock_sync.assert_called_once()
 
+    def test_ocr_drive_fetch_browser_fallback_and_inline_upload(self) -> None:
+        import base64
+
+        csrf = self._login()
+        db_mod.set_setting("google_source_slab_1_url", "https://script.google.com/macros/s/fake/exec")
+        db_mod.set_setting("google_source_slab_1_token", "secret123")
+
+        self.assertEqual(
+            svc_mod.extract_drive_file_id("https://drive.google.com/open?id=1XrYSZQpMn8SiAy581xlbIzeV45E-ROxO"),
+            "1XrYSZQpMn8SiAy581xlbIzeV45E-ROxO",
+        )
+        self.assertEqual(
+            svc_mod.extract_drive_file_id("https://drive.google.com/file/d/1AbCDefGhIjKlMnOpQrStUv/view?usp=sharing"),
+            "1AbCDefGhIjKlMnOpQrStUv",
+        )
+
+        with db_mod.db_conn() as con:
+            r1 = con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, payment_file_url, qr_token, created_at)
+                VALUES ('Drive Payer', 'dp@example.com', '9876543210', 2, 6555, 'Pending',
+                        'https://drive.google.com/open?id=1XrYSZQpMn8SiAy581xlbIzeV45E-ROxO', 'tok-dp1', '2026-12-11T12:00:00')
+                RETURNING id
+                """
+            ).fetchone()
+            rid1 = r1["id"]
+            r2 = con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, qr_token, created_at)
+                VALUES ('Second Payer', 'sp@example.com', '9888877777', 2, 6555, 'Pending', 'tok-dp2', '2026-12-11T12:05:00')
+                RETURNING id
+                """
+            ).fetchone()
+            rid2 = r2["id"]
+
+        fake_png_bytes = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+            b"\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+
+        class FakeFetchResp:
+            ok = True
+
+            def json(self) -> dict:
+                return {
+                    "ok": True,
+                    "name": "proof.png",
+                    "mimeType": "image/png",
+                    "base64": base64.b64encode(fake_png_bytes).decode(),
+                }
+
+        # Drive fetch + browser OCR fallback when server tesseract binary is absent
+        with patch("udaan_hub.services.requests.post", return_value=FakeFetchResp()):
+            with patch("udaan_hub.services._find_tesseract_cmd", return_value=None):
+                ocr_res = self.client.post(
+                    f"/registrations/{rid1}/ocr",
+                    headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf},
+                )
+                self.assertEqual(ocr_res.status_code, 200)
+                payload = ocr_res.get_json()
+                self.assertEqual(payload["fallback"], "browser_ocr")
+                self.assertTrue(payload["image_url"].startswith("/uploads/"))
+
+        # Phone number 919876543210 must not be mistaken for a UTR; real UTR & amount parse cleanly
+        parse_res = self.client.post(
+            f"/registrations/{rid1}/ocr",
+            json={"ocr_text": "Phone 919876543210\nPaid ₹6,555 successfully\nUPI Ref ID: 432198765432"},
+            headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf},
+        )
+        self.assertEqual(parse_res.status_code, 200)
+        parsed = parse_res.get_json()
+        self.assertTrue(parsed["ok"])
+        self.assertEqual(parsed["row"]["ocr_amount"], 6555)
+        self.assertEqual(parsed["row"]["ocr_reference"], "432198765432")
+
+        # Inline upload on second registration + duplicate UTR detection
+        up_res = self.client.post(
+            f"/registrations/{rid2}/upload-proof",
+            data={"_csrf": csrf, "payment_file": (io.BytesIO(fake_png_bytes), "second.png")},
+            headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(up_res.status_code, 200)
+
+        dup_res = self.client.post(
+            f"/registrations/{rid2}/ocr",
+            json={"ocr_text": "₹6,555 UTR 432198765432"},
+            headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf},
+        )
+        self.assertEqual(dup_res.status_code, 200)
+        self.assertIn("Duplicate UTR warning", dup_res.get_json()["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

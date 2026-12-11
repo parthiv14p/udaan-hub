@@ -21,8 +21,10 @@ const RESPONSE_SHEET_NAME = ""; // Leave blank to use the first sheet, or enter 
 function authorizeServices() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const quota = MailApp.getRemainingDailyQuota();
+  const storage = DriveApp.getStorageLimit();
   Logger.log("Authorized spreadsheet: " + ss.getName());
   Logger.log("Available email recipients today: " + quota);
+  Logger.log("Drive authorized (storage limit bytes): " + storage);
 }
 
 function doGet(e) {
@@ -53,6 +55,24 @@ function doPost(e) {
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     if (body.token !== ACCESS_TOKEN) return json_({ok: false, error: "Unauthorized"});
+
+    if (body.action === "fetch_file") {
+      const fileId = String(body.fileId || "").trim();
+      if (!fileId) return json_({ok: false, error: "Missing fileId"});
+      const file = DriveApp.getFileById(fileId);
+      const blob = file.getBlob();
+      const bytes = blob.getBytes();
+      if (bytes.length > 8 * 1024 * 1024) {
+        return json_({ok: false, error: "Drive file exceeds 8 MB limit"});
+      }
+      return json_({
+        ok: true,
+        name: file.getName(),
+        mimeType: blob.getContentType(),
+        base64: Utilities.base64Encode(bytes)
+      });
+    }
+
     if (body.action !== "send_confirmation") {
       return json_({ok: false, error: "Unsupported action"});
     }

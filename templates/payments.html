@@ -76,7 +76,7 @@
         {% if r.payment_file %}
           <div class="proof-preview-wrap">
             <div>
-              <strong>Local Payment Proof</strong>
+              <strong>Payment Proof</strong>
               <span class="sub-text">Click thumbnail to inspect full-size proof before approving.</span>
             </div>
             {% if r.payment_file.endswith('.pdf') %}
@@ -87,15 +87,27 @@
           </div>
         {% elif r.payment_file_url %}
           <div class="proof-preview-wrap">
-            <div>
+            <div style="flex:1;min-width:220px">
               <strong>Google Drive Payment Screenshot</strong>
-              <span class="sub-text">Hosted in Drive. Open in Drive, or upload a local copy via Edit to run OCR.</span>
+              <span class="sub-text">Click <strong>Run OCR</strong> to auto-fetch from Drive, or upload a screenshot copy directly.</span>
+              <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:220px">
+                <button class="btn small">Upload &amp; Run OCR</button>
+              </form>
             </div>
             <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Open Drive proof ↗</a>
           </div>
         {% else %}
           <div class="proof-preview-wrap">
-            <span class="card-subtitle">No payment screenshot attached yet.</span>
+            <div style="flex:1;min-width:220px">
+              <span class="card-subtitle">No payment screenshot attached yet.</span>
+              <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:220px">
+                <button class="btn small">Upload &amp; Run OCR</button>
+              </form>
+            </div>
           </div>
         {% endif %}
 
@@ -106,8 +118,8 @@
           {% elif r.id_file_url %}
             <a class="btn small" href="{{ r.id_file_url }}" target="_blank" rel="noopener">Drive ID proof ↗</a>
           {% endif %}
-          {% if r.payment_file %}
-            <form method="post" action="{{ url_for('main.payment_ocr', rid=r.id) }}" data-ajax>
+          {% if r.payment_file or r.payment_file_url %}
+            <form method="post" action="{{ url_for('main.payment_ocr', rid=r.id) }}" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
               <button class="btn small">✧ Run OCR</button>
             </form>

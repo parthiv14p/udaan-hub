@@ -363,6 +363,7 @@ def registration_form(rid: int | None = None):
             flash(str(exc), "error")
             return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row))
 
+        target_rid = rid
         with db_conn() as con:
             if row:
                 new_amount = row["amount"]
@@ -429,13 +430,23 @@ def registration_form(rid: int | None = None):
                         datetime.now().isoformat(timespec="seconds"),
                     ),
                 ).fetchone()
+                target_rid = int(inserted["id"])
                 publish_event(
                     "registration_created",
                     f"New registration: {name}",
                     scope="all",
-                    extra={"id": int(inserted["id"])},
+                    extra={"id": target_rid},
                 )
                 flash("Registration saved.", "success")
+
+        # Auto-run server OCR when a new local payment screenshot is uploaded and Tesseract is present.
+        if payment_file and target_rid and not payment_file.lower().endswith(".pdf"):
+            try:
+                res = run_payment_ocr(target_rid)
+                if res.get("fallback") is None and res.get("message"):
+                    flash(f"OCR: {res['message']}", res.get("category", "success"))
+            except Exception:
+                pass
 
         return redirect(url_for("main.registrations"))
 
@@ -492,16 +503,52 @@ def payments():
 @bp.post("/registrations/<int:rid>/ocr")
 @login_required
 def payment_ocr(rid: int):
+    ocr_text = request.form.get("ocr_text")
+    if ocr_text is None and request.is_json:
+        ocr_text = (request.get_json(silent=True) or {}).get("ocr_text")
+
     try:
-        status, category = run_payment_ocr(rid)
+        result = run_payment_ocr(rid, ocr_text=ocr_text)
     except LookupError:
         abort(404)
 
     if _is_json_request():
-        with db_conn() as con:
-            row = con.execute("SELECT ocr_amount, ocr_reference, ocr_status FROM registrations WHERE id = ?", (rid,)).fetchone()
-        return jsonify({"ok": category == "success", "message": status, "category": category, "row": dict(row) if row else {}})
-    flash(status, category)
+        return jsonify(result)
+    flash(result["message"], "error" if result.get("category") == "error" else "success")
+    return redirect(url_for("main.payments", selected=rid))
+
+
+@bp.post("/registrations/<int:rid>/upload-proof")
+@login_required
+def payment_upload_proof(rid: int):
+    with db_conn() as con:
+        row = con.execute("SELECT id FROM registrations WHERE id = ?", (rid,)).fetchone()
+    if not row:
+        abort(404)
+
+    try:
+        saved = save_upload(request.files.get("payment_file"))
+    except ValueError as exc:
+        if _is_json_request():
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        flash(str(exc), "error")
+        return redirect(url_for("main.payments", selected=rid))
+
+    if not saved:
+        msg = "Choose an image or PDF proof file to upload."
+        if _is_json_request():
+            return jsonify({"ok": False, "error": msg}), 400
+        flash(msg, "error")
+        return redirect(url_for("main.payments", selected=rid))
+
+    with db_conn() as con:
+        con.execute("UPDATE registrations SET payment_file = ? WHERE id = ?", (saved, rid))
+    publish_event("proof_uploaded", "Payment proof uploaded", scope="payments", extra={"id": rid})
+
+    result = run_payment_ocr(rid)
+    if _is_json_request():
+        return jsonify(result)
+    flash(result["message"], "error" if result.get("category") == "error" else "success")
     return redirect(url_for("main.payments", selected=rid))
 
 

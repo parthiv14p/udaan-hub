@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import io
 import ipaddress
 import mimetypes
@@ -31,22 +32,18 @@ def allowed_file(filename: str) -> bool:
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def save_upload(file: Any) -> str | None:
-    if not file or not getattr(file, "filename", ""):
-        return None
-    if not allowed_file(file.filename):
+def save_upload_bytes(raw_bytes: bytes, ext: str, content_type: str = "") -> str:
+    clean_ext = ext.lower().lstrip(".")
+    if clean_ext not in ALLOWED_EXTENSIONS:
         raise ValueError("Only PNG, JPG, JPEG, WEBP, and PDF files are allowed.")
-
-    raw_bytes = file.read()
     if len(raw_bytes) > 8 * 1024 * 1024:
         raise ValueError("Proof file is too large. Maximum file size is 8 MB.")
 
-    ext = file.filename.rsplit(".", 1)[1].lower()
-    name = secure_filename(f"{uuid.uuid4().hex}.{ext}")
+    name = secure_filename(f"{uuid.uuid4().hex}.{clean_ext}")
     (UPLOAD_DIR / name).write_bytes(raw_bytes)
 
     if is_postgres():
-        ctype = getattr(file, "mimetype", "") or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        ctype = content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
         with db_conn() as con:
             con.execute(
                 """
@@ -57,6 +54,18 @@ def save_upload(file: Any) -> str | None:
                 (name, ctype, raw_bytes, datetime.now().isoformat(timespec="seconds")),
             )
     return name
+
+
+def save_upload(file: Any) -> str | None:
+    if not file or not getattr(file, "filename", ""):
+        return None
+    if not allowed_file(file.filename):
+        raise ValueError("Only PNG, JPG, JPEG, WEBP, and PDF files are allowed.")
+
+    raw_bytes = file.read()
+    ext = file.filename.rsplit(".", 1)[1].lower()
+    ctype = getattr(file, "mimetype", "") or ""
+    return save_upload_bytes(raw_bytes, ext, ctype)
 
 
 def get_uploaded_file(filename: str) -> tuple[bytes, str] | None:
@@ -316,8 +325,238 @@ def send_payment_confirmation(registration_id: int) -> bool:
     return True
 
 
-def run_payment_ocr(rid: int) -> tuple[str, str]:
-    """Run local Tesseract OCR on an uploaded image proof. Returns (status_message, flash_category)."""
+def extract_drive_file_id(url: str) -> str | None:
+    if not url:
+        return None
+    for pat in (
+        r"/file/d/([A-Za-z0-9_-]{10,})",
+        r"[?&]id=([A-Za-z0-9_-]{10,})",
+        r"/d/([A-Za-z0-9_-]{10,})",
+    ):
+        m = re.search(pat, url)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _guess_ext_from_mime_or_name(ctype: str, name: str = "") -> str:
+    low_type = (ctype or "").lower()
+    if "png" in low_type:
+        return "png"
+    if "jpeg" in low_type or "jpg" in low_type:
+        return "jpg"
+    if "webp" in low_type:
+        return "webp"
+    if "pdf" in low_type:
+        return "pdf"
+    if "." in name:
+        cand = name.rsplit(".", 1)[1].lower()
+        if cand in ALLOWED_EXTENSIONS:
+            return cand
+    return "png"
+
+
+def fetch_drive_proof(rid: int) -> str:
+    """Download a Google Drive proof image/PDF locally (and into DB) for inline preview & OCR."""
+    with db_conn() as con:
+        row = con.execute(
+            """
+            SELECT r.id, r.payment_file, r.payment_file_url, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.id = ?
+            """,
+            (rid,),
+        ).fetchone()
+    if not row:
+        raise LookupError("Registration not found.")
+    if row["payment_file"]:
+        return row["payment_file"]
+
+    drive_url = (row["payment_file_url"] or "").strip()
+    file_id = extract_drive_file_id(drive_url)
+    if not file_id:
+        raise ValueError("No valid Google Drive file link or local proof attached.")
+
+    raw_bytes: bytes | None = None
+    ext = "png"
+    ctype = ""
+
+    # 1. Preferred: fetch via connected Apps Script (works on private Form upload folders).
+    sources = sorted(configured_sources(), key=lambda x: not (x[1] == row["slab_name"]))
+    for _, _, script_url, token in sources:
+        try:
+            resp = requests.post(
+                script_url,
+                json={"token": token, "action": "fetch_file", "fileId": file_id},
+                timeout=25,
+            )
+            if resp.ok:
+                data = resp.json()
+                if data.get("ok") and data.get("base64"):
+                    raw_bytes = base64.b64decode(data["base64"])
+                    ctype = str(data.get("mimeType") or "")
+                    ext = _guess_ext_from_mime_or_name(ctype, str(data.get("name") or ""))
+                    break
+        except Exception:
+            continue
+
+    # 2. Fallback: direct public Drive download URL if link sharing is public.
+    if raw_bytes is None:
+        try:
+            dl = requests.get(
+                f"https://drive.google.com/uc?export=download&id={file_id}",
+                timeout=20,
+                allow_redirects=True,
+            )
+            dl_type = (dl.headers.get("Content-Type") or "").lower()
+            if dl.ok and (dl_type.startswith("image/") or "pdf" in dl_type):
+                raw_bytes = dl.content
+                ctype = dl_type
+                ext = _guess_ext_from_mime_or_name(ctype)
+        except Exception:
+            pass
+
+    if not raw_bytes:
+        raise ValueError(
+            "Drive proof is private. Update static/google_apps_script.gs in your Google Sheet's Apps Script "
+            "(run authorizeServices & redeploy), or upload the screenshot directly below."
+        )
+
+    saved_name = save_upload_bytes(raw_bytes, ext, ctype)
+    with db_conn() as con:
+        con.execute("UPDATE registrations SET payment_file = ? WHERE id = ?", (saved_name, rid))
+    publish_event("proof_cached", "Drive payment proof fetched", scope="payments", extra={"id": rid})
+    return saved_name
+
+
+def _find_tesseract_cmd() -> str | None:
+    for candidate in (
+        shutil.which("tesseract"),
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        "/usr/bin/tesseract",
+        "/usr/local/bin/tesseract",
+    ):
+        if candidate and Path(candidate).exists():
+            return str(candidate)
+    return None
+
+
+def _preprocess_ocr_image(img: Any) -> Any:
+    """Normalize dark-mode screenshots and upscale small text for higher OCR accuracy."""
+    from PIL import Image, ImageOps, ImageStat
+
+    gray = ImageOps.grayscale(img.convert("RGB"))
+    if gray.width < 1100:
+        scale = min(3.0, 1400.0 / max(1, gray.width))
+        gray = gray.resize((int(gray.width * scale), int(gray.height * scale)), Image.Resampling.LANCZOS)
+    mean_luma = ImageStat.Stat(gray).mean[0]
+    if mean_luma < 120:
+        gray = ImageOps.invert(gray)
+    return gray
+
+
+def apply_ocr_text(rid: int, text: str) -> dict[str, Any]:
+    """Parse amount and 12-digit UTR from OCR text and persist results."""
+    with db_conn() as con:
+        row = con.execute("SELECT * FROM registrations WHERE id = ?", (rid,)).fetchone()
+    if not row:
+        raise LookupError("Registration not found.")
+
+    raw_matches = re.findall(
+        r"(?:₹|INR|Rs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d{1,2},\d{3}(?:\.\d{2})?)\b",
+        text,
+        re.I,
+    )
+    candidates: set[int] = set()
+    for a, b in raw_matches:
+        val_str = (a or b).replace(",", "")
+        try:
+            val = int(float(val_str))
+            if val > 0:
+                candidates.add(val)
+        except ValueError:
+            pass
+
+    expected = row["amount"]
+    if not candidates and expected:
+        plain_nums = {
+            int(float(n.replace(",", "")))
+            for n in re.findall(r"\b(\d{3,6}(?:\.\d{1,2})?)\b", text)
+        }
+        if expected in plain_nums:
+            candidates.add(expected)
+
+    detected: int | None = None
+    if expected and expected in candidates:
+        detected = expected
+    elif len(candidates) == 1:
+        detected = next(iter(candidates))
+    elif candidates:
+        plausible = [c for c in candidates if 500 <= c <= 200000]
+        if len(plausible) == 1:
+            detected = plausible[0]
+
+    phone_digits_12 = normalize_phone_digits(row["phone"] or "")
+    m = re.search(
+        r"(?:UTR|UPI(?:\s*(?:Ref|Reference|transaction|txn))?(?:\s*(?:ID|No\.?))?|Ref(?:erence)?(?:\s*No\.?)?)\D{0,25}(\d{12})\b",
+        text,
+        re.I,
+    )
+    utr = m.group(1) if m else None
+    if not utr:
+        for cand in re.findall(r"\b(\d{12})\b", text):
+            if cand != phone_digits_12:
+                utr = cand
+                break
+
+    with db_conn() as con:
+        dup = (
+            con.execute(
+                "SELECT id FROM registrations WHERE ocr_reference = ? AND id != ?",
+                (utr, rid),
+            ).fetchone()
+            if utr
+            else None
+        )
+        if dup:
+            status = f"Duplicate UTR warning: matches UDAAN-{dup['id']:04d}"
+        elif detected is not None and expected is not None and detected != expected:
+            status = f"Amount mismatch: read ₹{detected:,} vs ₹{expected:,}"
+        elif detected is not None:
+            status = "Amount read, verify transaction"
+        elif utr:
+            status = "UTR read, verify amount manually"
+        else:
+            status = "Unclear screenshot, verify manually"
+
+        con.execute(
+            "UPDATE registrations SET ocr_amount = ?, ocr_reference = ?, ocr_status = ? WHERE id = ?",
+            (detected, utr, status, rid),
+        )
+
+    publish_event("payment_ocr", status, scope="payments", extra={"id": rid})
+    has_issue = bool(dup or (detected is None and not utr) or (expected and detected is not None and detected != expected))
+    category = "error" if has_issue else "success"
+    return {
+        "ok": not has_issue,
+        "message": status,
+        "category": category,
+        "fallback": None,
+        "row": {
+            "ocr_amount": detected,
+            "ocr_reference": utr,
+            "ocr_status": status,
+        },
+    }
+
+
+def run_payment_ocr(rid: int, ocr_text: str | None = None) -> dict[str, Any]:
+    """Run OCR on local or Drive-hosted proof; signals browser OCR fallback if Tesseract binary is absent."""
+    if ocr_text is not None:
+        return apply_ocr_text(rid, ocr_text)
+
     with db_conn() as con:
         row = con.execute("SELECT * FROM registrations WHERE id = ?", (rid,)).fetchone()
     if not row:
@@ -325,116 +564,74 @@ def run_payment_ocr(rid: int) -> tuple[str, str]:
 
     filename = row["payment_file"]
     if not filename:
-        return (
-            "This screenshot is hosted in Google Drive. Open the Drive proof and upload a local copy to run local OCR.",
-            "error",
-        )
+        if not row["payment_file_url"]:
+            return {
+                "ok": False,
+                "message": "No payment screenshot attached yet. Upload one below to run OCR.",
+                "category": "error",
+                "fallback": None,
+            }
+        try:
+            filename = fetch_drive_proof(rid)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "message": str(exc),
+                "category": "error",
+                "fallback": None,
+            }
+
     if filename.lower().endswith(".pdf"):
-        return ("PDF proof cannot be scanned directly by image OCR; please inspect the PDF manually.", "error")
+        return {
+            "ok": False,
+            "message": "PDF proof cannot be scanned directly by image OCR; please inspect the PDF manually.",
+            "category": "error",
+            "fallback": None,
+        }
+
     loaded = get_uploaded_file(filename)
     if not loaded:
-        return ("Uploaded payment file could not be found.", "error")
+        return {
+            "ok": False,
+            "message": "Uploaded payment file could not be found.",
+            "category": "error",
+            "fallback": None,
+        }
     raw_bytes, _ = loaded
+
+    tesseract_cmd = _find_tesseract_cmd()
+    if not tesseract_cmd:
+        return {
+            "ok": False,
+            "message": "Running in-browser OCR…",
+            "category": "info",
+            "fallback": "browser_ocr",
+            "image_url": f"/uploads/{filename}",
+        }
 
     try:
         from PIL import Image
         import pytesseract
 
-        for candidate in (
-            shutil.which("tesseract"),
-            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-            r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
-        ):
-            if candidate and Path(candidate).exists():
-                pytesseract.pytesseract.tesseract_cmd = str(candidate)
-                break
-
-        text = pytesseract.image_to_string(Image.open(io.BytesIO(raw_bytes)))
-        raw_matches = re.findall(
-            r"(?:₹|INR|Rs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d{1,2},\d{3}(?:\.\d{2})?)\b",
-            text,
-            re.I,
-        )
-        candidates: set[int] = set()
-        for a, b in raw_matches:
-            val_str = (a or b).replace(",", "")
-            try:
-                val = int(float(val_str))
-                if val > 0:
-                    candidates.add(val)
-            except ValueError:
-                pass
-
-        # Fallback: if expected slab amount appears plainly (e.g. Tesseract missed '₹'), detect it.
-        expected = row["amount"]
-        if not candidates and expected:
-            plain_nums = {
-                int(float(n.replace(",", "")))
-                for n in re.findall(r"\b(\d{3,6}(?:\.\d{1,2})?)\b", text)
-            }
-            if expected in plain_nums:
-                candidates.add(expected)
-
-        detected: int | None = None
-        if expected and expected in candidates:
-            detected = expected
-        elif len(candidates) == 1:
-            detected = next(iter(candidates))
-        elif candidates:
-            # Prefer plausible registration fees (>= 500)
-            plausible = [c for c in candidates if 500 <= c <= 200000]
-            if len(plausible) == 1:
-                detected = plausible[0]
-
-        m = re.search(
-            r"(?:UTR|UPI(?:\s*(?:Ref|transaction|txn))?(?:\s*ID)?|Ref(?:erence)?(?:\s*No\.?)?)\D{0,20}(\d{12})",
-            text,
-            re.I,
-        )
-        if not m:
-            m = re.search(r"\b(\d{12})\b", text)
-        utr = m.group(1) if m else None
-
-        with db_conn() as con:
-            dup = (
-                con.execute(
-                    "SELECT id FROM registrations WHERE ocr_reference = ? AND id != ?",
-                    (utr, rid),
-                ).fetchone()
-                if utr
-                else None
-            )
-            if dup:
-                status = f"Duplicate UTR warning: matches UDAAN-{dup['id']:04d}"
-            elif detected is not None and expected is not None and detected != expected:
-                status = f"Amount mismatch: read ₹{detected:,} vs ₹{expected:,}"
-            elif detected is not None:
-                status = "Amount read, verify transaction"
-            else:
-                status = "Unclear screenshot, verify manually"
-
-            con.execute(
-                "UPDATE registrations SET ocr_amount = ?, ocr_reference = ?, ocr_status = ? WHERE id = ?",
-                (detected, utr, status, rid),
-            )
-
-        publish_event("payment_ocr", status, scope="payments", extra={"id": rid})
-        category = "error" if (dup or detected is None or (expected and detected != expected)) else "success"
-        return status, category
-
+        pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
+        img = _preprocess_ocr_image(Image.open(io.BytesIO(raw_bytes)))
+        text = pytesseract.image_to_string(img)
+        return apply_ocr_text(rid, text)
     except ImportError:
-        return (
-            "OCR requires Pillow, pytesseract, and Tesseract-OCR engine installed. Manual review remains available.",
-            "error",
-        )
+        return {
+            "ok": False,
+            "message": "Running in-browser OCR…",
+            "category": "info",
+            "fallback": "browser_ocr",
+            "image_url": f"/uploads/{filename}",
+        }
     except Exception as exc:
-        msg = str(exc)
-        if "tesseract is not installed" in msg.lower() or "not in your path" in msg.lower():
-            return (
-                "Tesseract OCR engine is not installed on this Windows PC. Install Tesseract-OCR to scan screenshots automatically, or verify manually.",
-                "error",
-            )
-        return (f"OCR could not process this file: {exc}", "error")
+        return {
+            "ok": False,
+            "message": f"OCR could not process this file: {exc}",
+            "category": "error",
+            "fallback": None,
+        }
 
 
 def get_lan_ips() -> list[str]:
