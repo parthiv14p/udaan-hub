@@ -47,17 +47,15 @@
     initApexDashboardCharts();
   });
 
-  // ---------- iOS More Sheet ----------
+  // ---------- iOS More Sheet (Delegated so soft-nav preserves handlers) ----------
   const moreSheet = document.getElementById("more-sheet");
-  const openMoreBtn = document.getElementById("open-more-sheet");
-  const closeMoreBtn = document.getElementById("close-more-sheet");
   function toggleSheet(open) {
     if (!moreSheet) return;
     moreSheet.hidden = !open;
   }
-  openMoreBtn?.addEventListener("click", () => toggleSheet(true));
-  closeMoreBtn?.addEventListener("click", () => toggleSheet(false));
-  moreSheet?.addEventListener("click", (e) => {
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#open-more-sheet")) toggleSheet(true);
+    if (e.target.closest("#close-more-sheet")) toggleSheet(false);
     if (e.target === moreSheet) toggleSheet(false);
   });
 
@@ -952,6 +950,113 @@
     }
   }
 
+  // ---------- Instant Zero-Reload Navigation + Hover Prefetch (Keeps CSS, Charts & SSE Warm) ----------
+  const navPrefetchCache = new Map();
+  let activeNavController = null;
+
+  function isFastNavEligible(link) {
+    if (!link || document.body.dataset.authenticated !== "1") return false;
+    if (link.hasAttribute("download") || link.hasAttribute("data-preview-url")) return false;
+    const target = (link.getAttribute("target") || "").toLowerCase();
+    if (target && target !== "_self") return false;
+    let url;
+    try {
+      url = new URL(link.href, window.location.origin);
+    } catch {
+      return false;
+    }
+    if (url.origin !== window.location.origin) return false;
+    const p = url.pathname;
+    if (
+      p === "/logout" ||
+      p === "/reports.csv" ||
+      p === "/backup.zip" ||
+      p.startsWith("/uploads/") ||
+      p.startsWith("/qr/") ||
+      p.startsWith("/api/")
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  async function fetchPageHtml(url, usePrefetch = true) {
+    if (usePrefetch) {
+      const cached = navPrefetchCache.get(url);
+      if (cached && Date.now() - cached.ts < 4000) {
+        navPrefetchCache.delete(url);
+        return cached.html;
+      }
+    }
+    if (activeNavController) activeNavController.abort();
+    activeNavController = new AbortController();
+    const res = await fetch(url, {
+      headers: { "X-Requested-With": "XMLHttpRequest" },
+      signal: activeNavController.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (res.redirected && res.url.includes("/login")) {
+      window.location.href = res.url;
+      return null;
+    }
+    return await res.text();
+  }
+
+  async function softNavigate(url, pushHistory = true) {
+    try {
+      const html = await fetchPageHtml(url, true);
+      if (!html) return;
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const freshMain = doc.querySelector("main.main-content");
+      if (!freshMain) {
+        window.location.href = url;
+        return;
+      }
+
+      const curMain = document.querySelector("main.main-content");
+      if (curMain) curMain.innerHTML = freshMain.innerHTML;
+
+      const freshTopNav = doc.querySelector(".top-nav");
+      const curTopNav = document.querySelector(".top-nav");
+      if (freshTopNav && curTopNav) curTopNav.innerHTML = freshTopNav.innerHTML;
+
+      const freshMobileNav = doc.querySelector(".mobile-tabbar");
+      const curMobileNav = document.querySelector(".mobile-tabbar");
+      if (freshMobileNav && curMobileNav) curMobileNav.innerHTML = freshMobileNav.innerHTML;
+
+      if (doc.title) document.title = doc.title;
+      if (pushHistory && url !== window.location.href) {
+        history.pushState({ udaanNav: true }, "", url);
+      }
+
+      activeStatusFilter = "";
+      toggleSheet(false);
+      closePreview();
+      restorePaymentPane();
+      applyFilters();
+      initApexDashboardCharts();
+      window.scrollTo({ top: 0, behavior: "auto" });
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      window.location.href = url;
+    }
+  }
+
+  document.addEventListener("pointerenter", (e) => {
+    const link = e.target.closest?.(".top-nav-link, .tab-item, .breakdown-row");
+    if (!link || !isFastNavEligible(link)) return;
+    const href = link.href;
+    if (href === window.location.href) return;
+    const prev = navPrefetchCache.get(href);
+    if (prev && Date.now() - prev.ts < 4000) return;
+    fetch(href, { headers: { "X-Requested-With": "XMLHttpRequest" } })
+      .then((r) => (r.ok ? r.text() : null))
+      .then((html) => {
+        if (html) navPrefetchCache.set(href, { ts: Date.now(), html });
+      })
+      .catch(() => {});
+  }, true);
+
   document.addEventListener("click", (e) => {
     if (e.target.closest("#start-qr-scan")) startCameraScanner();
     if (e.target.closest("#stop-qr-scan")) stopCameraScanner();
@@ -964,6 +1069,20 @@
           () => showToast("Copy failed; select URL manually.", "error")
         );
       }
+      return;
+    }
+
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const navLink = e.target.closest("a[href]");
+    if (navLink && isFastNavEligible(navLink)) {
+      e.preventDefault();
+      softNavigate(navLink.href, true);
+    }
+  });
+
+  window.addEventListener("popstate", () => {
+    if (document.body.dataset.authenticated === "1") {
+      softNavigate(window.location.href, false);
     }
   });
 

@@ -1,13 +1,24 @@
 from __future__ import annotations
 
 import os
+import queue
 import sqlite3
+import threading
+import time
 from contextlib import contextmanager
 from typing import Any, Iterator
 
 from werkzeug.security import generate_password_hash
 
 from .config import DB_PATH
+
+_PG_POOL_LOCK = threading.Lock()
+_PG_POOL_URL = ""
+_PG_POOL: queue.LifoQueue[tuple[Any, float]] = queue.LifoQueue(maxsize=8)
+
+_SETTINGS_LOCK = threading.Lock()
+_SETTINGS_CACHE: dict[str, Any] = {"db_key": "", "loaded_at": 0.0, "data": {}}
+_SETTINGS_TTL_SEC = 4.0
 
 
 def get_database_url() -> str:
@@ -66,24 +77,80 @@ class _PgConn:
         self._con.close()
 
 
+def _acquire_pg_conn(db_url: str) -> Any:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    global _PG_POOL_URL
+    with _PG_POOL_LOCK:
+        if _PG_POOL_URL != db_url:
+            while not _PG_POOL.empty():
+                try:
+                    old_raw, _ = _PG_POOL.get_nowait()
+                    old_raw.close()
+                except Exception:
+                    pass
+            _PG_POOL_URL = db_url
+
+    now = time.monotonic()
+    while not _PG_POOL.empty():
+        try:
+            raw, last_used = _PG_POOL.get_nowait()
+        except queue.Empty:
+            break
+        try:
+            if getattr(raw, "closed", False) or getattr(raw, "broken", False):
+                raw.close()
+                continue
+            if now - last_used > 20.0:
+                raw.execute("SELECT 1").fetchone()
+                raw.commit()
+            return raw
+        except Exception:
+            try:
+                raw.close()
+            except Exception:
+                pass
+    return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15)
+
+
+def _release_pg_conn(db_url: str, raw: Any) -> None:
+    try:
+        if getattr(raw, "closed", False) or getattr(raw, "broken", False):
+            raw.close()
+            return
+        raw.rollback()
+        with _PG_POOL_LOCK:
+            same_url = _PG_POOL_URL == db_url
+        if same_url:
+            _PG_POOL.put_nowait((raw, time.monotonic()))
+            return
+    except Exception:
+        pass
+    try:
+        raw.close()
+    except Exception:
+        pass
+
+
 @contextmanager
 def db_conn() -> Iterator[Any]:
-    """Yield a thread-safe SQLite or PostgreSQL connection with automatic commit/close."""
+    """Yield a thread-safe SQLite or pooled PostgreSQL connection with automatic commit/close."""
     db_url = get_database_url()
     if db_url:
-        import psycopg
-        from psycopg.rows import dict_row
-
-        raw = psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15)
+        raw = _acquire_pg_conn(db_url)
         con: Any = _PgConn(raw)
         try:
             yield con
             con.commit()
         except Exception:
-            con.rollback()
+            try:
+                con.rollback()
+            except Exception:
+                pass
             raise
         finally:
-            con.close()
+            _release_pg_conn(db_url, raw)
         return
 
     con = sqlite3.connect(DB_PATH, timeout=15.0, check_same_thread=False)
@@ -369,10 +436,34 @@ def init_db() -> None:
             )
 
 
-def get_setting(key: str, default: str = "") -> str:
+def invalidate_settings_cache() -> None:
+    with _SETTINGS_LOCK:
+        _SETTINGS_CACHE["loaded_at"] = 0.0
+        _SETTINGS_CACHE["data"] = {}
+
+
+def _all_settings_cached() -> dict[str, str]:
+    db_key = get_database_url() or str(DB_PATH)
+    now = time.monotonic()
+    with _SETTINGS_LOCK:
+        if (
+            _SETTINGS_CACHE["db_key"] == db_key
+            and (now - float(_SETTINGS_CACHE["loaded_at"])) < _SETTINGS_TTL_SEC
+        ):
+            return dict(_SETTINGS_CACHE["data"])
+
     with db_conn() as con:
-        row = con.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
-    return row["value"] if row else default
+        rows = con.execute("SELECT key, value FROM app_settings").fetchall()
+    data = {str(r["key"]): str(r["value"]) for r in rows}
+    with _SETTINGS_LOCK:
+        _SETTINGS_CACHE["db_key"] = db_key
+        _SETTINGS_CACHE["loaded_at"] = time.monotonic()
+        _SETTINGS_CACHE["data"] = data
+    return dict(data)
+
+
+def get_setting(key: str, default: str = "") -> str:
+    return _all_settings_cached().get(key, default)
 
 
 def set_setting(key: str, value: str) -> None:
@@ -382,8 +473,10 @@ def set_setting(key: str, value: str) -> None:
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, value),
         )
+    invalidate_settings_cache()
 
 
 def delete_setting(key: str) -> None:
     with db_conn() as con:
         con.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+    invalidate_settings_cache()

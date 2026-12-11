@@ -132,6 +132,7 @@ def inject_globals():
         except Exception:
             pass
 
+    need_network_meta = request.endpoint in ("main.account", "main.google_sync", "main.passes", "main.desk")
     return {
         "csrf": csrf_token(),
         "now": datetime.now().strftime("%d %b %Y, %I:%M %p"),
@@ -139,9 +140,9 @@ def inject_globals():
         "last_sync_at": get_setting("last_sync_at", ""),
         "last_sync_status": get_setting("last_sync_status", ""),
         "last_sync_message": get_setting("last_sync_message", ""),
-        "tunnel_state": tunnel_manager.state(),
-        "lan_urls": get_lan_urls(port),
-        "public_url": get_public_base_url(request.url_root, port),
+        "tunnel_state": tunnel_manager.state(include_available=need_network_meta),
+        "lan_urls": get_lan_urls(port) if need_network_meta else [],
+        "public_url": get_public_base_url(request.url_root, port) if need_network_meta else "",
         "realtime_version": broker.version,
     }
 

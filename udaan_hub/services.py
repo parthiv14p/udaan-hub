@@ -26,7 +26,16 @@ import requests
 from werkzeug.utils import secure_filename
 
 from .config import ALLOWED_EXTENSIONS, ROOT, SLAB_SOURCES, UPLOAD_DIR
-from .db import DEFAULT_SLAB_EMAILS, db_conn, get_setting, init_db, init_sqlite_schema, is_postgres, set_setting
+from .db import (
+    DEFAULT_SLAB_EMAILS,
+    db_conn,
+    get_setting,
+    init_db,
+    init_sqlite_schema,
+    invalidate_settings_cache,
+    is_postgres,
+    set_setting,
+)
 from .realtime import publish_event
 
 
@@ -924,10 +933,18 @@ def run_payment_ocr(rid: int, ocr_text: str | None = None) -> dict[str, Any]:
         }
 
 
+_LAN_CACHE_LOCK = threading.Lock()
+_LAN_CACHE: dict[str, Any] = {"ts": 0.0, "ips": []}
+
+
 def get_lan_ips() -> list[str]:
-    """Return active private LAN IPv4 addresses suitable for iOS Wi-Fi access."""
+    """Return active private LAN IPv4 addresses suitable for iOS Wi-Fi access (cached 60s)."""
+    now = time.monotonic()
+    with _LAN_CACHE_LOCK:
+        if _LAN_CACHE["ts"] > 0 and (now - float(_LAN_CACHE["ts"])) < 60.0:
+            return list(_LAN_CACHE["ips"])
+
     ips: list[str] = []
-    # Preferred: outbound UDP trick (does not transmit packets) gets primary NIC IP.
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.settimeout(0.3)
@@ -952,6 +969,9 @@ def get_lan_ips() -> list[str]:
     except OSError:
         pass
 
+    with _LAN_CACHE_LOCK:
+        _LAN_CACHE["ts"] = time.monotonic()
+        _LAN_CACHE["ips"] = list(ips)
     return ips
 
 
@@ -972,6 +992,8 @@ class TunnelManager:
         self._status: str = "stopped"
         self._error: str = ""
         self._last_line: str = ""
+        self._avail_cache: list[str] = []
+        self._avail_ts: float = 0.0
 
     def _candidate_paths(self, tool: str) -> list[Path]:
         local_app = Path(os.environ.get("LOCALAPPDATA", "")) if os.environ.get("LOCALAPPDATA") else None
@@ -1008,10 +1030,15 @@ class TunnelManager:
         return None
 
     def available_providers(self) -> list[str]:
+        now = time.monotonic()
+        if self._avail_ts > 0 and (now - self._avail_ts) < 60.0:
+            return list(self._avail_cache)
         found = []
         for tool in ("cloudflared", "ngrok"):
             if self.resolve_binary(tool):
                 found.append(tool)
+        self._avail_cache = list(found)
+        self._avail_ts = time.monotonic()
         return found
 
     def install_cloudflared(self) -> str:
@@ -1029,9 +1056,10 @@ class TunnelManager:
                     if chunk:
                         f.write(chunk)
             tmp.replace(target)
+        self._avail_ts = 0.0
         return str(target)
 
-    def state(self) -> dict[str, Any]:
+    def state(self, include_available: bool = True) -> dict[str, Any]:
         with self._lock:
             running = self._proc is not None and self._proc.poll() is None
             if not running and self._status in ("running", "starting"):
@@ -1043,7 +1071,7 @@ class TunnelManager:
                 "url": self._public_url,
                 "status": self._status,
                 "error": self._error,
-                "available": self.available_providers(),
+                "available": self.available_providers() if include_available else [],
             }
 
     def start(self, port: int, provider: str = "auto") -> dict[str, Any]:
@@ -1354,6 +1382,7 @@ def restore_backup_zip_file(zip_file: Any) -> None:
             src.close()
 
         init_db()
+        invalidate_settings_cache()
 
         restored_uploads = tmp_path / "uploads"
         if restored_uploads.is_dir():
