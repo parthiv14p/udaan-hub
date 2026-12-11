@@ -750,7 +750,19 @@ class UdaanHubTestCase(unittest.TestCase):
 
         # 4. Verify Dashboard & Registrations Zone (3 zones) and Food (2 types) divisions
         dash_html = self.client.get("/").get_data(as_text=True)
-        for expected_txt in ("Registration breakdown", "By Slab", "By Zone", "By Food", "Zone 1", "Zone 2", "Zone 3", "Regular", "Jain"):
+        for expected_txt in (
+            "Revenue &amp; Registration Analytics",
+            "Distribution Breakdown",
+            "By Slab",
+            "By Zone",
+            "By Food",
+            "Cashflow",
+            "Zone 1",
+            "Zone 2",
+            "Zone 3",
+            "Regular",
+            "Jain",
+        ):
             self.assertIn(expected_txt, dash_html)
 
         by_zone = self.client.get("/registrations?group=zone").get_data(as_text=True)
@@ -815,10 +827,10 @@ class UdaanHubTestCase(unittest.TestCase):
         dash_html = self.client.get("/").get_data(as_text=True)
         for chart_id in (
             "udaan-charts-data",
-            "apex-tab-slab",
-            "apex-tab-zone",
-            "apex-tab-food",
-            "Registration breakdown",
+            "apex-exec-primary",
+            "apex-exec-donut",
+            "Revenue &amp; Registration Analytics",
+            "Distribution Breakdown",
         ):
             self.assertIn(chart_id, dash_html)
         self.assertNotIn("Check-in desk", dash_html)
@@ -828,6 +840,146 @@ class UdaanHubTestCase(unittest.TestCase):
 
         fixed = svc_mod.apply_ocr_text(r_id, "Paid ₹26,255 via UPI\nUTR: 671009445980")
         self.assertEqual(fixed["row"]["ocr_amount"], 6255)
+
+    def test_expense_tracker_duplicates_and_bulk_approve(self) -> None:
+        csrf = self._login()
+
+        # 1. Duplicate Phone & UTR flagging + Bulk Approve
+        with db_mod.db_conn() as con:
+            r1 = con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, ocr_reference, qr_token, created_at)
+                VALUES ('Dup Guest One', 'd1@example.com', '+91 98765 43210', 2, 6555, 'Pending', '445566778899', 'qr-dup-1', '2026-12-12T00:01:00')
+                RETURNING id
+                """
+            ).fetchone()["id"]
+            r2 = con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, ocr_reference, qr_token, created_at)
+                VALUES ('Dup Guest Two', 'd2@example.com', '9876543210', 2, 6555, 'Pending', '445566778899', 'qr-dup-2', '2026-12-12T00:02:00')
+                RETURNING id
+                """
+            ).fetchone()["id"]
+
+        reg_html = self.client.get("/registrations").get_data(as_text=True)
+        self.assertIn("Dup Phone", reg_html)
+        self.assertIn("Dup UTR", reg_html)
+        self.assertIn("bulk-approve-form", reg_html)
+
+        pay_html = self.client.get("/payments").get_data(as_text=True)
+        self.assertIn("Dup Phone", pay_html)
+        self.assertIn("Dup UTR", pay_html)
+
+        bulk_res = self.client.post(
+            "/registrations/bulk-approve",
+            data={"_csrf": csrf, "rids": [str(r1), str(r2)]},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(bulk_res.status_code, 200)
+        bulk_json = bulk_res.get_json()
+        self.assertTrue(bulk_json["ok"])
+        self.assertEqual(bulk_json["approved"], 2)
+
+        with db_mod.db_conn() as con:
+            statuses = [
+                r["payment_status"]
+                for r in con.execute("SELECT payment_status FROM registrations WHERE id IN (?, ?)", (r1, r2)).fetchall()
+            ]
+        self.assertEqual(statuses, ["Paid", "Paid"])
+
+        # 2. Expense Tracker CRUD, Toggle, CSV export & Dashboard Net Balance
+        add_res = self.client.post(
+            "/expenses",
+            data={
+                "_csrf": csrf,
+                "title": "Main Ballroom Hall",
+                "category": "Venue",
+                "vendor": "Grand Regency",
+                "amount": "8000",
+                "payment_status": "Paid",
+                "payment_method": "Bank",
+                "expense_date": "2026-12-12",
+                "notes": "Stage & Hall booking",
+            },
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(add_res.status_code, 200)
+        self.assertTrue(add_res.get_json()["ok"])
+
+        add2_res = self.client.post(
+            "/expenses",
+            data={
+                "_csrf": csrf,
+                "title": "DJ & Audio System",
+                "category": "Audio & Stage",
+                "vendor": "ProAudio Co",
+                "amount": "2000",
+                "payment_status": "Pending",
+                "expense_date": "2026-12-12",
+            },
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(add2_res.status_code, 200)
+
+        exp_html = self.client.get("/expenses").get_data(as_text=True)
+        self.assertIn("Main Ballroom Hall", exp_html)
+        self.assertIn("DJ &amp; Audio System", exp_html)
+        self.assertIn("₹10,000", exp_html)
+
+        # Dashboard should show collected ₹13,110 - ₹10,000 expenses = ₹3,110 Net Balance
+        dash_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Net Balance", dash_html)
+        self.assertIn("₹10,000", dash_html)
+        self.assertIn("₹3,110", dash_html)
+
+        with db_mod.db_conn() as con:
+            e2_id = con.execute("SELECT id FROM expenses WHERE title = ?", ("DJ & Audio System",)).fetchone()["id"]
+
+        tog_res = self.client.post(
+            f"/expenses/{e2_id}/toggle",
+            data={"_csrf": csrf},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(tog_res.status_code, 200)
+        self.assertEqual(tog_res.get_json()["payment_status"], "Paid")
+
+        csv_res = self.client.get("/expenses.csv")
+        self.assertEqual(csv_res.status_code, 200)
+        csv_text = csv_res.get_data(as_text=True)
+        self.assertIn("Main Ballroom Hall", csv_text)
+        self.assertIn("Grand Regency", csv_text)
+        csv_res.close()
+
+        # Delete second expense, then verify backup/restore preserves remaining expenses
+        del_res = self.client.post(
+            f"/expenses/{e2_id}/delete",
+            data={"_csrf": csrf},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(del_res.status_code, 200)
+        self.assertTrue(del_res.get_json()["ok"])
+
+        backup_res = self.client.get("/backup.zip")
+        self.assertEqual(backup_res.status_code, 200)
+        zip_bytes = backup_res.data
+        backup_res.close()
+
+        with db_mod.db_conn() as con:
+            con.execute("DELETE FROM expenses")
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM expenses").fetchone()[0], 0)
+
+        restore_res = self.client.post(
+            "/restore-backup",
+            data={"_csrf": csrf, "backup_file": (io.BytesIO(zip_bytes), "backup.zip")},
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertEqual(restore_res.status_code, 200)
+        self.assertIn("Backup restored successfully", restore_res.get_data(as_text=True))
+
+        with db_mod.db_conn() as con:
+            rows = con.execute("SELECT title FROM expenses").fetchall()
+        self.assertEqual([r["title"] for r in rows], ["Main Ballroom Hall"])
 
 
 if __name__ == "__main__":

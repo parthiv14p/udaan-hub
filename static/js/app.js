@@ -222,158 +222,138 @@
     }
   });
 
-  // ---------- Unified Tabbed Analytics Engine (By Slab · By Zone · By Food) ----------
-  let activeApexChart = null;
+  // ---------- Option 3 Executive Dual-Chart & Ledger Engine ----------
+  let activePrimaryChart = null;
+  let activeDonutChart = null;
   let activeAnalyticsTab = sessionStorage.getItem("udaan-analytics-tab") || "slab";
+  let activeDistTab = sessionStorage.getItem("udaan-dist-tab") || "slab";
+  let activeLedgerTab = sessionStorage.getItem("udaan-ledger-tab") || "regs";
 
   function destroyApexCharts() {
-    if (activeApexChart) {
+    [activePrimaryChart, activeDonutChart].forEach((inst) => {
+      if (!inst) return;
       try {
-        activeApexChart.destroy();
+        inst.destroy();
       } catch {
         // Ignore already unmounted container.
       }
-      activeApexChart = null;
-    }
+    });
+    activePrimaryChart = null;
+    activeDonutChart = null;
   }
 
   function formatInr(n) {
     return "₹" + Number(n || 0).toLocaleString("en-IN");
   }
 
-  function renderActiveTabChart(attempt = 0) {
+  function navigateFilterUrl(url) {
+    if (!url) return;
+    if (typeof softNavigate === "function") {
+      softNavigate(url, true);
+    } else {
+      window.location.href = url;
+    }
+  }
+
+  function parseChartPayload() {
     const dataEl = document.getElementById("udaan-charts-data");
-    if (!dataEl) {
-      destroyApexCharts();
-      return;
-    }
-    if (typeof window.ApexCharts === "undefined") {
-      if (attempt < 15) {
-        setTimeout(() => renderActiveTabChart(attempt + 1), 150);
-      }
-      return;
-    }
-
-    let payload;
+    if (!dataEl) return null;
     try {
-      payload = JSON.parse(dataEl.textContent || "{}");
+      return JSON.parse(dataEl.textContent || "{}");
     } catch {
-      return;
+      return null;
+    }
+  }
+
+  function renderPrimaryExecChart(payload) {
+    const el = document.getElementById("apex-exec-primary");
+    if (!el || !payload) return;
+    if (activePrimaryChart) {
+      try {
+        activePrimaryChart.destroy();
+      } catch {
+        // Ignore unmounted node.
+      }
+      activePrimaryChart = null;
     }
 
-    destroyApexCharts();
     const isDark = document.documentElement.getAttribute("data-theme") === "dark";
     const textColor = isDark ? "#f8fafc" : "#0b1530";
     const mutedColor = isDark ? "#94a3b8" : "#64748b";
-    const gridColor = isDark ? "rgba(96, 165, 250, 0.14)" : "rgba(37, 99, 235, 0.1)";
-    const fontFamily = '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+    const gridColor = isDark ? "rgba(96, 165, 250, 0.14)" : "rgba(15, 23, 42, 0.08)";
+    const fontFamily = '"Inter", -apple-system, BlinkMacSystemFont, sans-serif';
     const themeMode = isDark ? "dark" : "light";
 
-    if (activeAnalyticsTab === "slab") {
-      const el = document.getElementById("apex-tab-slab");
-      const slabs = payload.slabs || [];
-      if (!el || !slabs.length || (payload.total || 0) === 0) return;
-
-      const maxSlab = Math.max(1, ...slabs.map((s) => s.count || 0));
-      activeApexChart = new window.ApexCharts(el, {
+    if (activeAnalyticsTab === "cashflow") {
+      const rev = Number(payload.revenue || 0);
+      const expRev = Number(payload.expected_revenue || 0);
+      const expPaid = Number(payload.expenses_paid || 0);
+      const expTotal = Number(payload.expenses_total || 0);
+      const net = Number(payload.net_balance || 0);
+      const vals = [rev, expRev, expPaid, expTotal, net];
+      const minVal = Math.min(0, ...vals);
+      const maxVal = Math.max(1000, ...vals);
+      activePrimaryChart = new window.ApexCharts(el, {
         chart: {
           type: "bar",
-          height: 276,
-          stacked: true,
+          height: 278,
           background: "transparent",
           fontFamily,
           toolbar: { show: false },
-          dropShadow: { enabled: true, top: 4, blur: 10, color: "#2563eb", opacity: 0.16 },
-          events: {
-            dataPointSelection: (_e, _ctx, cfg) => {
-              const s = slabs[cfg.dataPointIndex];
-              if (s) window.location.href = `/registrations?slab=${encodeURIComponent(s.name)}`;
-            },
-          },
         },
         theme: { mode: themeMode },
-        series: [
-          { name: "Verified Paid", data: slabs.map((s) => s.paid) },
-          { name: "Pending", data: slabs.map((s) => s.pending) },
-        ],
-        colors: ["#2563eb", isDark ? "rgba(147, 197, 253, 0.28)" : "#bfdbfe"],
-        fill: {
-          type: ["gradient", "solid"],
-          gradient: {
-            shade: isDark ? "dark" : "light",
-            type: "vertical",
-            shadeIntensity: 0.2,
-            gradientToColors: ["#38bdf8", "#bfdbfe"],
-            opacityFrom: 1,
-            opacityTo: 0.88,
-          },
-        },
+        series: [{ name: "Amount (INR)", data: vals }],
+        colors: ["#10b981", "#2563eb", "#0ea5e9", "#f59e0b", net >= 0 ? "#1d4ed8" : "#ef4444"],
         plotOptions: {
           bar: {
-            columnWidth: slabs.length <= 2 ? "54px" : "46%",
+            distributed: true,
+            columnWidth: "46%",
             borderRadius: 9,
             borderRadiusApplication: "end",
-            dataLabels: {
-              total: {
-                enabled: true,
-                style: { fontSize: "12px", fontWeight: 700, color: textColor },
-              },
-            },
           },
         },
-        dataLabels: { enabled: false },
+        dataLabels: {
+          enabled: true,
+          formatter: (v) => formatInr(Math.round(v)),
+          style: { fontSize: "11px", fontWeight: 700, colors: [textColor] },
+          offsetY: -18,
+        },
         xaxis: {
-          categories: slabs.map((s) => s.name),
-          labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 600 } },
+          categories: ["Collected Rev", "Expected Rev", "Paid Exp", "Total Exp", "Net Balance"],
+          labels: { style: { colors: textColor, fontSize: "11.5px", fontWeight: 600 } },
           axisBorder: { show: false },
           axisTicks: { show: false },
         },
         yaxis: {
-          min: 0,
-          max: maxSlab,
-          tickAmount: Math.min(5, maxSlab),
-          labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
+          min: minVal,
+          max: Math.ceil(maxVal * 1.15),
+          tickAmount: 4,
+          labels: { style: { colors: mutedColor, fontSize: "11px" }, formatter: (v) => formatInr(Math.round(v)) },
         },
         grid: { borderColor: gridColor, strokeDashArray: 4 },
-        legend: {
-          position: "top",
-          horizontalAlign: "left",
-          fontSize: "12px",
-          labels: { colors: mutedColor },
-          markers: { size: 7, shape: "circle" },
-        },
-        tooltip: {
-          y: {
-            formatter: (val, opts) => {
-              const s = slabs[opts.dataPointIndex];
-              return `${val} guests · ${formatInr(s ? s.revenue : 0)} collected`;
-            },
-          },
-        },
+        legend: { show: false },
+        tooltip: { y: { formatter: (v) => formatInr(Math.round(v)) } },
       });
-      activeApexChart.render();
+      activePrimaryChart.render();
       return;
     }
 
     if (activeAnalyticsTab === "zone") {
-      const el = document.getElementById("apex-tab-zone");
       const zones = payload.zones || [];
-      if (!el || !zones.length) return;
-
+      if (!zones.length) return;
       const maxZone = Math.max(1, ...zones.map((z) => z.total || 0));
-      activeApexChart = new window.ApexCharts(el, {
+      activePrimaryChart = new window.ApexCharts(el, {
         chart: {
           type: "bar",
-          height: 276,
+          height: 278,
           stacked: true,
           background: "transparent",
           fontFamily,
           toolbar: { show: false },
-          dropShadow: { enabled: true, top: 4, blur: 10, color: "#0ea5e9", opacity: 0.16 },
           events: {
             dataPointSelection: (_e, _ctx, cfg) => {
               const z = zones[cfg.dataPointIndex];
-              if (z) window.location.href = `/registrations?zone=${encodeURIComponent(z.label)}`;
+              if (z) navigateFilterUrl(`/registrations?zone=${encodeURIComponent(z.label)}`);
             },
           },
         },
@@ -382,28 +362,13 @@
           { name: "Verified Paid", data: zones.map((z) => z.paid) },
           { name: "Pending", data: zones.map((z) => z.pending) },
         ],
-        colors: ["#0284c7", isDark ? "rgba(147, 197, 253, 0.28)" : "#bae6fd"],
-        fill: {
-          type: ["gradient", "solid"],
-          gradient: {
-            shade: isDark ? "dark" : "light",
-            type: "vertical",
-            gradientToColors: ["#38bdf8", "#bae6fd"],
-            opacityFrom: 1,
-            opacityTo: 0.9,
-          },
-        },
+        colors: ["#1d4ed8", isDark ? "rgba(147, 197, 253, 0.28)" : "#bfdbfe"],
         plotOptions: {
           bar: {
             columnWidth: zones.length <= 2 ? "54px" : "46%",
             borderRadius: 9,
             borderRadiusApplication: "end",
-            dataLabels: {
-              total: {
-                enabled: true,
-                style: { fontSize: "12px", fontWeight: 700, color: textColor },
-              },
-            },
+            dataLabels: { total: { enabled: true, style: { fontSize: "12px", fontWeight: 700, color: textColor } } },
           },
         },
         dataLabels: { enabled: false },
@@ -420,120 +385,353 @@
           labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
         },
         grid: { borderColor: gridColor, strokeDashArray: 4 },
-        legend: {
-          position: "top",
-          horizontalAlign: "left",
-          fontSize: "12px",
-          labels: { colors: mutedColor },
-          markers: { size: 7, shape: "circle" },
-        },
+        legend: { position: "top", horizontalAlign: "left", fontSize: "12px", labels: { colors: mutedColor } },
       });
-      activeApexChart.render();
+      activePrimaryChart.render();
       return;
     }
 
     if (activeAnalyticsTab === "food") {
-      const el = document.getElementById("apex-tab-food");
       const foods = payload.foods || [];
-      if (!el || !foods.length) return;
-
-      const foodColors = foods.map((f, idx) => {
-        const l = String(f.label || "").toLowerCase();
-        if (l.includes("jain")) return "#0ea5e9";
-        if ((l.includes("veg") || l.includes("regular")) && !l.includes("non")) return "#2563eb";
-        if (l.includes("non")) return "#6366f1";
-        return ["#2563eb", "#0ea5e9", "#60a5fa"][idx % 3];
-      });
-
-      activeApexChart = new window.ApexCharts(el, {
+      if (!foods.length) return;
+      const maxFood = Math.max(1, ...foods.map((f) => f.total || 0));
+      activePrimaryChart = new window.ApexCharts(el, {
         chart: {
-          type: "donut",
-          height: 276,
+          type: "bar",
+          height: 278,
+          stacked: true,
           background: "transparent",
           fontFamily,
-          dropShadow: { enabled: true, top: 4, blur: 12, color: "#2563eb", opacity: 0.16 },
+          toolbar: { show: false },
           events: {
             dataPointSelection: (_e, _ctx, cfg) => {
               const f = foods[cfg.dataPointIndex];
-              if (f) window.location.href = `/registrations?food=${encodeURIComponent(f.label)}`;
+              if (f) navigateFilterUrl(`/registrations?food=${encodeURIComponent(f.label)}`);
             },
           },
         },
         theme: { mode: themeMode },
-        series: foods.map((f) => f.total),
-        labels: foods.map((f) => f.label),
-        colors: foodColors,
-        stroke: { width: 3, colors: [isDark ? "#0f1b38" : "#ffffff"] },
+        series: [
+          { name: "Verified Paid", data: foods.map((f) => f.paid) },
+          { name: "Pending", data: foods.map((f) => f.pending) },
+        ],
+        colors: ["#10b981", isDark ? "rgba(245, 158, 11, 0.35)" : "#fde68a"],
         plotOptions: {
-          pie: {
-            donut: {
-              size: "68%",
-              labels: {
+          bar: {
+            columnWidth: foods.length <= 2 ? "58px" : "48%",
+            borderRadius: 9,
+            borderRadiusApplication: "end",
+            dataLabels: { total: { enabled: true, style: { fontSize: "12px", fontWeight: 700, color: textColor } } },
+          },
+        },
+        dataLabels: { enabled: false },
+        xaxis: {
+          categories: foods.map((f) => f.label),
+          labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 600 } },
+          axisBorder: { show: false },
+          axisTicks: { show: false },
+        },
+        yaxis: {
+          min: 0,
+          max: maxFood,
+          tickAmount: Math.min(5, maxFood),
+          labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
+        },
+        grid: { borderColor: gridColor, strokeDashArray: 4 },
+        legend: { position: "top", horizontalAlign: "left", fontSize: "12px", labels: { colors: mutedColor } },
+      });
+      activePrimaryChart.render();
+      return;
+    }
+
+    // Default: "slab" view (smooth executive area spline for >=2 slabs, column bar for single slab)
+    const slabs = payload.slabs || [];
+    if (!slabs.length || (payload.total || 0) === 0) return;
+    const rawMaxSlab = Math.max(1, ...slabs.map((s) => Math.max(s.paid || 0, s.pending || 0, slabs.length < 2 ? s.count || 0 : 0)));
+    const maxSlab = Math.max(2, Math.ceil(rawMaxSlab * 1.25));
+    const useArea = slabs.length >= 2;
+    activePrimaryChart = new window.ApexCharts(el, {
+      chart: {
+        type: useArea ? "area" : "bar",
+        height: 278,
+        stacked: !useArea,
+        background: "transparent",
+        fontFamily,
+        toolbar: { show: false },
+        events: {
+          dataPointSelection: (_e, _ctx, cfg) => {
+            const s = slabs[cfg.dataPointIndex];
+            if (s) navigateFilterUrl(`/registrations?slab=${encodeURIComponent(s.name)}`);
+          },
+        },
+      },
+      theme: { mode: themeMode },
+      series: [
+        { name: "Verified Paid", data: slabs.map((s) => s.paid) },
+        { name: "Pending", data: slabs.map((s) => s.pending) },
+      ],
+      colors: ["#2563eb", "#f59e0b"],
+      stroke: useArea ? { curve: "smooth", width: [3.2, 2.6], dashArray: [0, 5] } : { width: 0 },
+      markers: useArea ? { size: [5, 4], strokeWidth: 2, hover: { size: 7 } } : { size: 0 },
+      fill: useArea
+        ? {
+            type: "gradient",
+            gradient: { shadeIntensity: 0.35, opacityFrom: 0.32, opacityTo: 0.03, stops: [0, 95, 100] },
+          }
+        : { type: "solid", opacity: 0.94 },
+      plotOptions: useArea
+        ? {}
+        : {
+            bar: {
+              columnWidth: "52px",
+              borderRadius: 9,
+              borderRadiusApplication: "end",
+            },
+          },
+      dataLabels: { enabled: false },
+      xaxis: {
+        categories: slabs.map((s) => s.name),
+        labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 600 } },
+        axisBorder: { show: false },
+        axisTicks: { show: false },
+      },
+      yaxis: {
+        min: 0,
+        max: maxSlab,
+        tickAmount: Math.min(5, maxSlab),
+        labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
+      },
+      grid: { borderColor: gridColor, strokeDashArray: 4 },
+      legend: { position: "top", horizontalAlign: "left", fontSize: "12px", labels: { colors: mutedColor } },
+      tooltip: {
+        y: {
+          formatter: (val, opts) => {
+            const s = slabs[opts.dataPointIndex];
+            return `${val} guests · ${formatInr(s ? s.revenue : 0)} collected`;
+          },
+        },
+      },
+    });
+    activePrimaryChart.render();
+  }
+
+  function renderDistDonutChart(payload) {
+    const el = document.getElementById("apex-exec-donut");
+    if (!el || !payload) return;
+    if (activeDonutChart) {
+      try {
+        activeDonutChart.destroy();
+      } catch {
+        // Ignore unmounted node.
+      }
+      activeDonutChart = null;
+    }
+
+    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+    const textColor = isDark ? "#f8fafc" : "#0b1530";
+    const mutedColor = isDark ? "#94a3b8" : "#64748b";
+    const fontFamily = '"Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+    const themeMode = isDark ? "dark" : "light";
+
+    let items = [];
+    let centerLabel = "Total Guests";
+    let filterParam = "slab";
+    if (activeDistTab === "zone") {
+      items = (payload.zones || []).map((z) => ({ label: z.label, value: z.total || 0, paid: z.paid || 0, pending: z.pending || 0 }));
+      centerLabel = "By Zone";
+      filterParam = "zone";
+    } else if (activeDistTab === "food") {
+      items = (payload.foods || []).map((f) => ({ label: f.label, value: f.total || 0, paid: f.paid || 0, pending: f.pending || 0 }));
+      centerLabel = "Food Plates";
+      filterParam = "food";
+    } else {
+      items = (payload.slabs || []).map((s) => ({ label: s.name, value: s.count || 0, paid: s.paid || 0, pending: s.pending || 0 }));
+      centerLabel = "Total Guests";
+      filterParam = "slab";
+    }
+    const activeItems = items.filter((x) => x.value > 0);
+    if (activeItems.length) items = activeItems;
+    if (!items.length || (payload.total || 0) === 0) return;
+
+    const palette = activeDistTab === "food"
+      ? items.map((x, idx) => (String(x.label).toLowerCase().includes("jain") ? "#f59e0b" : ["#10b981", "#2563eb", "#0ea5e9"][idx % 3]))
+      : ["#1d4ed8", "#0ea5e9", "#10b981", "#f59e0b", "#6366f1"];
+
+    activeDonutChart = new window.ApexCharts(el, {
+      chart: {
+        type: "donut",
+        height: 256,
+        background: "transparent",
+        fontFamily,
+        events: {
+          dataPointSelection: (_e, _ctx, cfg) => {
+            const it = items[cfg.dataPointIndex];
+            if (it) navigateFilterUrl(`/registrations?${filterParam}=${encodeURIComponent(it.label)}`);
+          },
+        },
+      },
+      theme: { mode: themeMode },
+      series: items.map((x) => x.value),
+      labels: items.map((x) => x.label),
+      colors: palette,
+      stroke: { width: 3, colors: [isDark ? "#0f172a" : "#ffffff"] },
+      plotOptions: {
+        pie: {
+          donut: {
+            size: "68%",
+            labels: {
+              show: true,
+              name: { show: true, fontSize: "12px", fontWeight: 600, color: mutedColor },
+              value: { show: true, fontSize: "22px", fontWeight: 700, color: textColor },
+              total: {
                 show: true,
-                name: { show: true, fontSize: "12px", fontWeight: 600, color: mutedColor },
-                value: { show: true, fontSize: "24px", fontWeight: 700, color: textColor },
-                total: {
-                  show: true,
-                  label: "Total Plates",
-                  fontSize: "11.5px",
-                  fontWeight: 600,
-                  color: mutedColor,
-                  formatter: () => `${payload.total || 0}`,
-                },
+                label: centerLabel,
+                fontSize: "11px",
+                fontWeight: 600,
+                color: mutedColor,
+                formatter: () => `${payload.total || 0}`,
               },
             },
           },
         },
-        legend: {
-          position: "bottom",
-          fontSize: "12px",
-          labels: { colors: textColor },
-          markers: { size: 7, shape: "circle" },
-        },
-        dataLabels: {
-          enabled: true,
-          style: { fontSize: "12px", fontWeight: 700 },
-          dropShadow: { enabled: false },
-        },
-        tooltip: {
-          y: {
-            formatter: (val, opts) => {
-              const f = foods[opts.seriesIndex];
-              return `${val} plates (${f ? f.paid : 0} Paid · ${f ? f.pending : 0} Pending)`;
-            },
+      },
+      legend: { position: "bottom", fontSize: "12px", labels: { colors: textColor }, markers: { size: 7, shape: "circle" } },
+      dataLabels: { enabled: true, style: { fontSize: "11.5px", fontWeight: 700 }, dropShadow: { enabled: false } },
+      tooltip: {
+        y: {
+          formatter: (val, opts) => {
+            const it = items[opts.seriesIndex];
+            return `${val} (${it ? it.paid : 0} Paid · ${it ? it.pending : 0} Pending)`;
           },
         },
-      });
-      activeApexChart.render();
-    }
+      },
+    });
+    activeDonutChart.render();
   }
 
   function applyAnalyticsTab(tabName) {
-    if (!tabName) tabName = "slab";
-    activeAnalyticsTab = tabName;
-    sessionStorage.setItem("udaan-analytics-tab", tabName);
-
+    activeAnalyticsTab = tabName || "slab";
+    sessionStorage.setItem("udaan-analytics-tab", activeAnalyticsTab);
     document.querySelectorAll("[data-analytics-tab]").forEach((btn) => {
-      btn.setAttribute("aria-selected", btn.dataset.analyticsTab === tabName ? "true" : "false");
+      btn.setAttribute("aria-selected", btn.dataset.analyticsTab === activeAnalyticsTab ? "true" : "false");
     });
-    document.querySelectorAll("[data-analytics-panel]").forEach((panel) => {
-      panel.hidden = panel.dataset.analyticsPanel !== tabName;
-    });
-    renderActiveTabChart();
+    const payload = parseChartPayload();
+    if (payload) renderPrimaryExecChart(payload);
   }
 
-  function initApexDashboardCharts() {
-    if (!document.getElementById("udaan-charts-data")) {
+  function applyDistTab(tabName) {
+    activeDistTab = tabName || "slab";
+    sessionStorage.setItem("udaan-dist-tab", activeDistTab);
+    document.querySelectorAll("[data-dist-tab]").forEach((btn) => {
+      btn.setAttribute("aria-selected", btn.dataset.distTab === activeDistTab ? "true" : "false");
+    });
+    const payload = parseChartPayload();
+    if (payload) renderDistDonutChart(payload);
+  }
+
+  function applyLedgerTab(tabName) {
+    activeLedgerTab = tabName || "regs";
+    sessionStorage.setItem("udaan-ledger-tab", activeLedgerTab);
+    document.querySelectorAll("[data-ledger-tab]").forEach((btn) => {
+      btn.setAttribute("aria-selected", btn.dataset.ledgerTab === activeLedgerTab ? "true" : "false");
+    });
+    document.querySelectorAll("[data-ledger-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.ledgerPanel !== activeLedgerTab;
+    });
+  }
+
+  function initApexDashboardCharts(attempt = 0) {
+    const payload = parseChartPayload();
+    if (!payload) {
       destroyApexCharts();
       return;
     }
+    applyLedgerTab(activeLedgerTab);
+    if (typeof window.ApexCharts === "undefined") {
+      if (attempt < 15) setTimeout(() => initApexDashboardCharts(attempt + 1), 150);
+      return;
+    }
     applyAnalyticsTab(activeAnalyticsTab);
+    applyDistTab(activeDistTab);
   }
+
+  // ---------- Bulk Approve Selection State ----------
+  function syncBulkSelection() {
+    const bulkBar = document.querySelector("[data-bulk-bar]");
+    if (!bulkBar) return;
+    const countEl = bulkBar.querySelector("[data-bulk-count]");
+    const inputsBox = bulkBar.querySelector("[data-bulk-inputs]");
+    const selectedSet = new Set();
+    document.querySelectorAll("[data-bulk-check]:checked").forEach((cb) => {
+      if (cb.value) selectedSet.add(String(cb.value));
+    });
+    const ids = Array.from(selectedSet);
+    if (countEl) countEl.textContent = String(ids.length);
+    if (inputsBox) {
+      inputsBox.innerHTML = "";
+      ids.forEach((id) => {
+        const inp = document.createElement("input");
+        inp.type = "hidden";
+        inp.name = "rids";
+        inp.value = id;
+        inputsBox.appendChild(inp);
+      });
+    }
+    bulkBar.hidden = ids.length === 0;
+  }
+
+  document.addEventListener("change", (e) => {
+    if (e.target && e.target.id === "bulk-select-all") {
+      const checked = e.target.checked;
+      document.querySelectorAll("tr[data-filter-item]").forEach((row) => {
+        const cb = row.querySelector("[data-bulk-check]");
+        if (cb) cb.checked = row.hidden ? false : checked;
+      });
+      // Mirror to mobile cards by value
+      const checkedVals = new Set(
+        Array.from(document.querySelectorAll("tr[data-filter-item] [data-bulk-check]:checked")).map((c) => c.value)
+      );
+      document.querySelectorAll(".mobile-cards [data-bulk-check]").forEach((cb) => {
+        cb.checked = checkedVals.has(cb.value);
+      });
+      syncBulkSelection();
+      return;
+    }
+    if (e.target && e.target.matches("[data-bulk-check]")) {
+      const val = e.target.value;
+      const state = e.target.checked;
+      document.querySelectorAll("[data-bulk-check]").forEach((cb) => {
+        if (cb.value === val) cb.checked = state;
+      });
+      syncBulkSelection();
+    }
+  });
 
   document.addEventListener("click", (e) => {
     const tabBtn = e.target.closest("[data-analytics-tab]");
     if (tabBtn) {
       applyAnalyticsTab(tabBtn.dataset.analyticsTab);
+      return;
+    }
+    const distBtn = e.target.closest("[data-dist-tab]");
+    if (distBtn) {
+      applyDistTab(distBtn.dataset.distTab);
+      return;
+    }
+    const ledgerBtn = e.target.closest("[data-ledger-tab]");
+    if (ledgerBtn) {
+      applyLedgerTab(ledgerBtn.dataset.ledgerTab);
+      return;
+    }
+    if (e.target.closest("[data-bulk-clear]")) {
+      document.querySelectorAll("[data-bulk-check], #bulk-select-all").forEach((cb) => {
+        cb.checked = false;
+      });
+      syncBulkSelection();
+      return;
+    }
+    if (e.target.closest("#theme-toggle")) {
+      setTimeout(() => initApexDashboardCharts(), 0);
     }
   });
 
@@ -597,6 +795,9 @@
       if (!fresh) return;
 
       root.innerHTML = fresh.innerHTML;
+      const freshHero = doc.querySelector(".hero-inner");
+      const curHero = document.querySelector(".hero-inner");
+      if (freshHero && curHero) curHero.innerHTML = freshHero.innerHTML;
 
       // Restore search query, focus & filter chips cleanly.
       const newSearch = document.querySelector("[data-live-search]");
@@ -615,6 +816,7 @@
         });
       }
       applyFilters();
+      syncBulkSelection();
       restorePaymentPane();
       initApexDashboardCharts();
       window.scrollTo({ top: scrollY });
@@ -1013,8 +1215,19 @@
         return;
       }
 
+      const curBand = document.querySelector(".sapphire-band");
+      const freshBand = doc.querySelector(".sapphire-band");
+      if (curBand && freshBand) curBand.className = freshBand.className;
+
+      const curHero = document.querySelector(".hero-inner");
+      const freshHero = doc.querySelector(".hero-inner");
+      if (curHero && freshHero) curHero.innerHTML = freshHero.innerHTML;
+
       const curMain = document.querySelector("main.main-content");
-      if (curMain) curMain.innerHTML = freshMain.innerHTML;
+      if (curMain) {
+        curMain.className = freshMain.className;
+        curMain.innerHTML = freshMain.innerHTML;
+      }
 
       const freshTopNav = doc.querySelector(".top-nav");
       const curTopNav = document.querySelector(".top-nav");
@@ -1034,6 +1247,7 @@
       closePreview();
       restorePaymentPane();
       applyFilters();
+      syncBulkSelection();
       initApexDashboardCharts();
       window.scrollTo({ top: 0, behavior: "auto" });
     } catch (err) {
@@ -1043,7 +1257,7 @@
   }
 
   document.addEventListener("pointerenter", (e) => {
-    const link = e.target.closest?.(".top-nav-link, .tab-item, .breakdown-row");
+    const link = e.target.closest?.(".top-nav-link, .tab-item, .dist-pill, .kpi-card");
     if (!link || !isFastNavEligible(link)) return;
     const href = link.href;
     if (href === window.location.href) return;
@@ -1089,6 +1303,7 @@
   // Initial setup on load.
   restorePaymentPane();
   applyFilters();
+  syncBulkSelection();
   initApexDashboardCharts();
 
   // Register Service Worker on HTTPS or localhost.

@@ -1,0 +1,258 @@
+{% extends "base.html" %}
+{% block title %}Expenses — UDAAN HUB{% endblock %}
+{% block band_class %}with-overlap{% endblock %}
+{% block main_class %}is-overlapping{% endblock %}
+{% block heading %}Expense Tracker{% endblock %}
+{% block subheading %}Track event bills, vendors, receipts, and real-time conference net balance{% endblock %}
+{% block header_actions %}
+  <div class="actions-row">
+    <a class="hero-cta-ghost" href="{{ url_for('main.expenses_csv') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Export CSV
+    </a>
+  </div>
+{% endblock %}
+
+{% block content %}
+<!-- Overlapping 4 Financial Summary Cards -->
+<section class="kpi-grid">
+  <div class="kpi-card">
+    <div class="kpi-square-icon amber">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-value tnum">₹{{ "{:,}".format(total_exp) }}</div>
+      <div class="kpi-label">Total Expenses</div>
+      <div class="kpi-delta tnum">{{ all_count }} logged bills</div>
+    </div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-square-icon emerald">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-value tnum">₹{{ "{:,}".format(paid_exp) }}</div>
+      <div class="kpi-label">Paid Bills</div>
+      <div class="kpi-delta good">Settled payouts</div>
+    </div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-square-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-value tnum">₹{{ "{:,}".format(pending_exp) }}</div>
+      <div class="kpi-label">Pending Bills</div>
+      <div class="kpi-delta warn">Remaining payables</div>
+    </div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-square-icon sapphire">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-value tnum">{{ '-₹' ~ '{:,}'.format(net_balance|abs) if net_balance < 0 else '₹' ~ '{:,}'.format(net_balance) }}</div>
+      <div class="kpi-label">Net Surplus</div>
+      <div class="kpi-delta {{ 'good' if net_balance >= 0 else 'warn' }} tnum">Revenue ₹{{ "{:,}".format(collected_rev) }}</div>
+    </div>
+  </div>
+</section>
+
+<div class="expense-layout">
+  <!-- Left Card: Add / Edit Expense Form -->
+  <div class="card">
+    <div class="card-header" style="margin-bottom:12px">
+      <div>
+        <h2 class="card-title">{{ 'Edit Expense' if editing_row else 'Add Expense' }}</h2>
+        <p class="card-subtitle">{{ 'Update bill details' if editing_row else 'Log venue, catering, sound, printing, or travel cost' }}</p>
+      </div>
+      {% if editing_row %}
+        <a class="btn small ghost" href="{{ url_for('main.expenses') }}">Cancel</a>
+      {% endif %}
+    </div>
+
+    <form method="post" action="{{ url_for('main.expenses') }}" enctype="multipart/form-data" style="display:grid;gap:12px">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      {% if editing_row %}
+        <input type="hidden" name="eid" value="{{ editing_row.id }}">
+      {% endif %}
+
+      <div class="field">
+        <label for="exp-title">Item / Description *</label>
+        <input id="exp-title" name="title" required value="{{ editing_row.title if editing_row else '' }}" placeholder="e.g. Hotel Catering Advance">
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="exp-cat">Category</label>
+          <select id="exp-cat" name="category">
+            {% for c in categories %}
+              <option value="{{ c }}" {% if editing_row and editing_row.category == c %}selected{% endif %}>{{ c }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="exp-amt">Amount (INR) *</label>
+          <input id="exp-amt" type="number" name="amount" min="0" required value="{{ editing_row.amount if editing_row else '' }}" placeholder="15000">
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="exp-vendor">Vendor / Payee</label>
+          <input id="exp-vendor" name="vendor" value="{{ editing_row.vendor if editing_row else '' }}" placeholder="Vendor name">
+        </div>
+        <div class="field">
+          <label for="exp-status">Payment Status</label>
+          <select id="exp-status" name="payment_status">
+            <option value="Paid" {% if not editing_row or editing_row.payment_status == 'Paid' %}selected{% endif %}>Paid</option>
+            <option value="Pending" {% if editing_row and editing_row.payment_status == 'Pending' %}selected{% endif %}>Pending</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="exp-method">Payment Mode</label>
+          <input id="exp-method" name="payment_method" value="{{ editing_row.payment_method if editing_row else '' }}" placeholder="UPI, Bank, Cash…">
+        </div>
+        <div class="field">
+          <label for="exp-date">Date</label>
+          <input id="exp-date" type="date" name="expense_date" value="{{ editing_row.expense_date if editing_row else today_str }}">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="exp-notes">Notes</label>
+        <input id="exp-notes" name="notes" value="{{ editing_row.notes if editing_row else '' }}" placeholder="Invoice ref or bill details…">
+      </div>
+
+      <div class="field">
+        <label for="exp-receipt">Bill / Receipt (Optional image or PDF)</label>
+        <input id="exp-receipt" type="file" name="receipt_file" accept=".png,.jpg,.jpeg,.webp,.pdf">
+        {% if editing_row and editing_row.receipt_file %}
+          <span class="sub-text">Saved: <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.uploaded_file', filename=editing_row.receipt_file) }}" data-preview-title="Expense Receipt">View receipt</button></span>
+        {% endif %}
+      </div>
+
+      <button class="btn primary block">{{ 'Save Changes' if editing_row else 'Add Expense' }}</button>
+    </form>
+  </div>
+
+  <!-- Right Column: Category Breakdown + Searchable Expense Ledger -->
+  <div style="display:grid;gap:16px">
+    {% if category_summary %}
+      <div class="card">
+        <div class="card-header" style="margin-bottom:10px">
+          <div>
+            <h3 class="card-title">Spend by Category</h3>
+            <p class="card-subtitle">Click a category pill to filter bills</p>
+          </div>
+          {% if cat_filter %}
+            <a class="btn small ghost" href="{{ url_for('main.expenses') }}">Show all</a>
+          {% endif %}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          {% for cs in category_summary %}
+            <a class="dist-pill tnum"
+               style="{% if cat_filter|lower == cs.category|lower %}border-color:var(--blue);background:var(--blue-soft);color:var(--blue){% endif %}"
+               href="{{ url_for('main.expenses', category='' if cat_filter|lower == cs.category|lower else cs.category) }}">
+              <strong>{{ cs.category }}</strong> · ₹{{ "{:,}".format(cs.total) }}
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="card table-card">
+      <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <input class="input" data-live-search placeholder="Filter expenses by item, vendor, category…" style="max-width:340px">
+        <div class="chips" data-chips style="margin:0">
+          <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
+          <button type="button" class="chip" data-value="Paid" aria-pressed="false">Paid</button>
+          <button type="button" class="chip" data-value="Pending" aria-pressed="false">Pending</button>
+        </div>
+      </div>
+
+      <div class="table-wrap desktop-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Item &amp; Vendor</th>
+              <th>Category</th>
+              <th>Date</th>
+              <th>Amount</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for e in rows %}
+              <tr data-filter-item data-status="{{ e.payment_status }}" data-search="{{ e.title }} {{ e.category }} {{ e.vendor }} {{ e.notes }} {{ e.payment_method }}">
+                <td>
+                  <strong>{{ e.title }}</strong>
+                  <span class="sub-text">{{ e.vendor or 'No vendor' }}{% if e.payment_method %} · {{ e.payment_method }}{% endif %}</span>
+                </td>
+                <td><span class="pill neutral">{{ e.category }}</span></td>
+                <td class="mono" style="font-size:12px">{{ e.expense_date or e.created_at[:10] }}</td>
+                <td class="tnum"><strong>₹{{ "{:,}".format(e.amount) }}</strong></td>
+                <td>
+                  <form method="post" action="{{ url_for('main.toggle_expense_status', eid=e.id) }}" data-ajax>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <button class="pill {{ 'paid' if e.payment_status == 'Paid' else 'pending' }}" style="border:0;cursor:pointer" title="Click to toggle Paid / Pending">
+                      {{ e.payment_status }}
+                    </button>
+                  </form>
+                </td>
+                <td>
+                  <div class="actions-row">
+                    {% if e.receipt_file %}
+                      <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=e.receipt_file) }}" data-preview-title="{{ e.title }} — Receipt" data-preview-kind="{{ 'pdf' if e.receipt_file.endswith('.pdf') else 'image' }}">Receipt</button>
+                    {% endif %}
+                    <a class="btn small" href="{{ url_for('main.expenses', edit=e.id) }}">Edit</a>
+                    <form method="post" action="{{ url_for('main.delete_expense', eid=e.id) }}" data-ajax data-confirm="Delete expense '{{ e.title }}'?">
+                      <input type="hidden" name="_csrf" value="{{ csrf }}">
+                      <button class="btn small danger">Delete</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            {% else %}
+              <tr><td colspan="6" class="empty-state">No expenses logged yet. Add your first expense on the left.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="mobile-cards" style="padding:12px">
+        {% for e in rows %}
+          <article class="m-card" data-filter-item data-status="{{ e.payment_status }}" data-search="{{ e.title }} {{ e.category }} {{ e.vendor }} {{ e.notes }}">
+            <div class="m-card-head">
+              <div>
+                <strong>{{ e.title }}</strong>
+                <span class="sub-text">{{ e.category }}{% if e.vendor %} · {{ e.vendor }}{% endif %}</span>
+              </div>
+              <span class="pill {{ 'paid' if e.payment_status == 'Paid' else 'pending' }}">{{ e.payment_status }}</span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <strong class="tnum" style="font-size:16px">₹{{ "{:,}".format(e.amount) }}</strong>
+              <div class="actions-row">
+                <form method="post" action="{{ url_for('main.toggle_expense_status', eid=e.id) }}" data-ajax>
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <button class="btn small">{{ 'Mark Pending' if e.payment_status == 'Paid' else 'Mark Paid' }}</button>
+                </form>
+                <a class="btn small" href="{{ url_for('main.expenses', edit=e.id) }}">Edit</a>
+              </div>
+            </div>
+          </article>
+        {% else %}
+          <div class="empty-state">No expenses logged yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

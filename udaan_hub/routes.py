@@ -63,6 +63,35 @@ from .services import (
 
 bp = Blueprint("main", __name__)
 
+EXPENSE_CATEGORIES = (
+    "Venue",
+    "Food & Catering",
+    "Sound & DJ",
+    "Printing & Kits",
+    "Decor & Stage",
+    "Travel & Logistics",
+    "Marketing & Media",
+    "Miscellaneous",
+)
+
+
+def _attach_duplicate_flags(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    phone_counts: dict[str, int] = {}
+    utr_counts: dict[str, int] = {}
+    for item in rows:
+        p = normalize_phone_digits(item.get("phone") or "")
+        if p:
+            phone_counts[p] = phone_counts.get(p, 0) + 1
+        u = (item.get("ocr_reference") or "").strip()
+        if u:
+            utr_counts[u] = utr_counts.get(u, 0) + 1
+    for item in rows:
+        p = normalize_phone_digits(item.get("phone") or "")
+        u = (item.get("ocr_reference") or "").strip()
+        item["dup_phone"] = bool(p and phone_counts.get(p, 0) > 1)
+        item["dup_utr"] = bool(u and utr_counts.get(u, 0) > 1)
+    return rows
+
 
 def _is_json_request() -> bool:
     return (
@@ -282,6 +311,22 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         notices = con.execute(
             "SELECT * FROM announcements ORDER BY id DESC LIMIT 4"
         ).fetchall()
+        exp_summary = con.execute(
+            """
+            SELECT
+                COUNT(*) AS exp_count,
+                COALESCE(SUM(amount), 0) AS exp_total,
+                COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN amount ELSE 0 END), 0) AS exp_paid,
+                COALESCE(SUM(CASE WHEN payment_status != 'Paid' THEN amount ELSE 0 END), 0) AS exp_pending
+            FROM expenses
+            """
+        ).fetchone()
+        exp_cats = con.execute(
+            "SELECT category, COALESCE(SUM(amount), 0) AS total FROM expenses GROUP BY category ORDER BY total DESC"
+        ).fetchall()
+        recent_expenses = con.execute(
+            "SELECT * FROM expenses ORDER BY id DESC LIMIT 6"
+        ).fetchall()
 
     breakdowns = build_group_breakdowns(all_for_groups)
     slab_list = [
@@ -297,14 +342,32 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         }
         for s in slabs
     ]
+    revenue_val = int(counts["revenue"] or 0)
+    expected_rev_val = int(counts["expected_revenue"] or 0)
+    expenses_total = int(exp_summary["exp_total"] or 0) if exp_summary else 0
+    expenses_paid = int(exp_summary["exp_paid"] or 0) if exp_summary else 0
+    expenses_pending = int(exp_summary["exp_pending"] or 0) if exp_summary else 0
+    expenses_count = int(exp_summary["exp_count"] or 0) if exp_summary else 0
+    net_balance = revenue_val - expenses_total
+    margin_pct = round((net_balance / revenue_val) * 100, 1) if revenue_val > 0 else 0.0
+    exp_cat_list = [{"category": str(c["category"]), "total": int(c["total"] or 0)} for c in exp_cats]
+
     return {
         "total": int(counts["total"] or 0),
         "paid": int(counts["paid"] or 0),
         "pending": int(counts["pending"] or 0),
         "rejected": int(counts["rejected"] or 0),
         "checked_in": int(counts["checked_in"] or 0),
-        "revenue": int(counts["revenue"] or 0),
-        "expected_revenue": int(counts["expected_revenue"] or 0),
+        "revenue": revenue_val,
+        "expected_revenue": expected_rev_val,
+        "expenses_total": expenses_total,
+        "expenses_paid": expenses_paid,
+        "expenses_pending": expenses_pending,
+        "expenses_count": expenses_count,
+        "net_balance": net_balance,
+        "margin_pct": margin_pct,
+        "expense_categories": exp_cat_list,
+        "recent_expenses": [dict(e) for e in recent_expenses],
         "recent": [dict(r) for r in recent],
         "slabs": slab_list,
         "notices": [dict(n) for n in notices],
@@ -315,7 +378,13 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
             "total": int(counts["total"] or 0),
             "paid": int(counts["paid"] or 0),
             "pending": int(counts["pending"] or 0),
-            "revenue": int(counts["revenue"] or 0),
+            "revenue": revenue_val,
+            "expected_revenue": expected_rev_val,
+            "expenses_total": expenses_total,
+            "expenses_paid": expenses_paid,
+            "expenses_pending": expenses_pending,
+            "net_balance": net_balance,
+            "expense_categories": exp_cat_list,
             "slabs": [
                 {
                     "name": s["name"],
@@ -372,6 +441,7 @@ def registrations():
         item["zone_label"] = format_zone_label(item.get("zone"))
         item["food_label"] = format_food_label(item.get("food"))
         normalized.append(item)
+    _attach_duplicate_flags(normalized)
 
     breakdowns = build_group_breakdowns(rows)
     filtered_rows = [
@@ -667,7 +737,7 @@ def delete_registration(rid: int):
 @login_required
 def payments():
     with db_conn() as con:
-        rows = con.execute(
+        raw_rows = con.execute(
             """
             SELECT r.*, s.name AS slab_name
             FROM registrations r
@@ -681,7 +751,243 @@ def payments():
                 "SELECT payment_status, COUNT(*) AS n FROM registrations GROUP BY payment_status"
             ).fetchall()
         }
+    rows = _attach_duplicate_flags([dict(r) for r in raw_rows])
     return render_template("payments.html", rows=rows, counts=counts)
+
+
+@bp.post("/registrations/bulk-approve")
+@login_required
+def bulk_approve_registrations():
+    raw_ids = request.form.getlist("rids")
+    if not raw_ids and request.is_json:
+        raw_ids = (request.get_json(silent=True) or {}).get("rids") or []
+    rids = []
+    for val in raw_ids:
+        try:
+            rids.append(int(val))
+        except (TypeError, ValueError):
+            pass
+    if not rids:
+        msg = "Select at least one registration to approve."
+        if _is_json_request():
+            return jsonify({"ok": False, "error": msg}), 400
+        flash(msg, "error")
+        return redirect(url_for("main.registrations"))
+
+    approved_count = 0
+    emailed_count = 0
+    email_failures = 0
+    with db_conn() as con:
+        placeholders = ", ".join("?" for _ in rids)
+        targets = con.execute(
+            f"SELECT id, payment_status FROM registrations WHERE id IN ({placeholders})",
+            tuple(rids),
+        ).fetchall()
+        to_approve = [int(t["id"]) for t in targets if t["payment_status"] != "Paid"]
+        if to_approve:
+            ph2 = ", ".join("?" for _ in to_approve)
+            con.execute(
+                f"UPDATE registrations SET payment_status = 'Paid' WHERE id IN ({ph2})",
+                tuple(to_approve),
+            )
+            approved_count = len(to_approve)
+
+    for rid in to_approve:
+        try:
+            send_payment_confirmation(rid)
+            sent_at = datetime.now().isoformat(timespec="seconds")
+            with db_conn() as con:
+                con.execute("UPDATE registrations SET email_sent_at = ? WHERE id = ?", (sent_at, rid))
+            emailed_count += 1
+        except Exception:
+            email_failures += 1
+
+    msg = f"Approved {approved_count} payment(s)."
+    if emailed_count:
+        msg += f" Sent {emailed_count} confirmation email(s)."
+    if email_failures:
+        msg += f" ({email_failures} email(s) failed — verify Apps Script settings.)"
+    publish_event("bulk_approved", msg, scope="all")
+    if _is_json_request():
+        return jsonify({"ok": True, "approved": approved_count, "emailed": emailed_count, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.registrations"))
+
+
+@bp.route("/expenses", methods=["GET", "POST"])
+@login_required
+def expenses():
+    if request.method == "POST":
+        eid = request.form.get("eid", type=int)
+        title = request.form.get("title", "").strip()
+        category = request.form.get("category", "Venue").strip() or "Miscellaneous"
+        if category not in EXPENSE_CATEGORIES:
+            category = "Miscellaneous"
+        vendor = request.form.get("vendor", "").strip()
+        amount = request.form.get("amount", type=int)
+        payment_status = request.form.get("payment_status", "Paid").strip()
+        if payment_status not in {"Paid", "Pending"}:
+            payment_status = "Paid"
+        payment_method = request.form.get("payment_method", "").strip()
+        expense_date = request.form.get("expense_date", "").strip() or datetime.now().strftime("%Y-%m-%d")
+        notes = request.form.get("notes", "").strip()
+
+        if not title or amount is None or amount < 0:
+            msg = "Expense item title and a valid amount (INR) are required."
+            if _is_json_request():
+                return jsonify({"ok": False, "error": msg}), 400
+            flash(msg, "error")
+            return redirect(url_for("main.expenses"))
+
+        try:
+            receipt_file = save_upload(request.files.get("receipt_file"))
+        except ValueError as exc:
+            if _is_json_request():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(url_for("main.expenses"))
+
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with db_conn() as con:
+            if eid:
+                existing = con.execute("SELECT id FROM expenses WHERE id = ?", (eid,)).fetchone()
+                if not existing:
+                    abort(404)
+                con.execute(
+                    """
+                    UPDATE expenses SET
+                        title = ?, category = ?, vendor = ?, amount = ?,
+                        payment_status = ?, payment_method = ?, expense_date = ?,
+                        notes = ?, receipt_file = COALESCE(?, receipt_file)
+                    WHERE id = ?
+                    """,
+                    (title, category, vendor, amount, payment_status, payment_method, expense_date, notes, receipt_file, eid),
+                )
+                msg = f"Updated expense: {title}."
+            else:
+                con.execute(
+                    """
+                    INSERT INTO expenses (
+                        title, category, vendor, amount, payment_status,
+                        payment_method, expense_date, notes, receipt_file, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (title, category, vendor, amount, payment_status, payment_method, expense_date, notes, receipt_file, now_iso),
+                )
+                msg = f"Added expense: {title} (₹{amount:,})."
+
+        publish_event("expense", msg, scope="all")
+        if _is_json_request():
+            return jsonify({"ok": True, "message": msg})
+        flash(msg, "success")
+        return redirect(url_for("main.expenses"))
+
+    edit_id = request.args.get("edit", type=int)
+    cat_filter = request.args.get("category", "").strip()
+    editing_row = None
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM expenses ORDER BY expense_date DESC, id DESC").fetchall()
+        rev_row = con.execute(
+            "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS rev FROM registrations"
+        ).fetchone()
+        if edit_id:
+            editing_row = con.execute("SELECT * FROM expenses WHERE id = ?", (edit_id,)).fetchone()
+
+    all_expenses = [dict(r) for r in rows]
+    filtered_expenses = [
+        r for r in all_expenses if not cat_filter or r["category"].lower() == cat_filter.lower()
+    ]
+    total_exp = sum(int(r["amount"] or 0) for r in all_expenses)
+    paid_exp = sum(int(r["amount"] or 0) for r in all_expenses if r["payment_status"] == "Paid")
+    pending_exp = sum(int(r["amount"] or 0) for r in all_expenses if r["payment_status"] != "Paid")
+    collected_rev = int(rev_row["rev"] or 0) if rev_row else 0
+    net_balance = collected_rev - total_exp
+
+    cat_map: dict[str, int] = {}
+    for r in all_expenses:
+        c = r["category"] or "Miscellaneous"
+        cat_map[c] = cat_map.get(c, 0) + int(r["amount"] or 0)
+    category_summary = sorted(
+        [{"category": k, "total": v} for k, v in cat_map.items()],
+        key=lambda x: x["total"],
+        reverse=True,
+    )
+
+    return render_template(
+        "expenses.html",
+        rows=filtered_expenses,
+        all_count=len(all_expenses),
+        categories=EXPENSE_CATEGORIES,
+        category_summary=category_summary,
+        cat_filter=cat_filter,
+        editing_row=dict(editing_row) if editing_row else None,
+        total_exp=total_exp,
+        paid_exp=paid_exp,
+        pending_exp=pending_exp,
+        collected_rev=collected_rev,
+        net_balance=net_balance,
+        today_str=datetime.now().strftime("%Y-%m-%d"),
+    )
+
+
+@bp.post("/expenses/<int:eid>/toggle")
+@login_required
+def toggle_expense_status(eid: int):
+    with db_conn() as con:
+        row = con.execute("SELECT id, title, payment_status FROM expenses WHERE id = ?", (eid,)).fetchone()
+        if not row:
+            abort(404)
+        nxt = "Pending" if row["payment_status"] == "Paid" else "Paid"
+        con.execute("UPDATE expenses SET payment_status = ? WHERE id = ?", (nxt, eid))
+    msg = f"{row['title']} marked {nxt}."
+    publish_event("expense", msg, scope="all")
+    if _is_json_request():
+        return jsonify({"ok": True, "payment_status": nxt, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.expenses"))
+
+
+@bp.post("/expenses/<int:eid>/delete")
+@login_required
+def delete_expense(eid: int):
+    with db_conn() as con:
+        row = con.execute("SELECT title FROM expenses WHERE id = ?", (eid,)).fetchone()
+        if not row:
+            abort(404)
+        con.execute("DELETE FROM expenses WHERE id = ?", (eid,))
+    msg = f"Deleted expense: {row['title']}."
+    publish_event("expense", msg, scope="all")
+    if _is_json_request():
+        return jsonify({"ok": True, "id": eid, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.expenses"))
+
+
+@bp.get("/expenses.csv")
+@login_required
+def expenses_csv():
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM expenses ORDER BY expense_date DESC, id DESC").fetchall()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["ID", "Title", "Category", "Vendor", "Amount INR", "Status", "Payment Mode", "Date", "Notes"])
+    for row in rows:
+        vals = [
+            f"EXP-{row['id']:04d}",
+            row["title"],
+            row["category"],
+            row["vendor"],
+            row["amount"],
+            row["payment_status"],
+            row["payment_method"],
+            row["expense_date"],
+            row["notes"],
+        ]
+        writer.writerow(
+            ["'" + v if isinstance(v, str) and re.match(r"[=@\t]|[+-](?![\d ]+$)", v) else v for v in vals]
+        )
+    mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
+    return send_file(mem, mimetype="text/csv", as_attachment=True, download_name="udaan-expenses.csv")
 
 
 @bp.post("/registrations/<int:rid>/ocr")

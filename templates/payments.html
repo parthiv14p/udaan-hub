@@ -24,7 +24,9 @@
           <div style="min-width:0">
             <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</strong>
             <span class="sub-text">{{ r.slab_name }} · {{ r.amount|inr }}{% if r.zone %} · {{ r.zone|zone_label }}{% endif %}</span>
-            {% if 'duplicate' in ocr_low or 'mismatch' in ocr_low %}
+            {% if r.dup_phone or r.dup_utr %}
+              <span class="sub-text" style="color:var(--danger);font-weight:700">{{ 'Dup Phone' if r.dup_phone else '' }}{{ ' · ' if r.dup_phone and r.dup_utr else '' }}{{ 'Dup UTR' if r.dup_utr else '' }}</span>
+            {% elif 'duplicate' in ocr_low or 'mismatch' in ocr_low %}
               <span class="sub-text" style="color:var(--danger);font-weight:600">{{ 'Dup UTR warning' if 'duplicate' in ocr_low else 'OCR mismatch' }}</span>
             {% elif r.ocr_amount is not none and r.amount is not none and r.ocr_amount == r.amount %}
               <span class="sub-text" style="color:var(--success);font-weight:600">OCR matched ₹{{ '{:,}'.format(r.ocr_amount) }}</span>
@@ -46,9 +48,11 @@
       <article class="card payment-pane" id="p{{ r.id }}" {% if not loop.first %}hidden{% endif %}>
         <div class="card-header">
           <div>
-            <h3 class="card-title" style="font-size:18px">
-              {{ r.name }}
-              <span class="pill {{ r.payment_status|lower }}" style="margin-left:6px">{{ r.payment_status }}</span>
+            <h3 class="card-title" style="font-size:18px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span>{{ r.name }}</span>
+              <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
+              {% if r.dup_phone %}<span class="pill danger" title="Duplicate phone detected across registrations">Dup Phone</span>{% endif %}
+              {% if r.dup_utr %}<span class="pill danger" title="Duplicate UTR reference detected across registrations">Dup UTR</span>{% endif %}
             </h3>
             <p class="card-subtitle mono">
               UDAAN-{{ '%04d'|format(r.id) }} · {{ r.slab_name }} · {{ r.phone }}{% if r.email %} · {{ r.email }}{% endif %}

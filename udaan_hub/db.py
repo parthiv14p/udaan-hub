@@ -232,6 +232,19 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS expenses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'Venue',
+            vendor TEXT NOT NULL DEFAULT '',
+            amount INTEGER NOT NULL DEFAULT 0,
+            payment_status TEXT NOT NULL DEFAULT 'Paid',
+            payment_method TEXT NOT NULL DEFAULT '',
+            expense_date TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            receipt_file TEXT,
+            created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS uploaded_files (
             filename TEXT PRIMARY KEY,
             content_type TEXT NOT NULL,
@@ -349,6 +362,21 @@ def _init_postgres_schema(con: _PgConn) -> None:
         CREATE TABLE IF NOT EXISTS app_settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS expenses (
+            id SERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'Venue',
+            vendor TEXT NOT NULL DEFAULT '',
+            amount INTEGER NOT NULL DEFAULT 0,
+            payment_status TEXT NOT NULL DEFAULT 'Paid',
+            payment_method TEXT NOT NULL DEFAULT '',
+            expense_date TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            receipt_file TEXT,
+            created_at TEXT NOT NULL
         )
         """,
         """
