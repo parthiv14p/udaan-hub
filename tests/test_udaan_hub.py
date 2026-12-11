@@ -430,12 +430,12 @@ class UdaanHubTestCase(unittest.TestCase):
             self.assertEqual(row["name"], "Migrated Guest")
 
     def test_postgres_helpers_and_db_upload_fallback(self) -> None:
-        # Placeholder translation preserves literal '?' inside strings and escapes '%'
+        # Placeholder translation preserves literal '?' inside strings and escapes '%' for psycopg
         sql = "SELECT * FROM registrations WHERE name LIKE '%foo?%' AND id = ? AND phone = ?"
         converted = db_mod._qmark_to_pyformat(sql)
         self.assertEqual(
             converted,
-            "SELECT * FROM registrations WHERE name LIKE '%foo?%' AND id = %s AND phone = %s",
+            "SELECT * FROM registrations WHERE name LIKE '%%foo?%%' AND id = %s AND phone = %s",
         )
 
         # Normalize postgres:// -> postgresql://
@@ -761,6 +761,38 @@ class UdaanHubTestCase(unittest.TestCase):
         only_jain = self.client.get("/registrations?food=Jain").get_data(as_text=True)
         self.assertIn("Zone2 Jain", only_jain)
         self.assertNotIn("Zone1 Regular", only_jain)
+
+    def test_postgres_qmark_escapes_percent_in_literals(self):
+        from udaan_hub.db import _PgConn, _qmark_to_pyformat
+
+        sql = "SELECT 1 FROM registrations WHERE source_key LIKE 'google:%' AND phone = ?"
+        self.assertEqual(
+            _qmark_to_pyformat(sql, escape_percent=True),
+            "SELECT 1 FROM registrations WHERE source_key LIKE 'google:%%' AND phone = %s",
+        )
+        self.assertEqual(
+            _qmark_to_pyformat("SELECT 1 FROM registrations WHERE note LIKE '%vip%'", escape_percent=False),
+            "SELECT 1 FROM registrations WHERE note LIKE '%vip%'",
+        )
+
+        calls: list[tuple[str, object]] = []
+
+        class _FakeRawPg:
+            def execute(self, query, params=None):
+                calls.append((query, params))
+                return self
+
+        pg = _PgConn(_FakeRawPg())
+        pg.execute(sql, ("9999999999",))
+        pg.execute("SELECT 1 FROM registrations WHERE source_key LIKE 'google:%'")
+        self.assertEqual(
+            calls[0],
+            ("SELECT 1 FROM registrations WHERE source_key LIKE 'google:%%' AND phone = %s", ("9999999999",)),
+        )
+        self.assertEqual(
+            calls[1],
+            ("SELECT 1 FROM registrations WHERE source_key LIKE 'google:%'", None),
+        )
 
 
 if __name__ == "__main__":

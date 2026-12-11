@@ -196,10 +196,10 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
                 SELECT 1 FROM registrations
                 WHERE source_key = ?
                    OR source_key = ?
-                   OR (source_key LIKE 'google:%' AND created_at = ? AND phone = ?)
+                   OR (source_key LIKE ? AND created_at = ? AND phone = ?)
                 LIMIT 1
                 """,
-                (source_key_value, legacy_source_key, raw_ts, phone),
+                (source_key_value, legacy_source_key, "google:%", raw_ts, phone),
             ).fetchone()
             deleted = con.execute(
                 "SELECT 1 FROM deleted_sources WHERE key = ? OR key = ? LIMIT 1",

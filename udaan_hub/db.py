@@ -21,8 +21,8 @@ def is_postgres() -> bool:
     return bool(get_database_url())
 
 
-def _qmark_to_pyformat(sql: str) -> str:
-    """Convert SQLite '?' placeholders to PostgreSQL '%s' outside quoted strings."""
+def _qmark_to_pyformat(sql: str, escape_percent: bool = True) -> str:
+    """Convert SQLite '?' placeholders to PostgreSQL '%s' and escape literal '%'."""
     out: list[str] = []
     in_single = False
     i = 0
@@ -37,8 +37,8 @@ def _qmark_to_pyformat(sql: str) -> str:
             out.append(ch)
         elif ch == "?" and not in_single:
             out.append("%s")
-        elif ch == "%" and not in_single:
-            out.append("%%")
+        elif ch == "%":
+            out.append("%%" if escape_percent else "%")
         else:
             out.append(ch)
         i += 1
@@ -52,8 +52,9 @@ class _PgConn:
         self._con = raw_con
 
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> Any:
-        pg_sql = _qmark_to_pyformat(sql)
-        return self._con.execute(pg_sql, tuple(params) if params else None)
+        has_params = bool(params)
+        pg_sql = _qmark_to_pyformat(sql, escape_percent=has_params)
+        return self._con.execute(pg_sql, tuple(params) if has_params else None)
 
     def commit(self) -> None:
         self._con.commit()
