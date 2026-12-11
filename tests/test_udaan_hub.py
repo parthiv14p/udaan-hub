@@ -456,6 +456,16 @@ class UdaanHubTestCase(unittest.TestCase):
         file_res.close()
         self.assertTrue(bool(csrf))
 
+    def test_gunicorn_create_app_triggers_sync(self) -> None:
+        import sys
+        import app as app_mod
+
+        with patch.dict(sys.modules, {"gunicorn": object()}):
+            with patch.object(app_mod, "start_background_sync") as mock_sync:
+                gun_app = app_mod.create_app()
+                self.assertIsNotNone(gun_app)
+                mock_sync.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

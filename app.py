@@ -34,6 +34,28 @@ _SYNC_THREAD_STARTED = False
 _SYNC_LOCK = threading.Lock()
 
 
+def _background_google_sync() -> None:
+    # Run initial check shortly after boot, then every 60s while app stays open.
+    time.sleep(8)
+    while True:
+        try:
+            if configured_sources():
+                imported, _ = sync_google_sheets(notify=True)
+                if imported:
+                    print(f"[UDAAN HUB] Auto-sync imported {imported} new Google Form response(s).")
+        except Exception as exc:
+            print(f"[UDAAN HUB] Google auto-sync warning: {exc}")
+        time.sleep(60)
+
+
+def start_background_sync() -> None:
+    global _SYNC_THREAD_STARTED
+    with _SYNC_LOCK:
+        if not _SYNC_THREAD_STARTED:
+            threading.Thread(target=_background_google_sync, daemon=True).start()
+            _SYNC_THREAD_STARTED = True
+
+
 def create_app() -> Flask:
     ensure_brand_assets()
     init_db()
@@ -60,28 +82,6 @@ def create_app() -> Flask:
 
 
 app = create_app()
-
-
-def _background_google_sync() -> None:
-    # Run initial check shortly after boot, then every 60s while app stays open.
-    time.sleep(8)
-    while True:
-        try:
-            if configured_sources():
-                imported, _ = sync_google_sheets(notify=True)
-                if imported:
-                    print(f"[UDAAN HUB] Auto-sync imported {imported} new Google Form response(s).")
-        except Exception as exc:
-            print(f"[UDAAN HUB] Google auto-sync warning: {exc}")
-        time.sleep(60)
-
-
-def start_background_sync() -> None:
-    global _SYNC_THREAD_STARTED
-    with _SYNC_LOCK:
-        if not _SYNC_THREAD_STARTED:
-            threading.Thread(target=_background_google_sync, daemon=True).start()
-            _SYNC_THREAD_STARTED = True
 
 
 def _is_udaan_already_running(port: int) -> bool:
