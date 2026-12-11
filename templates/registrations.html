@@ -21,80 +21,30 @@
   </div>
 </div>
 
-<!-- Division & Grouping Bar: Visual Proportional Strips for Slabs, Zones (3 Zones), & Food (2 Types) -->
-<div class="card" style="padding:14px 16px;margin-bottom:14px;display:grid;gap:12px">
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-    <div class="actions-row">
-      <span class="sub-text" style="margin:0;font-weight:750;text-transform:uppercase;letter-spacing:0.05em;font-size:11px">Divide by</span>
-      <a class="chip" style="display:inline-flex;align-items:center" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}" aria-pressed="{{ 'true' if not group_by else 'false' }}">All list ({{ rows|length }})</a>
-      <a class="chip" style="display:inline-flex;align-items:center" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='zone') }}" aria-pressed="{{ 'true' if group_by == 'zone' else 'false' }}">Zones ({{ zones_summary|length }})</a>
-      <a class="chip" style="display:inline-flex;align-items:center" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='food') }}" aria-pressed="{{ 'true' if group_by == 'food' else 'false' }}">Food ({{ foods_summary|length }})</a>
-      <a class="chip" style="display:inline-flex;align-items:center" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='slab') }}" aria-pressed="{{ 'true' if group_by == 'slab' else 'false' }}">Slabs</a>
-    </div>
+<!-- Compact Inline Filters & Grouping Bar (Shopify / Notion clean style) -->
+<div class="card" style="padding:12px 16px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+  <div class="actions-row" style="gap:6px">
+    <span style="font-size:12px;font-weight:650;color:var(--muted);margin-right:4px">Group:</span>
+    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}" aria-pressed="{{ 'true' if not group_by else 'false' }}">All ({{ rows|length }})</a>
+    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='slab') }}" aria-pressed="{{ 'true' if group_by == 'slab' else 'false' }}">Slabs</a>
+    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='zone') }}" aria-pressed="{{ 'true' if group_by == 'zone' else 'false' }}">Zones ({{ zones_summary|length }})</a>
+    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='food') }}" aria-pressed="{{ 'true' if group_by == 'food' else 'false' }}">Food ({{ foods_summary|length }})</a>
+  </div>
+
+  <div class="actions-row" style="gap:6px">
+    {% for z in zones_summary %}
+      <a class="pill {{ 'paid' if zone_filter|lower == z.label|lower else 'neutral' }}" href="{{ url_for('main.registrations', q=q, zone='' if zone_filter|lower == z.label|lower else z.label, food=food_filter, slab=slab_filter, group=group_by) }}">
+        {{ z.label }}: {{ z.total }}
+      </a>
+    {% endfor %}
+    {% for f in foods_summary %}
+      <a class="pill {{ 'warning' if food_filter|lower == f.label|lower else 'neutral' }}" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food='' if food_filter|lower == f.label|lower else f.label, slab=slab_filter, group=group_by) }}">
+        {{ f.label }}: {{ f.total }}
+      </a>
+    {% endfor %}
     {% if zone_filter or food_filter or slab_filter %}
       <a class="btn small ghost" href="{{ url_for('main.registrations', q=q, group=group_by) }}">Clear filters</a>
     {% endif %}
-  </div>
-
-  {% set s_sum_total = slabs_summary|sum(attribute='total') or 1 %}
-  {% set z_sum_total = zones_summary|sum(attribute='total') or 1 %}
-  {% set f_sum_total = foods_summary|sum(attribute='total') or 1 %}
-  {% set strip_colors = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#e11d48'] %}
-
-  <div class="division-strips">
-    <div class="division-strip-card">
-      <div class="division-strip-title">By Slab Name</div>
-      <div class="division-mini-bars">
-        {% for s in slabs_summary if s.total > 0 %}
-          <span style="width:{{ ((s.total / s_sum_total) * 100)|round(1) }}%;background:{{ strip_colors[loop.index0 % (strip_colors|length)] }}"></span>
-        {% endfor %}
-      </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
-        {% for s in slabs_summary %}
-          <a class="pill {{ 'paid' if slab_filter|lower == s.name|lower else 'neutral' }}" style="font-size:11px"
-             href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab='' if slab_filter|lower == s.name|lower else s.name, group=group_by) }}">
-            <span class="swatch" style="background:{{ strip_colors[loop.index0 % (strip_colors|length)] }}"></span>
-            {{ s.name }}: {{ s.total }}
-          </a>
-        {% endfor %}
-      </div>
-    </div>
-
-    <div class="division-strip-card">
-      <div class="division-strip-title">By Zone</div>
-      <div class="division-mini-bars">
-        {% for z in zones_summary if z.total > 0 %}
-          <span style="width:{{ ((z.total / z_sum_total) * 100)|round(1) }}%;background:{{ strip_colors[(loop.index0 + 2) % (strip_colors|length)] }}"></span>
-        {% endfor %}
-      </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
-        {% for z in zones_summary %}
-          <a class="pill {{ 'paid' if zone_filter|lower == z.label|lower else 'neutral' }}" style="font-size:11px"
-             href="{{ url_for('main.registrations', q=q, zone='' if zone_filter|lower == z.label|lower else z.label, food=food_filter, slab=slab_filter, group=group_by) }}">
-            {{ z.label }}: {{ z.total }}
-          </a>
-        {% endfor %}
-      </div>
-    </div>
-
-    <div class="division-strip-card">
-      <div class="division-strip-title">By Food Type</div>
-      <div class="division-mini-bars">
-        {% for f in foods_summary if f.total > 0 %}
-          {% set fl = f.label|lower %}
-          {% set f_col = '#f59e0b' if 'jain' in fl else ('#10b981' if ('veg' in fl or 'regular' in fl) and 'non' not in fl else '#f43f5e') %}
-          <span style="width:{{ ((f.total / f_sum_total) * 100)|round(1) }}%;background:{{ f_col }}"></span>
-        {% endfor %}
-      </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
-        {% for f in foods_summary %}
-          <a class="pill {{ 'warning' if food_filter|lower == f.label|lower else 'neutral' }}" style="font-size:11px"
-             href="{{ url_for('main.registrations', q=q, zone=zone_filter, food='' if food_filter|lower == f.label|lower else f.label, slab=slab_filter, group=group_by) }}">
-            {{ f.label }}: {{ f.total }}
-          </a>
-        {% endfor %}
-      </div>
-    </div>
   </div>
 </div>
 

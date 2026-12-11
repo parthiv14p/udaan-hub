@@ -224,25 +224,26 @@
     }
   });
 
-  // ---------- ApexCharts Pro Dashboard Engine (Slabs, Zones, Food, Zone x Food Matrix) ----------
-  let activeApexCharts = [];
+  // ---------- Unified Tabbed Analytics Engine (By Slab · By Zone · By Food) ----------
+  let activeApexChart = null;
+  let activeAnalyticsTab = sessionStorage.getItem("udaan-analytics-tab") || "slab";
 
   function destroyApexCharts() {
-    activeApexCharts.forEach((c) => {
+    if (activeApexChart) {
       try {
-        c.destroy();
+        activeApexChart.destroy();
       } catch {
         // Ignore already unmounted container.
       }
-    });
-    activeApexCharts = [];
+      activeApexChart = null;
+    }
   }
 
   function formatInr(n) {
     return "₹" + Number(n || 0).toLocaleString("en-IN");
   }
 
-  function initApexDashboardCharts(attempt = 0) {
+  function renderActiveTabChart(attempt = 0) {
     const dataEl = document.getElementById("udaan-charts-data");
     if (!dataEl) {
       destroyApexCharts();
@@ -250,7 +251,7 @@
     }
     if (typeof window.ApexCharts === "undefined") {
       if (attempt < 15) {
-        setTimeout(() => initApexDashboardCharts(attempt + 1), 150);
+        setTimeout(() => renderActiveTabChart(attempt + 1), 150);
       }
       return;
     }
@@ -264,143 +265,90 @@
 
     destroyApexCharts();
     const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-    const textColor = isDark ? "#cbd5e1" : "#334155";
-    const mutedColor = isDark ? "#94a3b8" : "#64748b";
-    const gridColor = isDark ? "rgba(255,255,255,0.08)" : "#e5e7eb";
-    const fontFamily = '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
+    const textColor = isDark ? "#e5e7eb" : "#111827";
+    const mutedColor = isDark ? "#9ca3af" : "#6b7280";
+    const gridColor = isDark ? "#262932" : "#e5e7eb";
+    const fontFamily = '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
     const themeMode = isDark ? "dark" : "light";
 
-    // 1A. Slab Name Donut Chart
-    const slabDonutEl = document.getElementById("apex-slab-donut");
-    const activeSlabs = (payload.slabs || []).filter((s) => s.count > 0);
-    if (slabDonutEl && activeSlabs.length) {
-      const slabDonut = new window.ApexCharts(slabDonutEl, {
-        chart: {
-          type: "donut",
-          height: 235,
-          background: "transparent",
-          fontFamily,
-          events: {
-            dataPointSelection: (_e, _ctx, cfg) => {
-              const s = activeSlabs[cfg.dataPointIndex];
-              if (s) window.location.href = `/registrations?slab=${encodeURIComponent(s.name)}`;
-            },
-          },
-        },
-        theme: { mode: themeMode },
-        series: activeSlabs.map((s) => s.count),
-        labels: activeSlabs.map((s) => s.name),
-        colors: ["#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#e11d48"],
-        stroke: { width: 3, colors: [isDark ? "#11151f" : "#ffffff"] },
-        plotOptions: {
-          pie: {
-            donut: {
-              size: "70%",
-              labels: {
-                show: true,
-                name: { show: true, fontSize: "12px", fontWeight: 700, color: mutedColor },
-                value: {
-                  show: true,
-                  fontSize: "20px",
-                  fontWeight: 800,
-                  color: textColor,
-                  formatter: (v) => `${v}`,
-                },
-                total: {
-                  show: true,
-                  label: "Collected",
-                  fontSize: "11px",
-                  fontWeight: 700,
-                  color: mutedColor,
-                  formatter: () => formatInr(payload.revenue),
-                },
-              },
-            },
-          },
-        },
-        legend: { show: false },
-        dataLabels: { enabled: false },
-        tooltip: {
-          y: {
-            formatter: (val, opts) => {
-              const s = activeSlabs[opts.seriesIndex];
-              return `${val} guests · ${formatInr(s ? s.revenue : 0)}`;
-            },
-          },
-        },
-      });
-      slabDonut.render();
-      activeApexCharts.push(slabDonut);
-    }
+    if (activeAnalyticsTab === "slab") {
+      const el = document.getElementById("apex-tab-slab");
+      const slabs = payload.slabs || [];
+      if (!el || !slabs.length || (payload.total || 0) === 0) return;
 
-    // 1B. Slab Name Horizontal Paid vs Pending Bar Chart
-    const slabBarsEl = document.getElementById("apex-slab-bars");
-    const allSlabs = payload.slabs || [];
-    if (slabBarsEl && allSlabs.length && (payload.total || 0) > 0) {
-      const slabBars = new window.ApexCharts(slabBarsEl, {
+      activeApexChart = new window.ApexCharts(el, {
         chart: {
           type: "bar",
-          height: 235,
+          height: 270,
           stacked: true,
           background: "transparent",
           fontFamily,
           toolbar: { show: false },
           events: {
             dataPointSelection: (_e, _ctx, cfg) => {
-              const s = allSlabs[cfg.dataPointIndex];
+              const s = slabs[cfg.dataPointIndex];
               if (s) window.location.href = `/registrations?slab=${encodeURIComponent(s.name)}`;
             },
           },
         },
         theme: { mode: themeMode },
         series: [
-          { name: "Verified Paid", data: allSlabs.map((s) => s.paid) },
-          { name: "Pending", data: allSlabs.map((s) => s.pending) },
+          { name: "Verified Paid", data: slabs.map((s) => s.paid) },
+          { name: "Pending", data: slabs.map((s) => s.pending) },
         ],
         colors: ["#10b981", "#f59e0b"],
         plotOptions: {
           bar: {
             horizontal: true,
-            barHeight: "56%",
+            barHeight: "52%",
             borderRadius: 6,
             borderRadiusApplication: "end",
           },
         },
         dataLabels: {
           enabled: true,
-          style: { fontSize: "11px", fontWeight: 700 },
+          style: { fontSize: "12px", fontWeight: 600 },
           formatter: (v) => (v > 0 ? v : ""),
         },
         xaxis: {
-          categories: allSlabs.map((s) => s.name),
-          labels: { style: { colors: mutedColor, fontSize: "11px" } },
+          categories: slabs.map((s) => s.name),
+          labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
           axisBorder: { show: false },
           axisTicks: { show: false },
         },
         yaxis: {
-          labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 600 } },
+          labels: { style: { colors: textColor, fontSize: "12.5px", fontWeight: 600 } },
         },
         grid: { borderColor: gridColor, strokeDashArray: 4 },
         legend: {
           position: "top",
-          horizontalAlign: "right",
-          fontSize: "11.5px",
+          horizontalAlign: "left",
+          fontSize: "12px",
           labels: { colors: mutedColor },
           markers: { size: 7, shape: "circle" },
         },
+        tooltip: {
+          y: {
+            formatter: (val, opts) => {
+              const s = slabs[opts.dataPointIndex];
+              return `${val} guests · ${formatInr(s ? s.revenue : 0)} collected`;
+            },
+          },
+        },
       });
-      slabBars.render();
-      activeApexCharts.push(slabBars);
+      activeApexChart.render();
+      return;
     }
 
-    // 2. Zone Breakdown Gradient Stacked Column Chart
-    const zoneEl = document.getElementById("apex-zone-bars");
-    const zones = payload.zones || [];
-    if (zoneEl && zones.length) {
-      const zoneChart = new window.ApexCharts(zoneEl, {
+    if (activeAnalyticsTab === "zone") {
+      const el = document.getElementById("apex-tab-zone");
+      const zones = payload.zones || [];
+      if (!el || !zones.length) return;
+
+      activeApexChart = new window.ApexCharts(el, {
         chart: {
           type: "bar",
-          height: 255,
+          height: 270,
           stacked: true,
           background: "transparent",
           fontFamily,
@@ -417,26 +365,16 @@
           { name: "Verified Paid", data: zones.map((z) => z.paid) },
           { name: "Pending", data: zones.map((z) => z.pending) },
         ],
-        colors: ["#4f46e5", "#cbd5e1"],
-        fill: {
-          type: "gradient",
-          gradient: {
-            shade: isDark ? "dark" : "light",
-            type: "vertical",
-            shadeIntensity: 0.25,
-            opacityFrom: 0.95,
-            opacityTo: 0.85,
-          },
-        },
+        colors: ["#2563eb", isDark ? "#374151" : "#d1d5db"],
         plotOptions: {
           bar: {
-            columnWidth: "44%",
-            borderRadius: 8,
+            columnWidth: zones.length <= 2 ? "54px" : "42%",
+            borderRadius: 6,
             borderRadiusApplication: "end",
             dataLabels: {
               total: {
                 enabled: true,
-                style: { fontSize: "12px", fontWeight: 800, color: textColor },
+                style: { fontSize: "12px", fontWeight: 700, color: textColor },
               },
             },
           },
@@ -444,41 +382,43 @@
         dataLabels: { enabled: false },
         xaxis: {
           categories: zones.map((z) => z.label),
-          labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 700 } },
+          labels: { style: { colors: textColor, fontSize: "12.5px", fontWeight: 600 } },
           axisBorder: { show: false },
           axisTicks: { show: false },
         },
         yaxis: {
-          labels: { style: { colors: mutedColor, fontSize: "11px" }, formatter: (v) => Math.round(v) },
+          labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
         },
         grid: { borderColor: gridColor, strokeDashArray: 4 },
         legend: {
           position: "top",
-          horizontalAlign: "right",
-          fontSize: "11.5px",
+          horizontalAlign: "left",
+          fontSize: "12px",
           labels: { colors: mutedColor },
           markers: { size: 7, shape: "circle" },
         },
       });
-      zoneChart.render();
-      activeApexCharts.push(zoneChart);
+      activeApexChart.render();
+      return;
     }
 
-    // 3. Food Preference Semi-Circle Catering Donut
-    const foodEl = document.getElementById("apex-food-gauge");
-    const foods = payload.foods || [];
-    if (foodEl && foods.length) {
+    if (activeAnalyticsTab === "food") {
+      const el = document.getElementById("apex-tab-food");
+      const foods = payload.foods || [];
+      if (!el || !foods.length) return;
+
       const foodColors = foods.map((f, idx) => {
         const l = String(f.label || "").toLowerCase();
         if (l.includes("jain")) return "#f59e0b";
         if ((l.includes("veg") || l.includes("regular")) && !l.includes("non")) return "#10b981";
-        if (l.includes("non")) return "#e11d48";
-        return ["#0ea5e9", "#6366f1", "#64748b"][idx % 3];
+        if (l.includes("non")) return "#ef4444";
+        return ["#2563eb", "#6366f1", "#6b7280"][idx % 3];
       });
-      const foodChart = new window.ApexCharts(foodEl, {
+
+      activeApexChart = new window.ApexCharts(el, {
         chart: {
           type: "donut",
-          height: 245,
+          height: 270,
           background: "transparent",
           fontFamily,
           events: {
@@ -492,23 +432,20 @@
         series: foods.map((f) => f.total),
         labels: foods.map((f) => f.label),
         colors: foodColors,
-        stroke: { width: 3, colors: [isDark ? "#11151f" : "#ffffff"] },
+        stroke: { width: 3, colors: [isDark ? "#15171c" : "#ffffff"] },
         plotOptions: {
           pie: {
-            startAngle: -90,
-            endAngle: 90,
-            offsetY: 16,
             donut: {
-              size: "70%",
+              size: "68%",
               labels: {
                 show: true,
-                name: { show: true, offsetY: -10, fontSize: "12px", fontWeight: 700, color: mutedColor },
-                value: { show: true, offsetY: -6, fontSize: "24px", fontWeight: 800, color: textColor },
+                name: { show: true, fontSize: "12px", fontWeight: 600, color: mutedColor },
+                value: { show: true, fontSize: "24px", fontWeight: 700, color: textColor },
                 total: {
                   show: true,
                   label: "Total Plates",
                   fontSize: "11.5px",
-                  fontWeight: 700,
+                  fontWeight: 600,
                   color: mutedColor,
                   formatter: () => `${payload.total || 0}`,
                 },
@@ -516,118 +453,58 @@
             },
           },
         },
-        grid: { padding: { bottom: -28 } },
-        legend: { show: false },
+        legend: {
+          position: "bottom",
+          fontSize: "12px",
+          labels: { colors: textColor },
+          markers: { size: 7, shape: "circle" },
+        },
         dataLabels: {
           enabled: true,
-          style: { fontSize: "11.5px", fontWeight: 700 },
+          style: { fontSize: "12px", fontWeight: 700 },
           dropShadow: { enabled: false },
         },
         tooltip: {
           y: {
             formatter: (val, opts) => {
               const f = foods[opts.seriesIndex];
-              return `${val} plates (${f ? f.paid : 0} paid · ${f ? f.pending : 0} pending)`;
+              return `${val} plates (${f ? f.paid : 0} Paid · ${f ? f.pending : 0} Pending)`;
             },
           },
         },
       });
-      foodChart.render();
-      activeApexCharts.push(foodChart);
-    }
-
-    // 4. Zone x Food Interactive Heatmap Matrix
-    const matrixEl = document.getElementById("apex-food-matrix");
-    const matrixRows = payload.matrix || [];
-    if (matrixEl && matrixRows.length && foods.length) {
-      const heatmapSeries = [...matrixRows].reverse().map((row) => ({
-        name: row.label,
-        data: foods.map((f) => {
-          const cell = (row.cells && row.cells[f.label]) || { total: 0, paid: 0, pending: 0 };
-          return {
-            x: f.label,
-            y: cell.total,
-            paid: cell.paid,
-            pending: cell.pending,
-          };
-        }),
-      }));
-
-      let maxCell = 1;
-      matrixRows.forEach((row) => {
-        foods.forEach((f) => {
-          const v = row.cells?.[f.label]?.total || 0;
-          if (v > maxCell) maxCell = v;
-        });
-      });
-
-      const lowMax = Math.max(1, Math.floor(maxCell / 2));
-      const heatmapRanges = [
-        { from: 0, to: 0, color: isDark ? "#171f30" : "#f1f5f9", name: "Empty" },
-        { from: 1, to: lowMax, color: "#a5b4fc", name: "Active" },
-      ];
-      if (maxCell > lowMax) {
-        heatmapRanges.push({ from: lowMax + 1, to: maxCell, color: "#4f46e5", name: "High" });
-      }
-
-      const matrixChart = new window.ApexCharts(matrixEl, {
-        chart: {
-          type: "heatmap",
-          height: Math.max(230, matrixRows.length * 56 + 60),
-          background: "transparent",
-          fontFamily,
-          toolbar: { show: false },
-          events: {
-            dataPointSelection: (_e, _ctx, cfg) => {
-              const zRow = heatmapSeries[cfg.seriesIndex];
-              const foodCol = foods[cfg.dataPointIndex];
-              if (zRow && foodCol) {
-                window.location.href = `/registrations?zone=${encodeURIComponent(zRow.name)}&food=${encodeURIComponent(foodCol.label)}`;
-              }
-            },
-          },
-        },
-        theme: { mode: themeMode },
-        series: heatmapSeries,
-        plotOptions: {
-          heatmap: {
-            radius: 10,
-            enableShades: false,
-            colorScale: {
-              ranges: heatmapRanges,
-            },
-          },
-        },
-        stroke: { width: 3, colors: [isDark ? "#11151f" : "#ffffff"] },
-        dataLabels: {
-          enabled: true,
-          style: { colors: [isDark ? "#f8fafc" : "#0f172a"], fontSize: "13px", fontWeight: 800 },
-        },
-        xaxis: {
-          labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 700 } },
-          axisBorder: { show: false },
-          axisTicks: { show: false },
-        },
-        yaxis: {
-          labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 700 } },
-        },
-        legend: { show: false },
-        tooltip: {
-          custom: ({ seriesIndex, dataPointIndex }) => {
-            const z = heatmapSeries[seriesIndex];
-            const pt = z?.data?.[dataPointIndex];
-            if (!z || !pt) return "";
-            return `<div style="padding:8px 11px;font-family:${fontFamily};font-size:12px">
-              <strong>${z.name} · ${pt.x}</strong><br>
-              ${pt.y} total plates (${pt.paid} Paid · ${pt.pending} Pending)
-            </div>`;
-          },
-        },
-      });
-      matrixChart.render();
-      activeApexCharts.push(matrixChart);
+      activeApexChart.render();
     }
   }
+
+  function applyAnalyticsTab(tabName) {
+    if (!tabName) tabName = "slab";
+    activeAnalyticsTab = tabName;
+    sessionStorage.setItem("udaan-analytics-tab", tabName);
+
+    document.querySelectorAll("[data-analytics-tab]").forEach((btn) => {
+      btn.setAttribute("aria-selected", btn.dataset.analyticsTab === tabName ? "true" : "false");
+    });
+    document.querySelectorAll("[data-analytics-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.analyticsPanel !== tabName;
+    });
+    renderActiveTabChart();
+  }
+
+  function initApexDashboardCharts() {
+    if (!document.getElementById("udaan-charts-data")) {
+      destroyApexCharts();
+      return;
+    }
+    applyAnalyticsTab(activeAnalyticsTab);
+  }
+
+  document.addEventListener("click", (e) => {
+    const tabBtn = e.target.closest("[data-analytics-tab]");
+    if (tabBtn) {
+      applyAnalyticsTab(tabBtn.dataset.analyticsTab);
+    }
+  });
 
   // ---------- Soft Page Refresh (Real-Time Cross-Device Sync) ----------
   let lastKnownVersion = null;

@@ -15,7 +15,7 @@
   <title>{% block title %}UDAAN HUB{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
   <script>
     if (localStorage.getItem("udaan-theme") === "dark") {
       document.documentElement.setAttribute("data-theme", "dark");
@@ -26,38 +26,40 @@
 <body data-authenticated="{{ '1' if session.get('user_id') else '0' }}">
 {% if session.get('user_id') %}
   <div class="app-shell">
-    <!-- Ultra-Minimal Floating Pill Top Header (No Left Sidebar) -->
-    <header class="floating-header">
-      <div class="header-inner">
-        <a class="brand-pill" href="{{ url_for('main.dashboard') }}">
-          <img class="brand-logo" src="{{ url_for('static', filename='udaan-logo.png') }}" alt="UDAAN HUB">
-          <span class="brand-title">UDAAN HUB</span>
+    <!-- Full-Width Attached Top Navigation Bar -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <a class="brand-link" href="{{ url_for('main.dashboard') }}">
+            <img class="brand-logo" src="{{ url_for('static', filename='udaan-logo.png') }}" alt="UDAAN HUB">
+            <span class="brand-title">UDAAN HUB</span>
+          </a>
+
+          <nav class="top-nav" aria-label="Primary navigation">
+            <a class="top-nav-link {{ 'active' if request.endpoint == 'main.dashboard' else '' }}" href="{{ url_for('main.dashboard') }}">
+              Dashboard
+            </a>
+            <a class="top-nav-link {{ 'active' if request.endpoint in ('main.registrations', 'main.registration_form', 'main.import_registrations') else '' }}" href="{{ url_for('main.registrations') }}">
+              Registrations
+            </a>
+            <a class="top-nav-link {{ 'active' if request.endpoint == 'main.payments' else '' }}" href="{{ url_for('main.payments') }}">
+              Payments
+              <span class="nav-count" data-badge-pending {{ 'hidden' if not badges.pending else '' }}>{{ badges.pending }}</span>
+            </a>
+            <a class="top-nav-link {{ 'active' if request.endpoint == 'main.slabs' else '' }}" href="{{ url_for('main.slabs') }}">
+              Slabs
+            </a>
+            <a class="top-nav-link {{ 'active' if request.endpoint == 'main.google_sync' else '' }}" href="{{ url_for('main.google_sync') }}">
+              Google Sync
+            </a>
+          </nav>
+        </div>
+
+        <div class="topbar-right">
           <span id="live-status-pill" class="live-pill" title="Real-time Desktop & iOS sync status">
             <span class="live-dot"></span>
             <span id="live-status-text">Live</span>
           </span>
-        </a>
-
-        <nav class="nav-pill-dock" aria-label="Primary navigation">
-          <a class="pill-nav-link {{ 'active' if request.endpoint == 'main.dashboard' else '' }}" href="{{ url_for('main.dashboard') }}">
-            Dashboard
-          </a>
-          <a class="pill-nav-link {{ 'active' if request.endpoint in ('main.registrations', 'main.registration_form', 'main.import_registrations') else '' }}" href="{{ url_for('main.registrations') }}">
-            Registrations
-          </a>
-          <a class="pill-nav-link {{ 'active' if request.endpoint == 'main.payments' else '' }}" href="{{ url_for('main.payments') }}">
-            Payments
-            <span class="pill-nav-badge" data-badge-pending {{ 'hidden' if not badges.pending else '' }}>{{ badges.pending }}</span>
-          </a>
-          <a class="pill-nav-link {{ 'active' if request.endpoint == 'main.slabs' else '' }}" href="{{ url_for('main.slabs') }}">
-            Slabs
-          </a>
-          <a class="pill-nav-link {{ 'active' if request.endpoint == 'main.google_sync' else '' }}" href="{{ url_for('main.google_sync') }}">
-            Google Sync
-          </a>
-        </nav>
-
-        <div class="utility-pill">
           <a class="icon-btn" href="{{ url_for('main.reports_csv') }}" title="Export CSV" aria-label="Export CSV">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           </a>
@@ -78,8 +80,8 @@
     <main class="main-content">
       <div class="page-header">
         <div>
-          <div class="page-eyebrow">UDAAN : HIGH FIVE</div>
           <h1 class="page-title">{% block heading %}Dashboard{% endblock %}</h1>
+          <p class="page-subtitle">{% block subheading %}UDAAN : HIGH FIVE{% endblock %}</p>
         </div>
         {% block header_actions %}{% endblock %}
       </div>
@@ -96,7 +98,7 @@
     </main>
   </div>
 
-  <!-- iOS / Mobile Bottom Floating Pill Navigation -->
+  <!-- Attached iOS / Mobile Bottom Tab Bar -->
   <nav class="mobile-tabbar" aria-label="Mobile navigation">
     <a class="tab-item {{ 'active' if request.endpoint == 'main.dashboard' else '' }}" href="{{ url_for('main.dashboard') }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
@@ -154,7 +156,7 @@
     </div>
   </div>
 
-  <!-- In-App Lightbox Modal (for Proof Previews & Slab Email Preview) -->
+  <!-- In-App Lightbox Modal -->
   <div id="preview-modal" class="modal-backdrop" hidden>
     <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title">
       <div class="modal-head">

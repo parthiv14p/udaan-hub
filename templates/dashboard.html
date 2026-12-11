@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Dashboard — UDAAN HUB{% endblock %}
-{% block heading %}Dashboard overview{% endblock %}
+{% block heading %}Overview{% endblock %}
+{% block subheading %}Live registration telemetry, payment verification, and revenue · UDAAN : HIGH FIVE{% endblock %}
 {% block header_actions %}
   <div class="actions-row">
     <a class="btn" href="{{ url_for('main.registration_form') }}">＋ Add registration</a>
@@ -14,190 +15,214 @@
 {% block content %}
 {% set safe_total = total if total else 1 %}
 {% set paid_pct = ((paid / safe_total) * 100)|round(1) if total else 0 %}
-{% set pending_pct = ((pending / safe_total) * 100)|round(1) if total else 0 %}
-{% set rev_target = expected_revenue if expected_revenue else (revenue if revenue else 1) %}
-{% set rev_pct = ((revenue / rev_target) * 100)|round(1) if expected_revenue else (100 if revenue else 0) %}
 
-<section class="kpi-grid">
-  <div class="kpi-card">
-    <div class="kpi-head">
-      <span class="kpi-label">Total Registrations</span>
-      <span class="kpi-icon accent">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
-      </span>
+<!-- 1. Unified 4-Stat Shopify-style Metric Strip -->
+<section class="stat-strip">
+  <div class="stat-cell">
+    <div class="stat-label">
+      <span>Total Registrations</span>
+      <a href="{{ url_for('main.registrations') }}" style="font-weight:500">View all</a>
     </div>
-    <div class="kpi-value tnum">{{ total }}</div>
-    <div class="kpi-foot"><span>Across {{ slabs|length }} slabs</span><a href="{{ url_for('main.registrations') }}">Directory →</a></div>
-    <div class="kpi-meter"><div class="kpi-meter-bar" style="width:100%"></div></div>
+    <div class="stat-value tnum">{{ total }}</div>
+    <div class="stat-meta">{{ slabs|length }} registration slabs configured</div>
   </div>
 
-  <div class="kpi-card">
-    <div class="kpi-head">
-      <span class="kpi-label">Verified Paid</span>
-      <span class="kpi-icon success">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-      </span>
+  <div class="stat-cell">
+    <div class="stat-label">
+      <span>Verified Paid</span>
+      <span class="pill paid tnum">{{ paid_pct }}%</span>
     </div>
-    <div class="kpi-value tnum">{{ paid }}</div>
-    <div class="kpi-foot"><span>Approved payments</span><strong class="tnum">{{ paid_pct }}%</strong></div>
-    <div class="kpi-meter"><div class="kpi-meter-bar success" style="width:{{ paid_pct }}%"></div></div>
+    <div class="stat-value tnum">{{ paid }}</div>
+    <div class="stat-meta">Approved &amp; confirmation emailed</div>
   </div>
 
-  <div class="kpi-card">
-    <div class="kpi-head">
-      <span class="kpi-label">Awaiting Review</span>
-      <span class="kpi-icon warning">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-      </span>
+  <div class="stat-cell">
+    <div class="stat-label">
+      <span>Awaiting Review</span>
+      {% if pending > 0 %}<a href="{{ url_for('main.payments') }}" style="font-weight:600">Review →</a>{% endif %}
     </div>
-    <div class="kpi-value tnum">{{ pending }}</div>
-    <div class="kpi-foot"><span>Pending verification</span><a href="{{ url_for('main.payments') }}">Review →</a></div>
-    <div class="kpi-meter"><div class="kpi-meter-bar warning" style="width:{{ pending_pct }}%"></div></div>
+    <div class="stat-value tnum">{{ pending }}</div>
+    <div class="stat-meta">Pending payment verification</div>
   </div>
 
-  <div class="kpi-card">
-    <div class="kpi-head">
-      <span class="kpi-label">Collected Revenue</span>
-      <span class="kpi-icon gold">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12"/><path d="M6 8h12"/><path d="M6 13l8.5 8"/><path d="M6 13h3a4 4 0 0 0 0-8"/></svg>
-      </span>
+  <div class="stat-cell">
+    <div class="stat-label"><span>Collected Revenue</span></div>
+    <div class="stat-value tnum">₹{{ "{:,}".format(revenue) }}</div>
+    <div class="stat-meta tnum">
+      {% if expected_revenue > revenue %}of ₹{{ "{:,}".format(expected_revenue) }} total pipeline{% else %}Approved payments ledger{% endif %}
     </div>
-    <div class="kpi-value tnum">₹{{ "{:,}".format(revenue) }}</div>
-    <div class="kpi-foot">
-      <span>{% if expected_revenue > revenue %}of ₹{{ "{:,}".format(expected_revenue) }} total{% else %}Approved ledger{% endif %}</span>
-      <strong class="tnum">{{ rev_pct }}%</strong>
-    </div>
-    <div class="kpi-meter"><div class="kpi-meter-bar gold" style="width:{{ rev_pct }}%"></div></div>
   </div>
 </section>
 
-<!-- PRO ANALYTICS ROW 1: Slab Name (Donut + Horizontal Bars) & Zone Breakdown (Column Chart) -->
-<section class="analytics-row-top">
-  <div class="card">
-    <div class="card-header">
-      <div>
-        <h3 class="card-title">Registration mix by slab</h3>
-        <p class="card-subtitle">Participant share &amp; Paid vs Pending status across slabs</p>
-      </div>
-      <a class="btn small" href="{{ url_for('main.slabs') }}">Manage slabs →</a>
+<!-- 2. ONE Clean Unified Tabbed Analytics Card (By Slab · By Zone · By Food) -->
+<section class="card" style="margin-bottom:18px">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Registration breakdown</h2>
+      <p class="card-subtitle">Switch tabs to view counts, paid ratio, and breakdown links</p>
     </div>
+    <div class="segmented-tabs" role="tablist" aria-label="Breakdown dimensions">
+      <button type="button" class="seg-tab" role="tab" data-analytics-tab="slab" aria-selected="true">By Slab</button>
+      <button type="button" class="seg-tab" role="tab" data-analytics-tab="zone" aria-selected="false">By Zone</button>
+      <button type="button" class="seg-tab" role="tab" data-analytics-tab="food" aria-selected="false">By Food</button>
+    </div>
+  </div>
 
-    {% if total > 0 %}
-      <div class="slab-dual-stage">
-        <div id="apex-slab-donut" class="apex-stage" style="min-height:230px"></div>
-        <div id="apex-slab-bars" class="apex-stage" style="min-height:230px"></div>
-      </div>
-    {% else %}
-      <div class="empty-state">Sync Google Forms or add registrations to see Slab charts.</div>
-    {% endif %}
+  {% set palette = ['#2563eb', '#10b981', '#f59e0b', '#6366f1', '#ec4899'] %}
 
-    {% set slab_colors = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#e11d48'] %}
-    <div class="slab-pill-strip">
+  <!-- TAB 1: BY SLAB -->
+  <div class="analytics-split" data-analytics-panel="slab">
+    <div>
+      {% if total > 0 %}
+        <div id="apex-tab-slab" class="apex-canvas"></div>
+      {% else %}
+        <div class="empty-state">Sync Google Forms or add registrations to inspect slab analytics.</div>
+      {% endif %}
+    </div>
+    <div class="breakdown-list">
       {% for s in slabs %}
-        <a class="metric-chip-link tnum" href="{{ url_for('main.registrations', slab=s.name) }}">
-          <span class="swatch" style="background:{{ slab_colors[loop.index0 % (slab_colors|length)] }}"></span>
-          <strong>{{ s.name }}</strong>
-          <span style="color:var(--muted)">{{ s['count'] }} · ₹{{ "{:,}".format(s.paid_revenue) }}</span>
+        {% set w = ((s['count'] / safe_total) * 100)|round(1) if total else 0 %}
+        <a class="breakdown-row" href="{{ url_for('main.registrations', slab=s.name) }}">
+          <div class="breakdown-top">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0">
+              <span class="swatch" style="background:{{ palette[loop.index0 % (palette|length)] }}"></span>
+              <strong>{{ s.name }}</strong>
+              <span style="color:var(--muted);font-size:12px" class="tnum">{{ s.price|inr }}</span>
+            </div>
+            <div class="tnum" style="font-weight:700">
+              {{ s['count'] }} <span style="color:var(--muted);font-weight:500">· ₹{{ "{:,}".format(s.paid_revenue) }}</span>
+            </div>
+          </div>
+          <div class="breakdown-bar-track">
+            <div class="breakdown-bar-fill" style="width:{{ w }}%;background:{{ palette[loop.index0 % (palette|length)] }}"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)" class="tnum">
+            <span>{{ s.paid_count }} Paid · {{ s.pending_count }} Pending</span>
+            <span>{{ w|round(0)|int }}%</span>
+          </div>
         </a>
       {% endfor %}
     </div>
   </div>
 
-  <div class="card">
-    <div class="card-header">
-      <div>
-        <h3 class="card-title">Divided by Zone</h3>
-        <p class="card-subtitle">Verified Paid vs Pending breakdown by Zone</p>
-      </div>
-      <a class="btn small" href="{{ url_for('main.registrations', group='zone') }}">Group view →</a>
-    </div>
-
-    {% if zone_breakdown %}
-      <div id="apex-zone-bars" class="apex-stage"></div>
-      <div class="slab-pill-strip">
-        {% for z in zone_breakdown %}
-          <a class="metric-chip-link tnum" href="{{ url_for('main.registrations', zone=z.label) }}">
-            <strong>{{ z.label }}</strong>
-            <span style="color:var(--muted)">{{ z.paid }}/{{ z.total }} paid</span>
-          </a>
-        {% endfor %}
-      </div>
-    {% else %}
-      <div class="empty-state">No zone data recorded yet.</div>
-    {% endif %}
-  </div>
-</section>
-
-<!-- PRO ANALYTICS ROW 2: Food Preference Semi-Gauge + 2D Zone x Food Heatmap Matrix -->
-<section class="analytics-row-bottom">
-  <div class="card">
-    <div class="card-header">
-      <div>
-        <h3 class="card-title">Divided by Food Preference</h3>
-        <p class="card-subtitle">Catering split across registered meal choices</p>
-      </div>
-      <a class="btn small" href="{{ url_for('main.registrations', group='food') }}">Group view →</a>
-    </div>
-
-    {% if food_breakdown %}
-      <div id="apex-food-gauge" class="apex-stage" style="min-height:220px"></div>
-      <div class="slab-pill-strip">
-        {% for f in food_breakdown %}
-          {% set fl = f.label|lower %}
-          {% set fc = '#f59e0b' if 'jain' in fl else ('#10b981' if ('veg' in fl or 'regular' in fl) and 'non' not in fl else '#6366f1') %}
-          <a class="metric-chip-link tnum" href="{{ url_for('main.registrations', food=f.label) }}">
-            <span class="swatch" style="background:{{ fc }}"></span>
-            <strong>{{ f.label }}</strong>
-            <span style="color:var(--muted)">{{ f.total }} ({{ ((f.total / safe_total) * 100)|round(0)|int if total else 0 }}%)</span>
-          </a>
-        {% endfor %}
-      </div>
-    {% else %}
-      <div class="empty-state">No food preferences recorded yet.</div>
-    {% endif %}
-  </div>
-
-  <div class="card">
-    <div class="card-header">
-      <div>
-        <h3 class="card-title">Zone × Food Catering Matrix</h3>
-        <p class="card-subtitle">Interactive plate distribution per Zone and Food type</p>
-      </div>
-      <a class="btn small" href="{{ url_for('main.registrations') }}">Full list →</a>
-    </div>
-
-    {% if zone_food_matrix and food_breakdown %}
-      <div id="apex-food-matrix" class="apex-stage"></div>
-    {% else %}
-      <div class="empty-state">Zone × Food chart populates once participants have Zone and Food preferences.</div>
-    {% endif %}
-  </div>
-</section>
-
-<!-- CLEAN LATEST REGISTRATIONS FEED -->
-<section class="card">
-  <div class="card-header">
+  <!-- TAB 2: BY ZONE -->
+  <div class="analytics-split" data-analytics-panel="zone" hidden>
     <div>
-      <h3 class="card-title">Latest registrations</h3>
-      <p class="card-subtitle">Most recent synced Google Form entries and manual additions</p>
+      {% if zone_breakdown %}
+        <div id="apex-tab-zone" class="apex-canvas"></div>
+      {% else %}
+        <div class="empty-state">No zone data recorded yet.</div>
+      {% endif %}
+    </div>
+    <div class="breakdown-list">
+      {% for z in zone_breakdown %}
+        {% set w = ((z.total / safe_total) * 100)|round(1) if total else 0 %}
+        <a class="breakdown-row" href="{{ url_for('main.registrations', zone=z.label) }}">
+          <div class="breakdown-top">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="swatch" style="background:{{ palette[(loop.index0 + 1) % (palette|length)] }}"></span>
+              <strong>{{ z.label }}</strong>
+            </div>
+            <div class="tnum" style="font-weight:700">{{ z.total }} total</div>
+          </div>
+          <div class="breakdown-bar-track">
+            <div class="breakdown-bar-fill" style="width:{{ w }}%;background:{{ palette[(loop.index0 + 1) % (palette|length)] }}"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)" class="tnum">
+            <span>{{ z.paid }} Paid · {{ z.pending }} Pending</span>
+            <span>{{ w|round(0)|int }}%</span>
+          </div>
+        </a>
+      {% else %}
+        <div class="empty-state">No zones recorded yet.</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- TAB 3: BY FOOD -->
+  <div class="analytics-split" data-analytics-panel="food" hidden>
+    <div>
+      {% if food_breakdown %}
+        <div id="apex-tab-food" class="apex-canvas"></div>
+      {% else %}
+        <div class="empty-state">No food preference data recorded yet.</div>
+      {% endif %}
+    </div>
+    <div class="breakdown-list">
+      {% for f in food_breakdown %}
+        {% set w = ((f.total / safe_total) * 100)|round(1) if total else 0 %}
+        {% set fl = f.label|lower %}
+        {% set fc = '#f59e0b' if 'jain' in fl else ('#10b981' if ('veg' in fl or 'regular' in fl) and 'non' not in fl else '#2563eb') %}
+        <a class="breakdown-row" href="{{ url_for('main.registrations', food=f.label) }}">
+          <div class="breakdown-top">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="swatch" style="background:{{ fc }}"></span>
+              <strong>{{ f.label }}</strong>
+            </div>
+            <div class="tnum" style="font-weight:700">{{ f.total }} plates</div>
+          </div>
+          <div class="breakdown-bar-track">
+            <div class="breakdown-bar-fill" style="width:{{ w }}%;background:{{ fc }}"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)" class="tnum">
+            <span>{{ f.paid }} Paid · {{ f.pending }} Pending</span>
+            <span>{{ w|round(0)|int }}%</span>
+          </div>
+        </a>
+      {% else %}
+        <div class="empty-state">No food preferences recorded yet.</div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<!-- 3. Clean Recent Registrations Table -->
+<section class="card table-card">
+  <div class="card-header" style="padding:18px 20px;margin:0;border-bottom:1px solid var(--border)">
+    <div>
+      <h2 class="card-title">Latest registrations</h2>
+      <p class="card-subtitle">Newest entries across connected forms and manual intake</p>
     </div>
     <a class="btn small" href="{{ url_for('main.registrations') }}">View all →</a>
   </div>
-  {% for r in recent %}
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)">
-      <div style="min-width:0">
-        <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</strong>
-        <span class="sub-text">{{ r.slab_name }} · {{ r.zone|zone_label }} · {{ r.food|food_label }}{% if r.home_club %} · {{ r.home_club }}{% endif %}</span>
-      </div>
-      <div class="actions-row" style="flex-shrink:0">
-        <span class="tnum" style="font-weight:700;font-size:13px">{{ r.amount|inr }}</span>
-        <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
-        <a class="btn small ghost" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
-      </div>
+
+  {% if recent %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Participant</th>
+            <th>Slab</th>
+            <th>Zone</th>
+            <th>Food</th>
+            <th>Amount</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in recent %}
+            <tr>
+              <td>
+                <strong>{{ r.name }}</strong>
+                <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }}{% if r.home_club %} · {{ r.home_club }}{% endif %}</span>
+              </td>
+              <td>{{ r.slab_name }}</td>
+              <td>{{ r.zone|zone_label }}</td>
+              <td>{{ r.food|food_label }}</td>
+              <td class="tnum"><strong>{{ r.amount|inr }}</strong></td>
+              <td><span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span></td>
+              <td style="text-align:right">
+                <a class="btn small ghost" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
   {% else %}
     <div class="empty-state">No registrations recorded yet. Add one or sync Google Forms.</div>
-  {% endfor %}
+  {% endif %}
 </section>
 
 <script id="udaan-charts-data" type="application/json">{{ chart_payload|tojson }}</script>
