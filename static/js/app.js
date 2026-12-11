@@ -276,6 +276,7 @@
       const slabs = payload.slabs || [];
       if (!el || !slabs.length || (payload.total || 0) === 0) return;
 
+      const maxSlab = Math.max(1, ...slabs.map((s) => s.count || 0));
       activeApexChart = new window.ApexCharts(el, {
         chart: {
           type: "bar",
@@ -296,30 +297,34 @@
           { name: "Verified Paid", data: slabs.map((s) => s.paid) },
           { name: "Pending", data: slabs.map((s) => s.pending) },
         ],
-        colors: ["#10b981", "#f59e0b"],
+        colors: ["#4f46e5", isDark ? "#3f3f46" : "#d4d4d8"],
         plotOptions: {
           bar: {
-            horizontal: true,
-            barHeight: "52%",
-            borderRadius: 6,
+            columnWidth: slabs.length <= 2 ? "52px" : "44%",
+            borderRadius: 7,
             borderRadiusApplication: "end",
+            dataLabels: {
+              total: {
+                enabled: true,
+                style: { fontSize: "12px", fontWeight: 700, color: textColor },
+              },
+            },
           },
         },
-        dataLabels: {
-          enabled: true,
-          style: { fontSize: "12px", fontWeight: 600 },
-          formatter: (v) => (v > 0 ? v : ""),
-        },
+        dataLabels: { enabled: false },
         xaxis: {
           categories: slabs.map((s) => s.name),
-          labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
+          labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 600 } },
           axisBorder: { show: false },
           axisTicks: { show: false },
         },
         yaxis: {
-          labels: { style: { colors: textColor, fontSize: "12.5px", fontWeight: 600 } },
+          min: 0,
+          max: maxSlab,
+          tickAmount: Math.min(5, maxSlab),
+          labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
         },
-        grid: { borderColor: gridColor, strokeDashArray: 4 },
+        grid: { borderColor: gridColor, strokeDashArray: 3 },
         legend: {
           position: "top",
           horizontalAlign: "left",
@@ -345,6 +350,7 @@
       const zones = payload.zones || [];
       if (!el || !zones.length) return;
 
+      const maxZone = Math.max(1, ...zones.map((z) => z.total || 0));
       activeApexChart = new window.ApexCharts(el, {
         chart: {
           type: "bar",
@@ -365,11 +371,11 @@
           { name: "Verified Paid", data: zones.map((z) => z.paid) },
           { name: "Pending", data: zones.map((z) => z.pending) },
         ],
-        colors: ["#2563eb", isDark ? "#374151" : "#d1d5db"],
+        colors: ["#10b981", isDark ? "#3f3f46" : "#d4d4d8"],
         plotOptions: {
           bar: {
-            columnWidth: zones.length <= 2 ? "54px" : "42%",
-            borderRadius: 6,
+            columnWidth: zones.length <= 2 ? "52px" : "44%",
+            borderRadius: 7,
             borderRadiusApplication: "end",
             dataLabels: {
               total: {
@@ -382,14 +388,17 @@
         dataLabels: { enabled: false },
         xaxis: {
           categories: zones.map((z) => z.label),
-          labels: { style: { colors: textColor, fontSize: "12.5px", fontWeight: 600 } },
+          labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 600 } },
           axisBorder: { show: false },
           axisTicks: { show: false },
         },
         yaxis: {
+          min: 0,
+          max: maxZone,
+          tickAmount: Math.min(5, maxZone),
           labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
         },
-        grid: { borderColor: gridColor, strokeDashArray: 4 },
+        grid: { borderColor: gridColor, strokeDashArray: 3 },
         legend: {
           position: "top",
           horizontalAlign: "left",

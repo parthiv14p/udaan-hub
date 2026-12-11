@@ -1,13 +1,19 @@
 {% extends "base.html" %}
 {% block title %}Dashboard — UDAAN HUB{% endblock %}
 {% block heading %}Overview{% endblock %}
-{% block subheading %}Live registration telemetry, payment verification, and revenue · UDAAN : HIGH FIVE{% endblock %}
+{% block subheading %}Real-time registrations, payment verification, and conference revenue{% endblock %}
 {% block header_actions %}
   <div class="actions-row">
-    <a class="btn" href="{{ url_for('main.registration_form') }}">＋ Add registration</a>
+    <a class="btn" href="{{ url_for('main.registration_form') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Add registration
+    </a>
     <form method="post" action="{{ url_for('main.google_sync_run') }}" data-ajax>
       <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn primary">↻ Sync Google Forms</button>
+      <button class="btn primary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        Sync Google Forms
+      </button>
     </form>
   </div>
 {% endblock %}
@@ -15,64 +21,117 @@
 {% block content %}
 {% set safe_total = total if total else 1 %}
 {% set paid_pct = ((paid / safe_total) * 100)|round(1) if total else 0 %}
+{% set pending_pct = ((pending / safe_total) * 100)|round(1) if total else 0 %}
+{% set rev_target = expected_revenue if expected_revenue else (revenue if revenue else 1) %}
+{% set rev_pct = ((revenue / rev_target) * 100)|round(1) if expected_revenue else (100 if revenue else 0) %}
 
-<!-- 1. Unified 4-Stat Shopify-style Metric Strip -->
-<section class="stat-strip">
-  <div class="stat-cell">
-    <div class="stat-label">
-      <span>Total Registrations</span>
-      <a href="{{ url_for('main.registrations') }}" style="font-weight:500">View all</a>
+<!-- 1. Pro 4-Card KPI Strip with Inline Sparklines -->
+<section class="kpi-grid">
+  <div class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Total Registrations</span>
+      <span class="kpi-icon-badge brand">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+      </span>
     </div>
-    <div class="stat-value tnum">{{ total }}</div>
-    <div class="stat-meta">{{ slabs|length }} registration slabs configured</div>
+    <div class="kpi-mid">
+      <div class="kpi-value tnum">{{ total }}</div>
+      <svg class="kpi-spark" viewBox="0 0 72 28" aria-hidden="true">
+        <defs><linearGradient id="spIndigo" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#4f46e5" stop-opacity="0.22"/><stop offset="100%" stop-color="#4f46e5" stop-opacity="0"/></linearGradient></defs>
+        <path d="M2 24 C16 22, 22 14, 34 15 C46 16, 54 6, 70 4 L70 28 L2 28 Z" fill="url(#spIndigo)"/>
+        <path d="M2 24 C16 22, 22 14, 34 15 C46 16, 54 6, 70 4" fill="none" stroke="#4f46e5" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div class="kpi-foot">
+      <span>Across {{ slabs|length }} slabs</span>
+      <a href="{{ url_for('main.registrations') }}" style="font-weight:600">Directory</a>
+    </div>
   </div>
 
-  <div class="stat-cell">
-    <div class="stat-label">
-      <span>Verified Paid</span>
+  <div class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Verified Paid</span>
+      <span class="kpi-icon-badge success">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+      </span>
+    </div>
+    <div class="kpi-mid">
+      <div class="kpi-value tnum">{{ paid }}</div>
       <span class="pill paid tnum">{{ paid_pct }}%</span>
     </div>
-    <div class="stat-value tnum">{{ paid }}</div>
-    <div class="stat-meta">Approved &amp; confirmation emailed</div>
-  </div>
-
-  <div class="stat-cell">
-    <div class="stat-label">
-      <span>Awaiting Review</span>
-      {% if pending > 0 %}<a href="{{ url_for('main.payments') }}" style="font-weight:600">Review →</a>{% endif %}
+    <div class="kpi-foot">
+      <span>Approved &amp; confirmed</span>
+      <span class="tnum" style="font-weight:600;color:var(--success)">Verified</span>
     </div>
-    <div class="stat-value tnum">{{ pending }}</div>
-    <div class="stat-meta">Pending payment verification</div>
   </div>
 
-  <div class="stat-cell">
-    <div class="stat-label"><span>Collected Revenue</span></div>
-    <div class="stat-value tnum">₹{{ "{:,}".format(revenue) }}</div>
-    <div class="stat-meta tnum">
-      {% if expected_revenue > revenue %}of ₹{{ "{:,}".format(expected_revenue) }} total pipeline{% else %}Approved payments ledger{% endif %}
+  <div class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Awaiting Review</span>
+      <span class="kpi-icon-badge warning">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+      </span>
+    </div>
+    <div class="kpi-mid">
+      <div class="kpi-value tnum">{{ pending }}</div>
+      <span class="pill pending tnum">{{ pending_pct }}%</span>
+    </div>
+    <div class="kpi-foot">
+      <span>Pending payment check</span>
+      <a href="{{ url_for('main.payments') }}" style="font-weight:600">Review queue</a>
+    </div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Collected Revenue</span>
+      <span class="kpi-icon-badge success">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12"/><path d="M6 8h12"/><path d="M6 13l8.5 8"/><path d="M6 13h3a4 4 0 0 0 0-8"/></svg>
+      </span>
+    </div>
+    <div class="kpi-mid">
+      <div class="kpi-value tnum">₹{{ "{:,}".format(revenue) }}</div>
+      <svg class="kpi-spark" viewBox="0 0 72 28" aria-hidden="true">
+        <defs><linearGradient id="spGreen" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#059669" stop-opacity="0.22"/><stop offset="100%" stop-color="#059669" stop-opacity="0"/></linearGradient></defs>
+        <path d="M2 23 C14 20, 26 18, 38 12 C50 7, 60 6, 70 3 L70 28 L2 28 Z" fill="url(#spGreen)"/>
+        <path d="M2 23 C14 20, 26 18, 38 12 C50 7, 60 6, 70 3" fill="none" stroke="#059669" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div class="kpi-foot">
+      <span class="tnum">{% if expected_revenue > revenue %}of ₹{{ "{:,}".format(expected_revenue) }} pipeline{% else %}Approved ledger{% endif %}</span>
+      <strong class="tnum" style="color:var(--ink)">{{ rev_pct }}%</strong>
     </div>
   </div>
 </section>
 
-<!-- 2. ONE Clean Unified Tabbed Analytics Card (By Slab · By Zone · By Food) -->
+<!-- 2. Unified Tabbed Analytics Card (By Slab · By Zone · By Food) -->
 <section class="card" style="margin-bottom:18px">
   <div class="card-header">
     <div>
       <h2 class="card-title">Registration breakdown</h2>
-      <p class="card-subtitle">Switch tabs to view counts, paid ratio, and breakdown links</p>
+      <p class="card-subtitle">Interactive view across slabs, zones, and meal preferences</p>
     </div>
     <div class="segmented-tabs" role="tablist" aria-label="Breakdown dimensions">
-      <button type="button" class="seg-tab" role="tab" data-analytics-tab="slab" aria-selected="true">By Slab</button>
-      <button type="button" class="seg-tab" role="tab" data-analytics-tab="zone" aria-selected="false">By Zone</button>
-      <button type="button" class="seg-tab" role="tab" data-analytics-tab="food" aria-selected="false">By Food</button>
+      <button type="button" class="seg-tab" role="tab" data-analytics-tab="slab" aria-selected="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/></svg>
+        By Slab
+      </button>
+      <button type="button" class="seg-tab" role="tab" data-analytics-tab="zone" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+        By Zone
+      </button>
+      <button type="button" class="seg-tab" role="tab" data-analytics-tab="food" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>
+        By Food
+      </button>
     </div>
   </div>
 
-  {% set palette = ['#2563eb', '#10b981', '#f59e0b', '#6366f1', '#ec4899'] %}
+  {% set palette = ['#4f46e5', '#10b981', '#f59e0b', '#0ea5e9', '#e11d48'] %}
 
   <!-- TAB 1: BY SLAB -->
   <div class="analytics-split" data-analytics-panel="slab">
-    <div>
+    <div class="analytics-chart-pane">
       {% if total > 0 %}
         <div id="apex-tab-slab" class="apex-canvas"></div>
       {% else %}
@@ -89,8 +148,10 @@
               <strong>{{ s.name }}</strong>
               <span style="color:var(--muted);font-size:12px" class="tnum">{{ s.price|inr }}</span>
             </div>
-            <div class="tnum" style="font-weight:700">
-              {{ s['count'] }} <span style="color:var(--muted);font-weight:500">· ₹{{ "{:,}".format(s.paid_revenue) }}</span>
+            <div style="display:flex;align-items:center;gap:8px" class="tnum">
+              <strong>{{ s['count'] }}</strong>
+              <span style="color:var(--muted);font-size:12px">₹{{ "{:,}".format(s.paid_revenue) }}</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--faint)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
             </div>
           </div>
           <div class="breakdown-bar-track">
@@ -98,7 +159,7 @@
           </div>
           <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)" class="tnum">
             <span>{{ s.paid_count }} Paid · {{ s.pending_count }} Pending</span>
-            <span>{{ w|round(0)|int }}%</span>
+            <span>{{ w|round(0)|int }}% share</span>
           </div>
         </a>
       {% endfor %}
@@ -107,7 +168,7 @@
 
   <!-- TAB 2: BY ZONE -->
   <div class="analytics-split" data-analytics-panel="zone" hidden>
-    <div>
+    <div class="analytics-chart-pane">
       {% if zone_breakdown %}
         <div id="apex-tab-zone" class="apex-canvas"></div>
       {% else %}
@@ -123,14 +184,17 @@
               <span class="swatch" style="background:{{ palette[(loop.index0 + 1) % (palette|length)] }}"></span>
               <strong>{{ z.label }}</strong>
             </div>
-            <div class="tnum" style="font-weight:700">{{ z.total }} total</div>
+            <div style="display:flex;align-items:center;gap:8px" class="tnum">
+              <strong>{{ z.total }}</strong>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--faint)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+            </div>
           </div>
           <div class="breakdown-bar-track">
             <div class="breakdown-bar-fill" style="width:{{ w }}%;background:{{ palette[(loop.index0 + 1) % (palette|length)] }}"></div>
           </div>
           <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)" class="tnum">
             <span>{{ z.paid }} Paid · {{ z.pending }} Pending</span>
-            <span>{{ w|round(0)|int }}%</span>
+            <span>{{ w|round(0)|int }}% share</span>
           </div>
         </a>
       {% else %}
@@ -141,7 +205,7 @@
 
   <!-- TAB 3: BY FOOD -->
   <div class="analytics-split" data-analytics-panel="food" hidden>
-    <div>
+    <div class="analytics-chart-pane">
       {% if food_breakdown %}
         <div id="apex-tab-food" class="apex-canvas"></div>
       {% else %}
@@ -152,21 +216,24 @@
       {% for f in food_breakdown %}
         {% set w = ((f.total / safe_total) * 100)|round(1) if total else 0 %}
         {% set fl = f.label|lower %}
-        {% set fc = '#f59e0b' if 'jain' in fl else ('#10b981' if ('veg' in fl or 'regular' in fl) and 'non' not in fl else '#2563eb') %}
+        {% set fc = '#f59e0b' if 'jain' in fl else ('#10b981' if ('veg' in fl or 'regular' in fl) and 'non' not in fl else '#4f46e5') %}
         <a class="breakdown-row" href="{{ url_for('main.registrations', food=f.label) }}">
           <div class="breakdown-top">
             <div style="display:flex;align-items:center;gap:8px">
               <span class="swatch" style="background:{{ fc }}"></span>
               <strong>{{ f.label }}</strong>
             </div>
-            <div class="tnum" style="font-weight:700">{{ f.total }} plates</div>
+            <div style="display:flex;align-items:center;gap:8px" class="tnum">
+              <strong>{{ f.total }} plates</strong>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--faint)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+            </div>
           </div>
           <div class="breakdown-bar-track">
             <div class="breakdown-bar-fill" style="width:{{ w }}%;background:{{ fc }}"></div>
           </div>
           <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)" class="tnum">
             <span>{{ f.paid }} Paid · {{ f.pending }} Pending</span>
-            <span>{{ w|round(0)|int }}%</span>
+            <span>{{ w|round(0)|int }}% share</span>
           </div>
         </a>
       {% else %}
@@ -176,14 +243,14 @@
   </div>
 </section>
 
-<!-- 3. Clean Recent Registrations Table -->
+<!-- 3. Clean Latest Registrations Table with Avatars -->
 <section class="card table-card">
-  <div class="card-header" style="padding:18px 20px;margin:0;border-bottom:1px solid var(--border)">
+  <div class="card-header" style="padding:18px 22px;margin:0;border-bottom:1px solid var(--border)">
     <div>
       <h2 class="card-title">Latest registrations</h2>
-      <p class="card-subtitle">Newest entries across connected forms and manual intake</p>
+      <p class="card-subtitle">Most recent synced form responses and manual additions</p>
     </div>
-    <a class="btn small" href="{{ url_for('main.registrations') }}">View all →</a>
+    <a class="btn small" href="{{ url_for('main.registrations') }}">View all</a>
   </div>
 
   {% if recent %}
@@ -202,10 +269,16 @@
         </thead>
         <tbody>
           {% for r in recent %}
+            {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
             <tr>
               <td>
-                <strong>{{ r.name }}</strong>
-                <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }}{% if r.home_club %} · {{ r.home_club }}{% endif %}</span>
+                <div class="person-cell">
+                  <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ initials or 'U' }}</span>
+                  <div style="min-width:0">
+                    <strong>{{ r.name }}</strong>
+                    <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }}{% if r.home_club %} · {{ r.home_club }}{% endif %}</span>
+                  </div>
+                </div>
               </td>
               <td>{{ r.slab_name }}</td>
               <td>{{ r.zone|zone_label }}</td>

@@ -1,6 +1,26 @@
 {% extends "base.html" %}
 {% block title %}Registrations — UDAAN HUB{% endblock %}
 {% block heading %}Registrations{% endblock %}
+{% block subheading %}Search, segment by slab, zone, or food, and manage participant details{% endblock %}
+{% block header_actions %}
+  <div class="actions-row">
+    <form method="post" action="{{ url_for('main.google_sync_run') }}" data-ajax>
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        Sync Forms
+      </button>
+    </form>
+    <a class="btn" href="{{ url_for('main.import_registrations') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      Import CSV
+    </a>
+    <a class="btn primary" href="{{ url_for('main.registration_form') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Add registration
+    </a>
+  </div>
+{% endblock %}
 {% block content %}
 <div class="toolbar">
   <form class="search-form" method="get">
@@ -11,14 +31,6 @@
     <input class="input" name="q" value="{{ q }}" data-live-search placeholder="Search name, phone, email, club, zone, food, or UDAAN ID…">
     <button class="btn">Search</button>
   </form>
-  <div class="actions-row">
-    <form method="post" action="{{ url_for('main.google_sync_run') }}" data-ajax>
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn">↻ Sync Forms</button>
-    </form>
-    <a class="btn" href="{{ url_for('main.import_registrations') }}">⇪ Import CSV / Sheet</a>
-    <a class="btn primary" href="{{ url_for('main.registration_form') }}">＋ Add registration</a>
-  </div>
 </div>
 
 <!-- Compact Inline Filters & Grouping Bar (Shopify / Notion clean style) -->
@@ -73,9 +85,15 @@
         <tbody>
           {% for r in items %}
             <tr data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
+              {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
               <td>
-                <strong>{{ r.name }}</strong>
-                <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }}</span>
+                <div class="person-cell">
+                  <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ initials or 'U' }}</span>
+                  <div>
+                    <strong>{{ r.name }}</strong>
+                    <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }}</span>
+                  </div>
+                </div>
               </td>
               <td>
                 <span class="tnum">{{ r.phone }}</span>

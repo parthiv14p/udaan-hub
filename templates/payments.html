@@ -17,17 +17,21 @@
   <div class="queue-panel">
     {% for r in rows %}
       {% set ocr_low = (r.ocr_status or '')|lower %}
+      {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
       <button type="button" class="queue-item {{ 'selected' if loop.first else '' }}" data-filter-item data-status="{{ r.payment_status }}" data-target="p{{ r.id }}">
-        <div style="min-width:0">
-          <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</strong>
-          <span class="sub-text">{{ r.slab_name }} · {{ r.amount|inr }}{% if r.zone %} · {{ r.zone|zone_label }}{% endif %}</span>
-          {% if 'duplicate' in ocr_low or 'mismatch' in ocr_low %}
-            <span class="sub-text" style="color:var(--danger);font-weight:650">⚠ {{ 'Dup UTR' if 'duplicate' in ocr_low else 'OCR Mismatch' }}</span>
-          {% elif r.ocr_amount is not none and r.amount is not none and r.ocr_amount == r.amount %}
-            <span class="sub-text" style="color:var(--success);font-weight:650">✓ OCR ₹{{ '{:,}'.format(r.ocr_amount) }}</span>
-          {% elif r.ocr_reference %}
-            <span class="sub-text mono" style="color:var(--muted)">UTR {{ r.ocr_reference[-6:] }}</span>
-          {% endif %}
+        <div class="person-cell">
+          <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ initials or 'U' }}</span>
+          <div style="min-width:0">
+            <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</strong>
+            <span class="sub-text">{{ r.slab_name }} · {{ r.amount|inr }}{% if r.zone %} · {{ r.zone|zone_label }}{% endif %}</span>
+            {% if 'duplicate' in ocr_low or 'mismatch' in ocr_low %}
+              <span class="sub-text" style="color:var(--danger);font-weight:600">{{ 'Dup UTR warning' if 'duplicate' in ocr_low else 'OCR mismatch' }}</span>
+            {% elif r.ocr_amount is not none and r.amount is not none and r.ocr_amount == r.amount %}
+              <span class="sub-text" style="color:var(--success);font-weight:600">OCR matched ₹{{ '{:,}'.format(r.ocr_amount) }}</span>
+            {% elif r.ocr_reference %}
+              <span class="sub-text mono" style="color:var(--muted)">UTR {{ r.ocr_reference[-6:] }}</span>
+            {% endif %}
+          </div>
         </div>
         <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
       </button>
@@ -51,8 +55,14 @@
             </p>
           </div>
           <div class="actions-row">
-            <button type="button" class="btn small ghost" data-queue-step="-1" title="Previous (K)">← Prev</button>
-            <button type="button" class="btn small ghost" data-queue-step="1" title="Next (J)">Next →</button>
+            <button type="button" class="btn small ghost" data-queue-step="-1" title="Previous (K)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+              Prev
+            </button>
+            <button type="button" class="btn small ghost" data-queue-step="1" title="Next (J)">
+              Next
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
             <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit details</a>
           </div>
         </div>
@@ -133,13 +143,19 @@
           {% if r.payment_file or r.payment_file_url %}
             <form method="post" action="{{ url_for('main.payment_ocr', rid=r.id) }}" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <button class="btn small">✧ Run OCR</button>
+              <button class="btn small">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+                Run OCR
+              </button>
             </form>
           {% endif %}
           {% if r.payment_status != 'Paid' %}
             <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='approve') }}" data-ajax data-confirm="Have you verified the transaction in your account? Approve payment for {{ r.name }}?">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <button class="btn small success">✓ Approve payment</button>
+              <button class="btn small success">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+                Approve payment
+              </button>
             </form>
           {% endif %}
           {% if r.payment_status != 'Rejected' %}
