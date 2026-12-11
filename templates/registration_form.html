@@ -61,15 +61,7 @@
       </div>
       <div class="field">
         <label for="f-food">Food Preference</label>
-        <input id="f-food" name="food" value="{{ row.food or '' if row else '' }}" placeholder="Veg / Jain / Non-Veg">
-      </div>
-      <div class="field">
-        <label for="f-room">Room / Cottage</label>
-        <input id="f-room" name="room" value="{{ row.room or '' if row else '' }}" placeholder="Optional assignment">
-      </div>
-      <div class="field full">
-        <label for="f-transport">Transport / Pickup</label>
-        <input id="f-transport" name="transport" value="{{ row.transport or '' if row else '' }}" placeholder="Bus / train / pickup details">
+        <input id="f-food" name="food" value="{{ row.food or '' if row else '' }}" placeholder="Regular / Veg / Jain">
       </div>
       <div class="field full">
         <label for="f-notes">Notes</label>

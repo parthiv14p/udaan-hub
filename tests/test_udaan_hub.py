@@ -813,8 +813,19 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(breakdowns["matrix"][0]["cells"]["Jain"]["checked_in"], 1)
 
         dash_html = self.client.get("/").get_data(as_text=True)
-        for chart_label in ("Orbital Tier Chart", "Horizon Pillars", "Catering Donut", "Zone × Food Catering Matrix"):
-            self.assertIn(chart_label, dash_html)
+        for chart_id in (
+            "udaan-charts-data",
+            "apex-slab-donut",
+            "apex-slab-bars",
+            "apex-zone-bars",
+            "apex-food-gauge",
+            "apex-food-matrix",
+            "Zone × Food Catering Matrix",
+        ):
+            self.assertIn(chart_id, dash_html)
+        self.assertNotIn("Check-in desk", dash_html)
+        self.assertNotIn("Rooms &amp; transport", dash_html)
+        self.assertNotIn("Entry passes", dash_html)
 
         fixed = svc_mod.apply_ocr_text(r_id, "Paid ₹26,255 via UPI\nUTR: 671009445980")
         self.assertEqual(fixed["row"]["ocr_amount"], 6255)

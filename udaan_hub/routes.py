@@ -310,6 +310,26 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         "zone_breakdown": breakdowns["zones"],
         "food_breakdown": breakdowns["foods"],
         "zone_food_matrix": breakdowns["matrix"],
+        "chart_payload": {
+            "total": int(counts["total"] or 0),
+            "paid": int(counts["paid"] or 0),
+            "pending": int(counts["pending"] or 0),
+            "revenue": int(counts["revenue"] or 0),
+            "slabs": [
+                {
+                    "name": s["name"],
+                    "price": s["price"],
+                    "count": s["count"],
+                    "paid": s["paid_count"],
+                    "pending": s["pending_count"],
+                    "revenue": s["paid_revenue"],
+                }
+                for s in slab_list
+            ],
+            "zones": breakdowns["zones"],
+            "foods": breakdowns["foods"],
+            "matrix": breakdowns["matrix"],
+        },
     }
 
 
@@ -478,8 +498,8 @@ def registration_form(rid: int | None = None):
         zone = request.form.get("zone", "").strip()
         food = request.form.get("food", "").strip()
         payment_method = request.form.get("payment_method", "").strip()
-        room = request.form.get("room", "").strip()
-        transport = request.form.get("transport", "").strip()
+        room = request.form.get("room", "").strip() if "room" in request.form else (row["room"] or "" if row else "")
+        transport = request.form.get("transport", "").strip() if "transport" in request.form else (row["transport"] or "" if row else "")
         notes = request.form.get("notes", "").strip()
         payment_status = request.form.get("payment_status", "").strip() or (row["payment_status"] if row else "Pending")
         if payment_status not in {"Pending", "Paid", "Rejected"}:
@@ -887,8 +907,8 @@ def slab_email_preview(sid: int):
 def operations():
     if request.method == "POST":
         rid = request.form.get("rid", type=int)
-        room = request.form.get("room", "").strip()
-        transport = request.form.get("transport", "").strip()
+        room = request.form.get("room", "").strip() if "room" in request.form else (row["room"] or "" if row else "")
+        transport = request.form.get("transport", "").strip() if "transport" in request.form else (row["transport"] or "" if row else "")
         with db_conn() as con:
             con.execute(
                 "UPDATE registrations SET room = ?, transport = ? WHERE id = ?",

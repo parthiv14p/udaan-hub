@@ -39,7 +39,7 @@
   {% set s_sum_total = slabs_summary|sum(attribute='total') or 1 %}
   {% set z_sum_total = zones_summary|sum(attribute='total') or 1 %}
   {% set f_sum_total = foods_summary|sum(attribute='total') or 1 %}
-  {% set strip_colors = ['#f43f5e', '#f59e0b', '#06b6d4', '#8b5cf6', '#10b981'] %}
+  {% set strip_colors = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#e11d48'] %}
 
   <div class="division-strips">
     <div class="division-strip-card">
@@ -125,7 +125,7 @@
             <tr data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
               <td>
                 <strong>{{ r.name }}</strong>
-                <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }}{% if r.checked_in %} · Checked in{% endif %}</span>
+                <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }}</span>
               </td>
               <td>
                 <span class="tnum">{{ r.phone }}</span>
@@ -154,7 +154,6 @@
               <td>
                 <div class="actions-row">
                   <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
-                  <button type="button" class="btn small" data-preview-url="{{ url_for('main.qr_code', rid=r.id) }}" data-preview-title="{{ r.name }} — Gate QR Pass">QR</button>
                   <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
                   <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Delete {{ r.name }}'s registration?">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -191,7 +190,6 @@
         </div>
         <div class="actions-row">
           <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
-          <button type="button" class="btn small" data-preview-url="{{ url_for('main.qr_code', rid=r.id) }}" data-preview-title="{{ r.name }} — Gate QR Pass">QR Pass</button>
           {% if r.payment_file %}
             <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay proof</button>
           {% elif r.payment_file_url %}
