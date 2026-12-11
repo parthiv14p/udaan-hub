@@ -1,28 +1,52 @@
 {% extends "base.html" %}
 {% block title %}Dashboard — UDAAN HUB{% endblock %}
-{% block heading %}Dashboard overview{% endblock %}
+{% block heading %}Command overview{% endblock %}
 {% block content %}
+{% set safe_total = total if total else 1 %}
+{% set checkin_pct = ((checked_in / safe_total) * 100)|round(1) if total else 0 %}
+{% set paid_pct = ((paid / safe_total) * 100)|round(1) if total else 0 %}
+{% set pending_pct = ((pending / safe_total) * 100)|round(1) if total else 0 %}
+{% set rev_target = expected_revenue if expected_revenue else (revenue if revenue else 1) %}
+{% set rev_pct = ((revenue / rev_target) * 100)|round(1) if expected_revenue else (100 if revenue else 0) %}
+
 <section class="hero-card">
   <div class="hero-top">
-    <div>
+    <div style="flex:1;min-width:260px">
       <div class="hero-tag">✦ Conference Command Center · Jaisalmer</div>
       <h2>UDAAN : HIGH FIVE</h2>
-      <p>Live registration, verification, and gate check-in workspace synced across Desktop & iOS.</p>
+      <p>Live multi-slab telemetry, payment triage, catering division metrics, and iOS gate check-in.</p>
     </div>
-    <div class="actions-row">
-      <a class="btn" style="background:rgba(255,255,255,0.16);border-color:rgba(255,255,255,0.28);color:#fff" href="{{ url_for('main.registration_form') }}">＋ Add registration</a>
+
+    <div class="actions-row" style="align-items:center">
+      <div class="hero-velocity" title="Venue check-in velocity">
+        <svg width="60" height="60" viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="32" cy="32" r="25" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="6"></circle>
+          <circle cx="32" cy="32" r="25" fill="none" stroke="#fbbf24" stroke-width="6" stroke-linecap="round"
+            stroke-dasharray="157.08"
+            stroke-dashoffset="{{ (157.08 * (1 - (checked_in / safe_total)))|round(2) if total else 157.08 }}"
+            transform="rotate(-90 32 32)"></circle>
+          <text x="32" y="36" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="800">{{ checkin_pct|int }}%</text>
+        </svg>
+        <div>
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#fda4af;font-weight:700">Gate Arrival</div>
+          <div class="tnum" style="font-size:17px;font-weight:800;color:#fff">{{ checked_in }} <span style="font-size:12px;opacity:0.7">/ {{ total }}</span></div>
+        </div>
+      </div>
+
+      <a class="btn" style="background:rgba(255,255,255,0.12);border-color:rgba(255,255,255,0.24);color:#fff" href="{{ url_for('main.registration_form') }}">＋ Add participant</a>
       <form method="post" action="{{ url_for('main.google_sync_run') }}" data-ajax>
         <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <button class="btn" style="background:#fff;color:#9f1239;border-color:transparent">↻ Sync Google Forms</button>
+        <button class="btn primary">↻ Sync Forms</button>
       </form>
     </div>
   </div>
+
   <div class="hero-actions">
-    <span class="hero-pill tnum">{{ checked_in }} / {{ total }} Checked in</span>
+    <span class="hero-pill tnum">{{ paid }} Paid · {{ pending }} Pending</span>
     {% if tunnel_state.running %}
-      <span class="hero-pill">Remote HTTPS Tunnel Active</span>
+      <span class="hero-pill">Remote HTTPS Active</span>
     {% elif lan_urls %}
-      <span class="hero-pill">iOS LAN: {{ lan_urls[0] }}</span>
+      <span class="hero-pill">LAN: {{ lan_urls[0] }}</span>
     {% endif %}
     <a class="hero-pill" href="{{ url_for('main.account') }}">Pair iPhone / iPad →</a>
   </div>
@@ -37,7 +61,8 @@
       </span>
     </div>
     <div class="kpi-value tnum">{{ total }}</div>
-    <div class="kpi-foot">{{ checked_in }} checked in at venue</div>
+    <div class="kpi-foot"><span>Checked in at venue</span><strong class="tnum">{{ checkin_pct }}%</strong></div>
+    <div class="kpi-meter"><div class="kpi-meter-bar" style="width:{{ checkin_pct }}%"></div></div>
   </div>
 
   <div class="kpi-card">
@@ -48,7 +73,8 @@
       </span>
     </div>
     <div class="kpi-value tnum">{{ paid }}</div>
-    <div class="kpi-foot">Approved & pass-ready</div>
+    <div class="kpi-foot"><span>Pass-ready conversion</span><strong class="tnum">{{ paid_pct }}%</strong></div>
+    <div class="kpi-meter"><div class="kpi-meter-bar success" style="width:{{ paid_pct }}%"></div></div>
   </div>
 
   <div class="kpi-card">
@@ -59,7 +85,8 @@
       </span>
     </div>
     <div class="kpi-value tnum">{{ pending }}</div>
-    <div class="kpi-foot">Require payment verification</div>
+    <div class="kpi-foot"><span>Pending verification</span><strong class="tnum">{{ pending_pct }}%</strong></div>
+    <div class="kpi-meter"><div class="kpi-meter-bar warning" style="width:{{ pending_pct }}%"></div></div>
   </div>
 
   <div class="kpi-card">
@@ -70,50 +97,363 @@
       </span>
     </div>
     <div class="kpi-value tnum">₹{{ "{:,}".format(revenue) }}</div>
-    <div class="kpi-foot">From approved payments only</div>
+    <div class="kpi-foot">
+      <span>{% if expected_revenue > revenue %}of ₹{{ "{:,}".format(expected_revenue) }} pipeline{% else %}Approved ledger{% endif %}</span>
+      <strong class="tnum">{{ rev_pct }}%</strong>
+    </div>
+    <div class="kpi-meter"><div class="kpi-meter-bar gold" style="width:{{ rev_pct }}%"></div></div>
   </div>
 </section>
 
+<!-- UNIQUE CHARTS ROW 1: Slab Name Orbital Chart + 3-Zone Architectural Telemetry Chart -->
+<section class="charts-trio">
+  <!-- Chart 1: Slab Name Orbital + Stacked Tier Telemetry -->
+  <div class="card chart-card">
+    <div class="card-header">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3 class="card-title">Registration mix by slab</h3>
+          <span class="chart-tag"><span class="chart-tag-dot"></span>Orbital Tier Chart</span>
+        </div>
+        <p class="card-subtitle">Outer ring = participant share · Inner ring = verified rate · Hover or click any slab</p>
+      </div>
+      <a class="btn small" href="{{ url_for('main.slabs') }}">Manage →</a>
+    </div>
+
+    {% set slab_colors = ['#f43f5e', '#f59e0b', '#06b6d4', '#8b5cf6', '#10b981'] %}
+    {% set outer_circ = 490.09 %}
+    {% set inner_circ = 351.86 %}
+    {% set ns_slab = namespace(offset=0.0, nonzero=0) %}
+    {% for s in slabs %}
+      {% if s['count'] > 0 %}{% set ns_slab.nonzero = ns_slab.nonzero + 1 %}{% endif %}
+    {% endfor %}
+
+    <div class="orbital-layout">
+      <div class="svg-ring-wrap">
+        <svg viewBox="0 0 204 204" role="img" aria-label="Slab breakdown orbital chart">
+          <!-- Outer & inner background tracks -->
+          <circle cx="102" cy="102" r="78" fill="none" stroke="var(--border)" stroke-width="18"></circle>
+          <circle cx="102" cy="102" r="56" fill="none" stroke="var(--border)" stroke-width="10"></circle>
+          <!-- Inner emerald verified rate arc -->
+          {% if total > 0 and paid > 0 %}
+            {% set paid_arc = (paid / safe_total) * inner_circ %}
+            <circle cx="102" cy="102" r="56" fill="none" stroke="#10b981" stroke-width="10" stroke-linecap="round"
+              stroke-dasharray="{{ paid_arc|round(2) }} {{ (inner_circ - paid_arc)|round(2) }}"
+              transform="rotate(-90 102 102)"
+              data-chart-tip="Verified Paid Rate: {{ paid }} of {{ total }} ({{ paid_pct }}%)"
+              data-chart-sub="Collected ₹{{ '{:,}'.format(revenue) }} across all slabs"></circle>
+          {% endif %}
+
+          <!-- Outer slab share segments -->
+          {% for s in slabs %}
+            {% set color = slab_colors[loop.index0 % (slab_colors|length)] %}
+            {% if total > 0 and s['count'] > 0 %}
+              {% set raw_len = (s['count'] / safe_total) * outer_circ %}
+              {% set gap = 4 if ns_slab.nonzero > 1 and raw_len > 8 else 0 %}
+              {% set draw_len = raw_len - gap %}
+              <circle class="ring-arc" cx="102" cy="102" r="78" fill="none" stroke="{{ color }}" stroke-width="18"
+                stroke-linecap="{{ 'round' if ns_slab.nonzero == 1 else 'butt' }}"
+                stroke-dasharray="{{ draw_len|round(2) }} {{ (outer_circ - draw_len)|round(2) }}"
+                stroke-dashoffset="{{ (-ns_slab.offset)|round(2) }}"
+                transform="rotate(-90 102 102)"
+                data-slab-id="slab-{{ s.id }}"
+                data-slab-label="{{ s.name }}"
+                data-slab-count="{{ s['count'] }} {{ 'guest' if s['count'] == 1 else 'guests' }}"
+                data-slab-rev="₹{{ '{:,}'.format(s.paid_revenue) }}"
+                data-href="{{ url_for('main.registrations', slab=s.name) }}"
+                data-chart-tip="{{ s.name }} · {{ s['count'] }} registered ({{ ((s['count'] / safe_total) * 100)|round(1) }}%)"
+                data-chart-sub="{{ s.paid_count }} Paid · {{ s.pending_count }} Pending · ₹{{ '{:,}'.format(s.paid_revenue) }} collected"></circle>
+              {% set ns_slab.offset = ns_slab.offset + raw_len %}
+            {% endif %}
+          {% endfor %}
+        </svg>
+        <div class="ring-center" id="orbital-center-readout"
+          data-default-label="Collected"
+          data-default-val="₹{{ '{:,}'.format(revenue) }}"
+          data-default-sub="{{ paid }} / {{ total }} Paid">
+          <span class="ring-center-label">Collected</span>
+          <strong class="ring-center-val tnum">₹{{ "{:,}".format(revenue) }}</strong>
+          <span class="ring-center-sub tnum">{{ paid }} / {{ total }} Paid</span>
+        </div>
+      </div>
+
+      <div class="slab-stack-list">
+        {% for s in slabs %}
+          {% set color = slab_colors[loop.index0 % (slab_colors|length)] %}
+          {% set s_total = s['count'] if s['count'] else 1 %}
+          {% set s_paid_w = ((s.paid_count / safe_total) * 100)|round(1) if total else 0 %}
+          {% set s_pend_w = ((s.pending_count / safe_total) * 100)|round(1) if total else 0 %}
+          <a class="slab-stat-row" href="{{ url_for('main.registrations', slab=s.name) }}"
+             data-slab-row="slab-{{ s.id }}"
+             data-slab-label="{{ s.name }}"
+             data-slab-count="{{ s['count'] }} {{ 'guest' if s['count'] == 1 else 'guests' }}"
+             data-slab-rev="₹{{ '{:,}'.format(s.paid_revenue) }}">
+            <div class="slab-stat-head">
+              <div style="display:flex;align-items:center;gap:7px;min-width:0">
+                <span class="swatch" style="background:{{ color }}"></span>
+                <strong style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ s.name }}</strong>
+                <span class="sub-text tnum" style="margin:0;display:inline">{{ s.price|inr }}</span>
+              </div>
+              <div class="tnum" style="font-size:12px;font-weight:750">
+                ₹{{ "{:,}".format(s.paid_revenue) }}
+                <span style="color:var(--muted);font-weight:600">· {{ s['count'] }}</span>
+              </div>
+            </div>
+            <div class="stacked-bar" aria-hidden="true">
+              <div class="stacked-bar-seg" style="width:{{ s_paid_w }}%;background:{{ color }}"></div>
+              <div class="stacked-bar-seg" style="width:{{ s_pend_w }}%;background:var(--warning);opacity:0.65"></div>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)" class="tnum">
+              <span>{{ s.paid_count }} Paid · {{ s.pending_count }} Pending</span>
+              <span>{{ ((s['count'] / safe_total) * 100)|round(0)|int if total else 0 }}% of total</span>
+            </div>
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Chart 2: Divided by Zone Architectural Pillar Telemetry -->
+  <div class="card chart-card">
+    <div class="card-header">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3 class="card-title">Divided by Zone</h3>
+          <span class="chart-tag"><span class="chart-tag-dot" style="background:#06b6d4"></span>Horizon Pillars</span>
+        </div>
+        <p class="card-subtitle">Total registered vs Verified Paid vs Checked-in across zones</p>
+      </div>
+      <a class="btn small" href="{{ url_for('main.registrations', group='zone') }}">Group view →</a>
+    </div>
+
+    {% if zone_breakdown %}
+      {% set ns_z = namespace(max_z=1) %}
+      {% for z in zone_breakdown %}
+        {% if z.total > ns_z.max_z %}{% set ns_z.max_z = z.total %}{% endif %}
+      {% endfor %}
+      {% set z_count = zone_breakdown|length %}
+      {% set plot_top = 24 %}
+      {% set plot_bottom = 176 %}
+      {% set plot_h = plot_bottom - plot_top %}
+      {% set slot_w = 400 / z_count %}
+
+      <div class="zone-chart-box">
+        <svg class="zone-pillars-svg" viewBox="0 0 420 212" role="img" aria-label="Zone breakdown pillar chart">
+          <defs>
+            <linearGradient id="gradPaid" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#10b981"></stop>
+              <stop offset="100%" stop-color="#059669"></stop>
+            </linearGradient>
+            <linearGradient id="gradGate" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#fbbf24"></stop>
+              <stop offset="100%" stop-color="#f59e0b"></stop>
+            </linearGradient>
+          </defs>
+
+          <!-- Dashed horizontal reference lines -->
+          <line x1="16" y1="{{ plot_top }}" x2="404" y2="{{ plot_top }}" stroke="var(--border)" stroke-dasharray="3 4"></line>
+          <line x1="16" y1="{{ (plot_top + plot_h * 0.5)|round(1) }}" x2="404" y2="{{ (plot_top + plot_h * 0.5)|round(1) }}" stroke="var(--border)" stroke-dasharray="3 4"></line>
+          <line x1="16" y1="{{ plot_bottom }}" x2="404" y2="{{ plot_bottom }}" stroke="var(--border-strong)"></line>
+
+          {% for z in zone_breakdown %}
+            {% set cx = 10 + (loop.index0 + 0.5) * slot_w %}
+            {% set col_w = [66, slot_w * 0.68]|min %}
+            {% set col_x = cx - (col_w / 2) %}
+            {% set total_h = [10, (z.total / ns_z.max_z) * plot_h]|max if z.total > 0 else 4 %}
+            {% set total_y = plot_bottom - total_h %}
+            {% set paid_h = [6, (z.paid / ns_z.max_z) * plot_h]|max if z.paid > 0 else 0 %}
+            {% set paid_y = plot_bottom - paid_h %}
+            {% set check_h = [6, (z.checked_in / ns_z.max_z) * plot_h]|max if z.checked_in > 0 else 0 %}
+            {% set check_y = plot_bottom - check_h %}
+            {% set sub_w = (col_w - 14) / 2 %}
+
+            <g class="zone-col-group"
+               data-href="{{ url_for('main.registrations', zone=z.label) }}"
+               data-chart-tip="{{ z.label }} · {{ z.total }} total"
+               data-chart-sub="{{ z.paid }} Paid · {{ z.pending }} Pending · {{ z.checked_in }} Checked in">
+              <!-- Outer total envelope column -->
+              <rect class="zone-col-bg" x="{{ col_x|round(1) }}" y="{{ total_y|round(1) }}" width="{{ col_w|round(1) }}" height="{{ total_h|round(1) }}" rx="10"></rect>
+              <!-- Twin inner bars: Verified Paid + Checked-in -->
+              {% if paid_h > 0 %}
+                <rect x="{{ (col_x + 5)|round(1) }}" y="{{ paid_y|round(1) }}" width="{{ sub_w|round(1) }}" height="{{ paid_h|round(1) }}" rx="5" fill="url(#gradPaid)"></rect>
+              {% endif %}
+              {% if check_h > 0 %}
+                <rect x="{{ (col_x + 9 + sub_w)|round(1) }}" y="{{ check_y|round(1) }}" width="{{ sub_w|round(1) }}" height="{{ check_h|round(1) }}" rx="5" fill="url(#gradGate)"></rect>
+              {% endif %}
+              <!-- Numeric total badge floating above pillar -->
+              <text x="{{ cx|round(1) }}" y="{{ (total_y - 7)|round(1) }}" text-anchor="middle" fill="var(--ink)" font-size="13.5" font-weight="800" class="tnum">{{ z.total }}</text>
+              <!-- Zone title below baseline -->
+              <text x="{{ cx|round(1) }}" y="196" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">{{ z.label }}</text>
+              <text x="{{ cx|round(1) }}" y="210" text-anchor="middle" fill="var(--muted)" font-size="10.5" class="tnum">{{ z.paid }} paid</text>
+            </g>
+          {% endfor %}
+        </svg>
+
+        <div class="zone-pill-footer">
+          <span class="legend-item"><span class="swatch" style="background:var(--surface-hover);border:1px solid var(--border-strong)"></span> Total Registered</span>
+          <span class="legend-item"><span class="swatch" style="background:#10b981"></span> Verified Paid</span>
+          <span class="legend-item"><span class="swatch" style="background:#f59e0b"></span> Checked-in</span>
+        </div>
+      </div>
+    {% else %}
+      <div class="empty-state">No zone data recorded yet.</div>
+    {% endif %}
+  </div>
+</section>
+
+<!-- UNIQUE CHARTS ROW 2: Food Preference Split-Arc Donut + 2D Zone x Food Catering Heatmap -->
+<section class="food-bento-grid">
+  <!-- Chart 3A: Food Preference Split-Arc Catering Donut -->
+  <div class="card chart-card">
+    <div class="card-header">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3 class="card-title">Divided by Food Preference</h3>
+          <span class="chart-tag"><span class="chart-tag-dot" style="background:#10b981"></span>Catering Donut</span>
+        </div>
+        <p class="card-subtitle">Live meal distribution across kitchen categories</p>
+      </div>
+      <a class="btn small" href="{{ url_for('main.registrations', group='food') }}">Group view →</a>
+    </div>
+
+    {% if food_breakdown %}
+      {% set food_circ = 427.26 %}
+      {% set ns_food = namespace(offset=0.0, nonzero=0) %}
+      {% for f in food_breakdown %}
+        {% if f.total > 0 %}{% set ns_food.nonzero = ns_food.nonzero + 1 %}{% endif %}
+      {% endfor %}
+
+      <div class="food-donut-split">
+        <div class="food-donut-wrap">
+          <svg viewBox="0 0 184 184" role="img" aria-label="Food preference donut chart">
+            <circle cx="92" cy="92" r="68" fill="none" stroke="var(--border)" stroke-width="20"></circle>
+            {% for f in food_breakdown %}
+              {% set fl = f.label|lower %}
+              {% set f_color = '#f59e0b' if 'jain' in fl else ('#10b981' if ('veg' in fl or 'regular' in fl) and 'non' not in fl else ('#f43f5e' if 'non' in fl else ('#64748b' if 'unspec' in fl else ('#06b6d4', '#8b5cf6', '#ec4899')[loop.index0 % 3]))) %}
+              {% if total > 0 and f.total > 0 %}
+                {% set raw_f = (f.total / safe_total) * food_circ %}
+                {% set gap_f = 4 if ns_food.nonzero > 1 and raw_f > 8 else 0 %}
+                {% set draw_f = raw_f - gap_f %}
+                <circle class="ring-arc" cx="92" cy="92" r="68" fill="none" stroke="{{ f_color }}" stroke-width="20"
+                  stroke-linecap="{{ 'round' if ns_food.nonzero == 1 else 'butt' }}"
+                  stroke-dasharray="{{ draw_f|round(2) }} {{ (food_circ - draw_f)|round(2) }}"
+                  stroke-dashoffset="{{ (-ns_food.offset)|round(2) }}"
+                  transform="rotate(-90 92 92)"
+                  data-href="{{ url_for('main.registrations', food=f.label) }}"
+                  data-chart-tip="{{ f.label }} · {{ f.total }} plates ({{ ((f.total / safe_total) * 100)|round(1) }}%)"
+                  data-chart-sub="{{ f.paid }} Paid · {{ f.pending }} Pending · {{ f.checked_in }} Checked in"></circle>
+                {% set ns_food.offset = ns_food.offset + raw_f %}
+              {% endif %}
+            {% endfor %}
+          </svg>
+          <div class="ring-center">
+            <span class="ring-center-label">Total Plates</span>
+            <strong class="ring-center-val tnum">{{ total }}</strong>
+            <span class="ring-center-sub">{{ food_breakdown|length }} meal types</span>
+          </div>
+        </div>
+
+        <div class="food-legend">
+          {% for f in food_breakdown %}
+            {% set fl = f.label|lower %}
+            {% set f_color = '#f59e0b' if 'jain' in fl else ('#10b981' if ('veg' in fl or 'regular' in fl) and 'non' not in fl else ('#f43f5e' if 'non' in fl else ('#64748b' if 'unspec' in fl else ('#06b6d4', '#8b5cf6', '#ec4899')[loop.index0 % 3]))) %}
+            {% set f_pct = ((f.total / safe_total) * 100)|round(1) if total else 0 %}
+            <a class="food-row" href="{{ url_for('main.registrations', food=f.label) }}">
+              <div style="display:flex;align-items:center;gap:9px;min-width:0">
+                <span class="swatch" style="background:{{ f_color }};width:11px;height:11px;border-radius:4px"></span>
+                <div style="min-width:0">
+                  <strong>{{ f.label }}</strong>
+                  <span class="sub-text tnum">{{ f.paid }} paid · {{ f.pending }} pending</span>
+                </div>
+              </div>
+              <div style="text-align:right;flex-shrink:0" class="tnum">
+                <strong style="font-size:16px">{{ f.total }}</strong>
+                <span class="sub-text">{{ f_pct }}%</span>
+              </div>
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+    {% else %}
+      <div class="empty-state">No food preferences recorded yet.</div>
+    {% endif %}
+  </div>
+
+  <!-- Chart 3B: 2D Zone x Food Catering Heatmap Matrix -->
+  <div class="card chart-card">
+    <div class="card-header">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3 class="card-title">Zone × Food Catering Matrix</h3>
+          <span class="chart-tag"><span class="chart-tag-dot" style="background:#f59e0b"></span>Kitchen Heatmap</span>
+        </div>
+        <p class="card-subtitle">Exact meal plate count per Zone — click any cell to open filtered list</p>
+      </div>
+      <a class="btn small" href="{{ url_for('main.registrations') }}">Full directory →</a>
+    </div>
+
+    {% if zone_food_matrix and food_breakdown %}
+      {% set ns_m = namespace(max_cell=1) %}
+      {% for mr in zone_food_matrix %}
+        {% for f in food_breakdown %}
+          {% set c = mr.cells[f.label] %}
+          {% if c.total > ns_m.max_cell %}{% set ns_m.max_cell = c.total %}{% endif %}
+        {% endfor %}
+      {% endfor %}
+
+      <div class="table-wrap">
+        <table class="heatmap-table">
+          <thead>
+            <tr>
+              <th>Zone</th>
+              {% for f in food_breakdown %}
+                <th>{{ f.label }}</th>
+              {% endfor %}
+              <th style="text-align:right">Zone Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for mr in zone_food_matrix %}
+              <tr>
+                <td class="heatmap-zone-label">
+                  <a href="{{ url_for('main.registrations', zone=mr.label) }}" style="color:var(--ink)">{{ mr.label }}</a>
+                </td>
+                {% for f in food_breakdown %}
+                  {% set cell = mr.cells[f.label] %}
+                  {% set ratio = (cell.total / ns_m.max_cell) if cell.total else 0 %}
+                  {% set alpha = (0.08 + ratio * 0.28)|round(2) if cell.total else 0 %}
+                  {% set fl = f.label|lower %}
+                  {% set rgb = '245,158,11' if 'jain' in fl else ('16,185,129' if ('veg' in fl or 'regular' in fl) and 'non' not in fl else '244,63,94') %}
+                  <td>
+                    <a class="heat-cell"
+                       href="{{ url_for('main.registrations', zone=mr.label, food=f.label) }}"
+                       style="{% if cell.total %}background:rgba({{ rgb }},{{ alpha }});border-color:rgba({{ rgb }},0.28){% else %}opacity:0.45{% endif %}"
+                       data-chart-tip="{{ mr.label }} · {{ f.label }}: {{ cell.total }} plates"
+                       data-chart-sub="{{ cell.paid }} Paid · {{ cell.pending }} Pending · {{ cell.checked_in }} Checked in">
+                      <span class="heat-cell-count tnum">{{ cell.total }}</span>
+                      <span class="heat-cell-sub tnum">{{ cell.paid }} paid</span>
+                    </a>
+                  </td>
+                {% endfor %}
+                <td style="text-align:right;padding:0 6px;font-weight:800" class="tnum">{{ mr.total }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state">Catering heatmap populates once participants have Zone & Food details.</div>
+    {% endif %}
+  </div>
+</section>
+
+<!-- LIVE REGISTRATION STREAM & ADMIN NOTICES -->
 <section class="grid-2">
   <div class="card">
     <div class="card-header">
       <div>
-        <h3 class="card-title">Registration mix by slab</h3>
-        <p class="card-subtitle">Live participant distribution across pricing tiers</p>
-      </div>
-      <a class="btn small" href="{{ url_for('main.slabs') }}">Manage slabs →</a>
-    </div>
-    {% for s in slabs %}
-      <div class="mix-row">
-        <span style="font-weight:600">{{ s.name }}</span>
-        <div class="progress-track">
-          <div class="progress-fill" style="width:{{ ((s['count'] / (total if total else 1)) * 100)|round(1) }}%"></div>
-        </div>
-        <strong class="tnum" style="text-align:right">{{ s['count'] }}</strong>
-      </div>
-    {% endfor %}
-
-    {% if notices %}
-      <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
-        <div class="card-header" style="margin-bottom:8px">
-          <h4 class="card-title" style="font-size:13.5px">Recent notices</h4>
-          <a class="btn small ghost" href="{{ url_for('main.announcements') }}">All notices →</a>
-        </div>
-        {% for n in notices %}
-          <div style="padding:7px 0;font-size:13px">
-            <strong>{{ n.title }}</strong>
-            <span class="sub-text">{{ n.body[:100] }}{% if n.body|length > 100 %}…{% endif %}</span>
-          </div>
-        {% endfor %}
-      </div>
-    {% endif %}
-  </div>
-
-  <div class="card">
-    <div class="card-header">
-      <div>
         <h3 class="card-title">Latest registrations</h3>
-        <p class="card-subtitle">Newest entries from Forms & manual intake</p>
+        <p class="card-subtitle">Newest entries from Google Forms & manual desk intake</p>
       </div>
       <a class="btn small" href="{{ url_for('main.registrations') }}">View all →</a>
     </div>
@@ -121,7 +461,7 @@
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">
         <div style="min-width:0">
           <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</strong>
-          <span class="sub-text">{{ r.slab_name }} · {{ r.created_at[:10] }}{% if r.home_club %} · {{ r.home_club }}{% endif %}</span>
+          <span class="sub-text">{{ r.slab_name }} · {{ r.zone|zone_label }} · {{ r.food|food_label }}{% if r.home_club %} · {{ r.home_club }}{% endif %}</span>
         </div>
         <div class="actions-row" style="flex-shrink:0">
           <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
@@ -132,48 +472,33 @@
       <div class="empty-state">No registrations recorded yet. Add one or sync Google Forms.</div>
     {% endfor %}
   </div>
-</section>
-
-<section class="grid-equal" style="margin-top:16px">
-  <div class="card">
-    <div class="card-header">
-      <div>
-        <h3 class="card-title">Divided by Zone</h3>
-        <p class="card-subtitle">Click a zone to view its participants</p>
-      </div>
-      <a class="btn small" href="{{ url_for('main.registrations', group='zone') }}">Group view →</a>
-    </div>
-    {% for z in zone_breakdown %}
-      <a href="{{ url_for('main.registrations', zone=z.label) }}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;margin-bottom:8px;border-radius:11px;border:1px solid var(--border);background:var(--surface-muted);color:var(--ink)">
-        <div>
-          <strong>{{ z.label }}</strong>
-          <span class="sub-text tnum">{{ z.paid }} paid · {{ z.checked_in }} checked in</span>
-        </div>
-        <span class="pill neutral tnum">{{ z.total }} total</span>
-      </a>
-    {% else %}
-      <div class="empty-state">No zone data recorded yet.</div>
-    {% endfor %}
-  </div>
 
   <div class="card">
     <div class="card-header">
       <div>
-        <h3 class="card-title">Divided by Food Preference</h3>
-        <p class="card-subtitle">Live catering count across food types</p>
+        <h3 class="card-title">Coordinator notices & quick links</h3>
+        <p class="card-subtitle">Real-time team announcements and gate tools</p>
       </div>
-      <a class="btn small" href="{{ url_for('main.registrations', group='food') }}">Group view →</a>
+      <a class="btn small" href="{{ url_for('main.announcements') }}">Manage →</a>
     </div>
-    {% for f in food_breakdown %}
-      <a href="{{ url_for('main.registrations', food=f.label) }}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;margin-bottom:8px;border-radius:11px;border:1px solid var(--border);background:var(--surface-muted);color:var(--ink)">
-        <div>
-          <strong>{{ f.label }}</strong>
-          <span class="sub-text tnum">{{ f.paid }} paid · {{ f.pending }} pending</span>
+
+    <div class="actions-row" style="margin-bottom:14px">
+      <a class="btn small" href="{{ url_for('main.payments') }}">Verify Payments ({{ pending }})</a>
+      <a class="btn small" href="{{ url_for('main.desk') }}">Open QR Check-In</a>
+      <a class="btn small" href="{{ url_for('main.passes') }}">Print Entry Passes</a>
+      <a class="btn small" href="{{ url_for('main.import_registrations') }}">Bulk CSV Import</a>
+    </div>
+
+    {% for n in notices %}
+      <div style="padding:10px 12px;margin-bottom:8px;border-radius:11px;border:1px solid var(--border);background:var(--surface-muted);font-size:13px">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+          <strong>{{ n.title }}</strong>
+          <span class="sub-text mono" style="margin:0">{{ n.created_at[:10] }}</span>
         </div>
-        <span class="pill paid tnum">{{ f.total }} total</span>
-      </a>
+        <span class="sub-text">{{ n.body[:130] }}{% if n.body|length > 130 %}…{% endif %}</span>
+      </div>
     {% else %}
-      <div class="empty-state">No food preferences recorded yet.</div>
+      <div class="empty-state" style="padding:22px 10px">No notices posted yet.</div>
     {% endfor %}
   </div>
 </section>

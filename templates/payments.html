@@ -16,10 +16,18 @@
 <div class="review-split">
   <div class="queue-panel">
     {% for r in rows %}
+      {% set ocr_low = (r.ocr_status or '')|lower %}
       <button type="button" class="queue-item {{ 'selected' if loop.first else '' }}" data-filter-item data-status="{{ r.payment_status }}" data-target="p{{ r.id }}">
         <div style="min-width:0">
           <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</strong>
-          <span class="sub-text">{{ r.slab_name }} · {{ r.amount|inr }}</span>
+          <span class="sub-text">{{ r.slab_name }} · {{ r.amount|inr }}{% if r.zone %} · {{ r.zone|zone_label }}{% endif %}</span>
+          {% if 'duplicate' in ocr_low or 'mismatch' in ocr_low %}
+            <span class="sub-text" style="color:var(--danger);font-weight:650">⚠ {{ 'Dup UTR' if 'duplicate' in ocr_low else 'OCR Mismatch' }}</span>
+          {% elif r.ocr_amount is not none and r.amount is not none and r.ocr_amount == r.amount %}
+            <span class="sub-text" style="color:var(--success);font-weight:650">✓ OCR ₹{{ '{:,}'.format(r.ocr_amount) }}</span>
+          {% elif r.ocr_reference %}
+            <span class="sub-text mono" style="color:var(--muted)">UTR {{ r.ocr_reference[-6:] }}</span>
+          {% endif %}
         </div>
         <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
       </button>
@@ -42,7 +50,11 @@
               UDAAN-{{ '%04d'|format(r.id) }} · {{ r.slab_name }} · {{ r.phone }}{% if r.email %} · {{ r.email }}{% endif %}
             </p>
           </div>
-          <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit details</a>
+          <div class="actions-row">
+            <button type="button" class="btn small ghost" data-queue-step="-1" title="Previous (K)">← Prev</button>
+            <button type="button" class="btn small ghost" data-queue-step="1" title="Next (J)">Next →</button>
+            <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit details</a>
+          </div>
         </div>
 
         <div class="detail-grid">

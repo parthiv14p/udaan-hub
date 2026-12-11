@@ -192,7 +192,134 @@
     }
   }
 
+  function stepPaymentQueue(delta) {
+    const visible = Array.from(document.querySelectorAll(".queue-item:not([hidden])"));
+    if (!visible.length) return;
+    const curIdx = visible.findIndex((el) => el.classList.contains("selected"));
+    const nextIdx = curIdx === -1 ? 0 : Math.max(0, Math.min(visible.length - 1, curIdx + delta));
+    const targetBtn = visible[nextIdx];
+    if (targetBtn?.dataset.target) {
+      selectPaymentPane(targetBtn.dataset.target);
+      targetBtn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }
+
+  document.addEventListener("click", (e) => {
+    const stepBtn = e.target.closest("[data-queue-step]");
+    if (!stepBtn) return;
+    const delta = parseInt(stepBtn.dataset.queueStep || "1", 10);
+    if (!Number.isNaN(delta)) stepPaymentQueue(delta);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (isUserEditing() || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!document.querySelector(".queue-panel")) return;
+    if (e.key === "j" || e.key === "ArrowDown") {
+      e.preventDefault();
+      stepPaymentQueue(1);
+    } else if (e.key === "k" || e.key === "ArrowUp") {
+      e.preventDefault();
+      stepPaymentQueue(-1);
+    }
+  });
+
+  // ---------- Interactive Bespoke SVG Charts & Tooltips ----------
+  const chartTip = document.getElementById("chart-tooltip");
+  function showChartTip(target, clientX, clientY) {
+    if (!chartTip) return;
+    const title = target.dataset.chartTip;
+    const sub = target.dataset.chartSub || "";
+    if (!title) return;
+    chartTip.innerHTML = "";
+    const strong = document.createElement("strong");
+    strong.textContent = title;
+    chartTip.appendChild(strong);
+    if (sub) {
+      const span = document.createElement("span");
+      span.textContent = sub;
+      chartTip.appendChild(span);
+    }
+    chartTip.hidden = false;
+    const pad = 14;
+    const rect = chartTip.getBoundingClientRect();
+    let x = clientX + pad;
+    let y = clientY - rect.height - 10;
+    if (x + rect.width > window.innerWidth - 10) x = Math.max(10, clientX - rect.width - pad);
+    if (y < 10) y = clientY + 18;
+    chartTip.style.left = `${x}px`;
+    chartTip.style.top = `${y}px`;
+  }
+
+  function hideChartTip() {
+    if (chartTip) chartTip.hidden = true;
+  }
+
+  function setOrbitalReadout(label, val, sub, slabId) {
+    const center = document.getElementById("orbital-center-readout");
+    if (center) {
+      const lEl = center.querySelector(".ring-center-label");
+      const vEl = center.querySelector(".ring-center-val");
+      const sEl = center.querySelector(".ring-center-sub");
+      if (lEl) lEl.textContent = label;
+      if (vEl) vEl.textContent = val;
+      if (sEl) sEl.textContent = sub;
+    }
+    document.querySelectorAll("[data-slab-id], [data-slab-row]").forEach((el) => {
+      const id = el.dataset.slabId || el.dataset.slabRow;
+      el.classList.toggle("is-active", Boolean(slabId && id === slabId));
+    });
+  }
+
+  function resetOrbitalReadout() {
+    const center = document.getElementById("orbital-center-readout");
+    if (!center) return;
+    setOrbitalReadout(
+      center.dataset.defaultLabel || "Collected",
+      center.dataset.defaultVal || "",
+      center.dataset.defaultSub || "",
+      null
+    );
+  }
+
+  document.addEventListener("pointermove", (e) => {
+    const tipEl = e.target.closest("[data-chart-tip]");
+    if (tipEl) {
+      showChartTip(tipEl, e.clientX, e.clientY);
+    } else {
+      hideChartTip();
+    }
+  });
+
+  document.addEventListener("pointerover", (e) => {
+    const slabEl = e.target.closest("[data-slab-id], [data-slab-row]");
+    if (slabEl) {
+      const id = slabEl.dataset.slabId || slabEl.dataset.slabRow;
+      setOrbitalReadout(
+        slabEl.dataset.slabLabel || "Slab",
+        slabEl.dataset.slabRev || "",
+        slabEl.dataset.slabCount || "",
+        id
+      );
+    }
+  });
+
+  document.addEventListener("pointerout", (e) => {
+    const slabEl = e.target.closest("[data-slab-id], [data-slab-row]");
+    if (slabEl) {
+      const next = e.relatedTarget?.closest?.("[data-slab-id], [data-slab-row]");
+      if (!next) resetOrbitalReadout();
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    const chartLink = e.target.closest("[data-href]");
+    if (chartLink && !e.target.closest("a")) {
+      window.location.href = chartLink.dataset.href;
+    }
+  });
+
   // ---------- Soft Page Refresh (Real-Time Cross-Device Sync) ----------
+  let lastKnownVersion = null;
   function isUserEditing() {
     const active = document.activeElement;
     if (!active) return false;
@@ -202,11 +329,17 @@
     return false;
   }
 
-  async function refreshLiveBadges() {
+  async function refreshLiveBadges(checkCatchup = false) {
     try {
       const res = await fetch("/api/state", { headers: { Accept: "application/json" } });
       if (!res.ok) return;
       const data = await res.json();
+      if (lastKnownVersion !== null && checkCatchup && data.version !== lastKnownVersion) {
+        lastKnownVersion = data.version;
+        await softRefreshView();
+      } else {
+        lastKnownVersion = data.version;
+      }
       document.querySelectorAll("[data-badge-pending]").forEach((el) => {
         el.textContent = data.pending;
         el.hidden = !data.pending;
@@ -426,7 +559,7 @@
     });
   });
 
-  // ---------- Real-Time SSE Connection ----------
+  // ---------- Real-Time SSE Connection + iOS Resume Catch-Up ----------
   if (document.body.dataset.authenticated === "1" && "EventSource" in window) {
     const livePill = document.getElementById("live-status-pill");
     const liveText = document.getElementById("live-status-text");
@@ -436,10 +569,12 @@
       es.addEventListener("connected", () => {
         if (livePill) livePill.classList.remove("offline");
         if (liveText) liveText.textContent = "Live";
+        refreshLiveBadges(true);
       });
       es.addEventListener("update", (evt) => {
         try {
           const data = JSON.parse(evt.data);
+          if (typeof data.version === "number") lastKnownVersion = data.version;
           const fromSelf = Date.now() - lastLocalActionAt < 1400;
           if (!fromSelf && data.message) {
             showToast(data.message, "info");
@@ -456,11 +591,34 @@
     }
 
     connectStream();
+    refreshLiveBadges(false);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") refreshLiveBadges(true);
+    });
+    window.addEventListener("focus", () => refreshLiveBadges(true));
+    setInterval(() => {
+      if (document.visibilityState === "visible") refreshLiveBadges(true);
+    }, 20000);
   }
 
-  // ---------- Desk Camera QR Scanner & Token Lookup ----------
+  // ---------- Desk Camera QR Scanner (Native BarcodeDetector + iOS jsQR Fallback) ----------
   let scannerStream = null;
   let scannerRaf = null;
+  let jsQrPromise = null;
+
+  function loadJsQr() {
+    if (window.jsQR) return Promise.resolve(window.jsQR);
+    if (!jsQrPromise) {
+      jsQrPromise = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js";
+        s.onload = () => (window.jsQR ? resolve(window.jsQR) : reject(new Error("jsQR load failed")));
+        s.onerror = () => reject(new Error("Offline — could not load iOS QR decoder"));
+        document.head.appendChild(s);
+      });
+    }
+    return jsQrPromise;
+  }
 
   async function stopCameraScanner() {
     if (scannerRaf) {
@@ -477,6 +635,17 @@
     if (box) box.hidden = true;
   }
 
+  async function handleDecodedQr(raw) {
+    const match = String(raw || "").match(/\/checkin\/([A-Za-z0-9_-]+)/);
+    await stopCameraScanner();
+    if (match) {
+      window.location.href = `/checkin/${match[1]}`;
+      return true;
+    }
+    showToast("QR scanned: not a UDAAN pass link.", "error");
+    return false;
+  }
+
   async function startCameraScanner() {
     const msgEl = document.getElementById("scanner-status");
     const box = document.getElementById("scanner-container");
@@ -486,19 +655,27 @@
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       if (msgEl) {
         msgEl.textContent =
-          "Live camera scanning requires HTTPS (e.g. Cloudflare/ngrok Tunnel URL in Account & Remote). Use instant search below on HTTP Wi-Fi.";
+          "Live camera scanning requires HTTPS (open via Render URL or HTTPS Tunnel). Use instant search below on HTTP.";
         msgEl.hidden = false;
       }
       return;
     }
 
-    if (!("BarcodeDetector" in window)) {
-      if (msgEl) {
-        msgEl.textContent =
-          "This browser does not support native BarcodeDetector. Use iOS Camera app directly to scan the pass QR (it opens the check-in page), or search below.";
-        msgEl.hidden = false;
+    let detector = null;
+    let jsQrFn = null;
+    if ("BarcodeDetector" in window) {
+      detector = new BarcodeDetector({ formats: ["qr_code"] });
+    } else {
+      try {
+        jsQrFn = await loadJsQr();
+      } catch (err) {
+        if (msgEl) {
+          msgEl.textContent =
+            "Camera QR decoder could not be loaded offline. Use iPhone Camera app directly to scan pass QR or search below.";
+          msgEl.hidden = false;
+        }
+        return;
       }
-      return;
     }
 
     try {
@@ -510,30 +687,44 @@
       box.hidden = false;
       if (msgEl) msgEl.hidden = true;
 
-      const detector = new BarcodeDetector({ formats: ["qr_code"] });
-      const tick = async () => {
+      const scanCanvas = document.createElement("canvas");
+      const scanCtx = scanCanvas.getContext("2d", { willReadFrequently: true });
+      let lastScanTs = 0;
+
+      const tick = async (ts = 0) => {
         if (!scannerStream) return;
-        try {
-          const codes = await detector.detect(video);
-          if (codes.length > 0 && codes[0].rawValue) {
-            const raw = codes[0].rawValue;
-            const match = raw.match(/\/checkin\/([A-Za-z0-9_-]+)/);
-            await stopCameraScanner();
-            if (match) {
-              window.location.href = `/checkin/${match[1]}`;
+        if (detector) {
+          try {
+            const codes = await detector.detect(video);
+            if (codes.length > 0 && codes[0].rawValue) {
+              await handleDecodedQr(codes[0].rawValue);
               return;
             }
-            showToast("QR scanned: not a UDAAN pass link.", "error");
+          } catch {
+            // Keep scanning frames.
           }
-        } catch {
-          // Keep scanning frames.
+        } else if (jsQrFn && scanCtx && ts - lastScanTs > 130 && video.readyState >= 2 && video.videoWidth > 0) {
+          lastScanTs = ts;
+          const w = Math.min(540, video.videoWidth);
+          const h = Math.round((w / video.videoWidth) * video.videoHeight);
+          if (scanCanvas.width !== w || scanCanvas.height !== h) {
+            scanCanvas.width = w;
+            scanCanvas.height = h;
+          }
+          scanCtx.drawImage(video, 0, 0, w, h);
+          const img = scanCtx.getImageData(0, 0, w, h);
+          const code = jsQrFn(img.data, w, h, { inversionAttempts: "dontInvert" });
+          if (code && code.data) {
+            await handleDecodedQr(code.data);
+            return;
+          }
         }
         scannerRaf = requestAnimationFrame(tick);
       };
       scannerRaf = requestAnimationFrame(tick);
     } catch (err) {
       if (msgEl) {
-        msgEl.textContent = `Camera permission blocked or unavailable (${err.message}). On iPhone, use the HTTPS Tunnel URL or scan directly with the iOS Camera app.`;
+        msgEl.textContent = `Camera permission blocked or unavailable (${err.message}). On iPhone, allow camera access in Safari or scan with iOS Camera app.`;
         msgEl.hidden = false;
       }
     }

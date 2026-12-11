@@ -1,4 +1,4 @@
-const CACHE_NAME = "udaan-hub-static-v2";
+const CACHE_NAME = "udaan-hub-static-v3";
 const STATIC_ASSETS = [
   "/static/css/app.css",
   "/static/js/app.js",

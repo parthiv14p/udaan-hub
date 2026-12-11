@@ -244,7 +244,8 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
                 COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
                 COALESCE(SUM(CASE WHEN payment_status = 'Rejected' THEN 1 ELSE 0 END), 0) AS rejected,
                 COALESCE(SUM(CASE WHEN checked_in = 1 THEN 1 ELSE 0 END), 0) AS checked_in,
-                COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS revenue
+                COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS revenue,
+                COALESCE(SUM(CASE WHEN payment_status != 'Rejected' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS expected_revenue
             FROM registrations
             """
         ).fetchone()
@@ -259,7 +260,15 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         ).fetchall()
         slabs = con.execute(
             """
-            SELECT s.*, COUNT(r.id) AS count
+            SELECT
+                s.*,
+                COUNT(r.id) AS count,
+                COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN 1 ELSE 0 END), 0) AS paid_count,
+                COALESCE(SUM(CASE WHEN r.payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending_count,
+                COALESCE(SUM(CASE WHEN r.payment_status = 'Rejected' THEN 1 ELSE 0 END), 0) AS rejected_count,
+                COALESCE(SUM(CASE WHEN r.checked_in = 1 THEN 1 ELSE 0 END), 0) AS checked_in_count,
+                COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS paid_revenue,
+                COALESCE(SUM(CASE WHEN r.payment_status != 'Rejected' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS expected_revenue
             FROM slabs s
             LEFT JOIN registrations r ON r.slab_id = s.id
             GROUP BY s.id, s.name, s.price, s.is_open, s.email_badge, s.email_subject, s.email_body
@@ -274,6 +283,19 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         ).fetchall()
 
     breakdowns = build_group_breakdowns(all_for_groups)
+    slab_list = [
+        {
+            **dict(s),
+            "count": int(s["count"] or 0),
+            "paid_count": int(s["paid_count"] or 0),
+            "pending_count": int(s["pending_count"] or 0),
+            "rejected_count": int(s["rejected_count"] or 0),
+            "checked_in_count": int(s["checked_in_count"] or 0),
+            "paid_revenue": int(s["paid_revenue"] or 0),
+            "expected_revenue": int(s["expected_revenue"] or 0),
+        }
+        for s in slabs
+    ]
     return {
         "total": int(counts["total"] or 0),
         "paid": int(counts["paid"] or 0),
@@ -281,11 +303,13 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         "rejected": int(counts["rejected"] or 0),
         "checked_in": int(counts["checked_in"] or 0),
         "revenue": int(counts["revenue"] or 0),
+        "expected_revenue": int(counts["expected_revenue"] or 0),
         "recent": [dict(r) for r in recent],
-        "slabs": [{**dict(s), "count": int(s["count"] or 0)} for s in slabs],
+        "slabs": slab_list,
         "notices": [dict(n) for n in notices],
         "zone_breakdown": breakdowns["zones"],
         "food_breakdown": breakdowns["foods"],
+        "zone_food_matrix": breakdowns["matrix"],
     }
 
 
@@ -367,10 +391,21 @@ def registrations():
                 }
             )
 
+    slabs_summary = [
+        {
+            "name": s["name"],
+            "price": s["price"],
+            "total": sum(1 for item in normalized if item["slab_name"] == s["name"]),
+            "paid": sum(1 for item in normalized if item["slab_name"] == s["name"] and item["payment_status"] == "Paid"),
+        }
+        for s in slab_rows
+    ]
+
     return render_template(
         "registrations.html",
         rows=filtered_rows,
         slabs=slab_rows,
+        slabs_summary=slabs_summary,
         q=q,
         status_filter=status_filter,
         zone_filter=zone_filter,
@@ -380,6 +415,7 @@ def registrations():
         grouped_sections=grouped_sections,
         zones_summary=breakdowns["zones"],
         foods_summary=breakdowns["foods"],
+        zone_food_matrix=breakdowns["matrix"],
     )
 
 

@@ -794,6 +794,31 @@ class UdaanHubTestCase(unittest.TestCase):
             ("SELECT 1 FROM registrations WHERE source_key LIKE 'google:%'", None),
         )
 
+    def test_unique_charts_matrix_and_prefixed_rupee_ocr(self) -> None:
+        self._login()
+        with db_mod.db_conn() as con:
+            r_id = con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, checked_in, qr_token, created_at)
+                VALUES ('Matrix Guest', 'mg@example.com', '9100000099', 2, 6555, 'Paid', '1', 'Jain', 1, 'mtx-tok', '2026-12-12T00:10:00')
+                RETURNING id
+                """
+            ).fetchone()["id"]
+            rows = con.execute("SELECT zone, food, payment_status, checked_in FROM registrations").fetchall()
+
+        breakdowns = svc_mod.build_group_breakdowns(rows)
+        self.assertEqual(len(breakdowns["matrix"]), 1)
+        self.assertEqual(breakdowns["matrix"][0]["label"], "Zone 1")
+        self.assertEqual(breakdowns["matrix"][0]["cells"]["Jain"]["paid"], 1)
+        self.assertEqual(breakdowns["matrix"][0]["cells"]["Jain"]["checked_in"], 1)
+
+        dash_html = self.client.get("/").get_data(as_text=True)
+        for chart_label in ("Orbital Tier Chart", "Horizon Pillars", "Catering Donut", "Zone × Food Catering Matrix"):
+            self.assertIn(chart_label, dash_html)
+
+        fixed = svc_mod.apply_ocr_text(r_id, "Paid ₹26,255 via UPI\nUTR: 671009445980")
+        self.assertEqual(fixed["row"]["ocr_amount"], 6255)
+
 
 if __name__ == "__main__":
     unittest.main()

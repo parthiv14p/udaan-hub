@@ -308,15 +308,17 @@ def format_food_label(raw_food: str | None) -> str:
     return val if val else "Unspecified"
 
 
-def build_group_breakdowns(rows: list[Any]) -> dict[str, list[dict[str, Any]]]:
-    """Compute live registration counts divided by Zone and Food type."""
+def build_group_breakdowns(rows: list[Any]) -> dict[str, Any]:
+    """Compute live registration counts divided by Zone, Food type, and Zone x Food matrix."""
     zone_map: dict[str, dict[str, Any]] = {}
     food_map: dict[str, dict[str, Any]] = {}
+    matrix_map: dict[str, dict[str, dict[str, int]]] = {}
 
     for r in rows:
         z_label = format_zone_label(r["zone"])
         f_label = format_food_label(r["food"])
         is_paid = 1 if r["payment_status"] == "Paid" else 0
+        is_pending = 1 if r["payment_status"] == "Pending" else 0
         is_checked = 1 if r["checked_in"] else 0
 
         z_entry = zone_map.setdefault(
@@ -324,7 +326,7 @@ def build_group_breakdowns(rows: list[Any]) -> dict[str, list[dict[str, Any]]]:
         )
         z_entry["total"] += 1
         z_entry["paid"] += is_paid
-        z_entry["pending"] += 1 if r["payment_status"] == "Pending" else 0
+        z_entry["pending"] += is_pending
         z_entry["checked_in"] += is_checked
 
         f_entry = food_map.setdefault(
@@ -332,8 +334,16 @@ def build_group_breakdowns(rows: list[Any]) -> dict[str, list[dict[str, Any]]]:
         )
         f_entry["total"] += 1
         f_entry["paid"] += is_paid
-        f_entry["pending"] += 1 if r["payment_status"] == "Pending" else 0
+        f_entry["pending"] += is_pending
         f_entry["checked_in"] += is_checked
+
+        cell = matrix_map.setdefault(z_label, {}).setdefault(
+            f_label, {"total": 0, "paid": 0, "pending": 0, "checked_in": 0}
+        )
+        cell["total"] += 1
+        cell["paid"] += is_paid
+        cell["pending"] += is_pending
+        cell["checked_in"] += is_checked
 
     def _zone_sort(item: dict[str, Any]) -> tuple[int, str]:
         lbl = item["label"]
@@ -348,9 +358,26 @@ def build_group_breakdowns(rows: list[Any]) -> dict[str, list[dict[str, Any]]]:
             return (2, lbl)
         return (0, lbl.lower())
 
+    zones_sorted = sorted(zone_map.values(), key=_zone_sort)
+    foods_sorted = sorted(food_map.values(), key=_food_sort)
+    matrix_rows = [
+        {
+            "label": z["label"],
+            "total": z["total"],
+            "cells": {
+                f["label"]: matrix_map.get(z["label"], {}).get(
+                    f["label"], {"total": 0, "paid": 0, "pending": 0, "checked_in": 0}
+                )
+                for f in foods_sorted
+            },
+        }
+        for z in zones_sorted
+    ]
+
     return {
-        "zones": sorted(zone_map.values(), key=_zone_sort),
-        "foods": sorted(food_map.values(), key=_food_sort),
+        "zones": zones_sorted,
+        "foods": foods_sorted,
+        "matrix": matrix_rows,
     }
 
 
@@ -718,17 +745,19 @@ def apply_ocr_text(rid: int, text: str) -> dict[str, Any]:
 
     # Tesseract frequently misreads the Indian Rupee glyph '₹' as '2' or '7' before comma-formatted amounts
     # (e.g. '₹6,255' -> '26,255' or '₹6,555' -> '26,555'). Correct this when suffix matches a known slab price.
-    corrected_unprefixed: set[int] = set()
-    for val in unprefixed_candidates:
-        s = str(val)
-        if val not in known_prices and len(s) >= 5 and s[0] in ("2", "7"):
-            stripped = int(s[1:])
-            if stripped in known_prices:
-                corrected_unprefixed.add(stripped)
-                continue
-        corrected_unprefixed.add(val)
+    def _fix_rupee_glyph_prefix(items: set[int]) -> set[int]:
+        fixed: set[int] = set()
+        for val in items:
+            s = str(val)
+            if val not in known_prices and len(s) >= 5 and s[0] in ("2", "7"):
+                stripped = int(s[1:])
+                if stripped in known_prices:
+                    fixed.add(stripped)
+                    continue
+            fixed.add(val)
+        return fixed
 
-    candidates = prefixed_candidates | corrected_unprefixed
+    candidates = _fix_rupee_glyph_prefix(prefixed_candidates) | _fix_rupee_glyph_prefix(unprefixed_candidates)
 
     if not candidates and expected:
         plain_nums = {
