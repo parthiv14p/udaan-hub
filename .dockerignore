@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+webview_cache/
+udaan_hub.db*
+.secret_key
+uploads/
+bin/
+tests/
+cloud_url.txt

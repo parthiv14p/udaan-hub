@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Sign in — UDAAN HUB{% endblock %}
+{% block public %}
+<div class="login-shell">
+  <div class="login-card">
+    <div class="login-brand">
+      <img src="{{ url_for('static', filename='udaan-logo.png') }}" alt="UDAAN HUB">
+      <div>
+        <div class="page-eyebrow">UDAAN : HIGH FIVE</div>
+        <h1 class="page-title" style="font-size:22px">UDAAN HUB</h1>
+      </div>
+    </div>
+    <p class="card-subtitle" style="margin-bottom:18px">
+      Sign in to manage registrations, payments, and live check-ins across Desktop and iOS.
+    </p>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for c, m in messages %}
+        <div class="flash {{ c }}">{{ m }}</div>
+      {% endfor %}
+    {% endwith %}
+
+    <form method="post" style="display:grid;gap:14px">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <div class="field">
+        <label for="login-username">Username</label>
+        <input id="login-username" name="username" autocomplete="username" required autofocus>
+      </div>
+      <div class="field">
+        <label for="login-password">Password</label>
+        <input id="login-password" type="password" name="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn primary block" style="margin-top:4px">Sign in</button>
+    </form>
+
+    <p class="card-subtitle" style="margin-top:18px;font-size:12px">
+      Default first-run credentials: <span class="mono">admin</span> / <span class="mono">Udaan@123</span>. Update under iOS, Remote & Backup.
+    </p>
+  </div>
+</div>
+{% endblock %}

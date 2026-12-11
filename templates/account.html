@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block title %}iOS, Remote & Backup — UDAAN HUB{% endblock %}
+{% block heading %}iOS App, Remote Access & Backup{% endblock %}
+{% block content %}
+<div class="grid-2" style="margin-bottom:16px">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Open on iPhone / iPad (Real-Time iOS App)</h3>
+        <p class="card-subtitle">Every change made on iOS or Windows Desktop syncs instantly via live stream.</p>
+      </div>
+      <span class="pill {{ 'paid' if tunnel_state.running or custom_public_url else 'neutral' }}">
+        {{ 'HTTPS Remote Ready' if (tunnel_state.running or custom_public_url) else 'Wi-Fi LAN Mode' }}
+      </span>
+    </div>
+
+    <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
+      <div style="background:#fff;padding:10px;border-radius:14px;border:1px solid var(--border);flex-shrink:0">
+        <img src="{{ url_for('main.pairing_qr') }}?v={{ realtime_version }}" alt="iOS Pairing QR" style="width:156px;height:156px;display:block">
+      </div>
+      <div style="min-width:220px;flex:1;display:grid;gap:10px">
+        <div>
+          <strong style="font-size:13px">Active Share / iOS URL:</strong>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:4px;flex-wrap:wrap">
+            <div class="mono" style="flex:1;min-width:180px;padding:8px 10px;border-radius:9px;background:var(--surface-muted);border:1px solid var(--border);font-size:12.5px;word-break:break-all">
+              {{ public_url }}
+            </div>
+            <button type="button" class="btn small" data-copy-text="{{ public_url }}">Copy URL</button>
+          </div>
+        </div>
+        {% if lan_urls %}
+          <div>
+            <strong style="font-size:12.5px;color:var(--muted)">Same-Wi-Fi LAN URL(s):</strong>
+            {% for u in lan_urls %}
+              <div class="mono" style="font-size:12px;color:var(--ink-secondary);margin-top:2px">{{ u }}</div>
+            {% endfor %}
+          </div>
+        {% endif %}
+        <div class="sub-text">
+          <strong>Install on iPhone:</strong> Scan QR with iOS Camera → Open in <strong>Safari</strong> → Tap <strong>Share (↑)</strong> → <strong>Add to Home Screen</strong>.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Remote Access from Anywhere (HTTPS Tunnel)</h3>
+        <p class="card-subtitle">Use outside Wi-Fi & enable live Camera QR scanning on iOS Safari.</p>
+      </div>
+    </div>
+
+    {% if tunnel_state.error %}
+      <div class="flash error" style="margin-bottom:12px">{{ tunnel_state.error }}</div>
+    {% endif %}
+
+    {% if tunnel_state.available %}
+      <div style="padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);margin-bottom:14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div style="min-width:0;flex:1">
+            <strong>Quick Tunnel ({{ tunnel_state.available|join(', ') }})</strong>
+            <span class="sub-text" style="word-break:break-all">
+              {% if tunnel_state.running and tunnel_state.url %}
+                Running: <span class="mono">{{ tunnel_state.url }}</span>
+              {% elif tunnel_state.running %}
+                Starting tunnel and capturing HTTPS URL…
+              {% else %}
+                Ready to start a temporary HTTPS URL for your iPhone.
+              {% endif %}
+            </span>
+          </div>
+          {% if tunnel_state.running %}
+            <form method="post" action="{{ url_for('main.api_tunnel_stop') }}" data-ajax>
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small danger">Stop tunnel</button>
+            </form>
+          {% else %}
+            <form method="post" action="{{ url_for('main.api_tunnel_start') }}" data-ajax>
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small primary">Start HTTPS tunnel</button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+    {% else %}
+      <div style="padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);margin-bottom:14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div>
+            <strong>Cloudflare Quick Tunnel</strong>
+            <span class="sub-text">Downloads official <span class="mono">cloudflared.exe</span> and starts a free HTTPS URL.</span>
+          </div>
+          <form method="post" action="{{ url_for('main.api_tunnel_install_start') }}" data-ajax>
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small primary">Install & Start HTTPS tunnel</button>
+          </form>
+        </div>
+      </div>
+    {% endif %}
+
+    <form method="post" style="display:grid;gap:10px">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="form_kind" value="public_url">
+      <div class="field">
+        <label for="public-base-url">Custom Public HTTPS Base URL (optional)</label>
+        <input id="public-base-url" name="public_base_url" value="{{ custom_public_url }}" placeholder="https://udaan.yourdomain.com or https://xxxx.trycloudflare.com">
+      </div>
+      <div class="actions-row">
+        <button class="btn primary">Save public URL</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="grid-equal">
+  <div class="card" style="display:grid;gap:14px;align-content:start">
+    <div class="card-header" style="margin-bottom:0">
+      <div>
+        <h3 class="card-title">Backups, migration & data exports</h3>
+        <p class="card-subtitle">Download full backups or restore a ZIP backup to migrate between Windows & Cloud.</p>
+      </div>
+    </div>
+    <div class="actions-row">
+      <a class="btn primary" href="{{ url_for('main.backup') }}">Download Full Backup (.zip)</a>
+      <a class="btn" href="{{ url_for('main.reports_csv') }}">Download Report (.csv)</a>
+    </div>
+    <form method="post" action="{{ url_for('main.restore_backup') }}" enctype="multipart/form-data" data-confirm="Restore this backup ZIP? Existing records on this server will be replaced with the backup contents." style="padding-top:12px;border-top:1px solid var(--border);display:grid;gap:10px">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <div class="field">
+        <label for="backup-file">Restore from Backup (.zip)</label>
+        <input id="backup-file" type="file" name="backup_file" accept=".zip" required>
+      </div>
+      <div>
+        <button class="btn small">Restore backup</button>
+      </div>
+    </form>
+    <p class="sub-text" style="margin:0">
+      <strong>Windows Tray Mode:</strong> Closing the Desktop window minimizes UDAAN HUB to the taskbar tray so iOS & HTTPS tunnel stay alive. Right-click the tray icon and choose <strong>Quit Completely</strong> to stop.
+    </p>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Admin password</h3>
+        <p class="card-subtitle">Signed in as <strong>{{ session.get('username') }}</strong>. Use a strong password before enabling remote access.</p>
+      </div>
+    </div>
+    <form method="post" style="display:grid;gap:12px">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="form_kind" value="password">
+      <div class="field">
+        <label for="old-pw">Current password</label>
+        <input id="old-pw" type="password" name="old" required autocomplete="current-password">
+      </div>
+      <div class="field">
+        <label for="new-pw">New password (min 8 characters)</label>
+        <input id="new-pw" type="password" name="new" required minlength="8" autocomplete="new-password">
+      </div>
+      <div>
+        <button class="btn primary">Update password</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

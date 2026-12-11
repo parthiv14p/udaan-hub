@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Slab Pricing — UDAAN HUB{% endblock %}
+{% block heading %}Slab pricing & availability{% endblock %}
+{% block content %}
+<div class="notice-banner">
+  <div>Configure registration prices and open/close status per slab. Leave price blank for <strong>TBD</strong>.</div>
+</div>
+
+<div class="slab-grid">
+  {% for s in rows %}
+    <div class="card">
+      <div class="card-header" style="margin-bottom:8px">
+        <h3 class="card-title">{{ s.name }}</h3>
+        <span class="pill {{ 'paid' if s.is_open else 'rejected' }}">{{ 'Open' if s.is_open else 'Closed' }}</span>
+      </div>
+      <div class="kpi-value tnum" style="color:var(--accent);margin:6px 0 4px">{{ s.price|inr }}</div>
+      <div class="card-subtitle tnum" style="margin-bottom:14px">{{ s['count'] }} participant(s)</div>
+
+      <form method="post" style="display:grid;gap:12px">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="slab_id" value="{{ s.id }}">
+        <div class="field">
+          <label for="price-{{ s.id }}">Price (INR)</label>
+          <input id="price-{{ s.id }}" name="price" type="number" min="1" placeholder="Leave blank for TBD" value="{{ s.price if s.price is not none else '' }}">
+        </div>
+        <label class="check-row">
+          <input type="checkbox" name="is_open" {% if s.is_open %}checked{% endif %}>
+          Open for new registrations
+        </label>
+        <label class="check-row" style="font-size:12px">
+          <input type="checkbox" name="apply_pending" checked>
+          Update Pending TBD registrations
+        </label>
+        <button class="btn primary block">Save settings</button>
+      </form>
+    </div>
+  {% endfor %}
+</div>
+{% endblock %}

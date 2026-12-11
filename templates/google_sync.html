@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Google Sync — UDAAN HUB{% endblock %}
+{% block heading %}Google Forms & Sheets sync{% endblock %}
+{% block content %}
+<div class="notice-banner">
+  <div>
+    <strong>Multi-form UDAAN workflow:</strong> Each slab has its own Google Form & Sheet. Synced rows appear automatically across Desktop & iOS in real time.
+  </div>
+</div>
+
+{% if legacy_connected %}
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Assign existing single-form connection</h3>
+        <p class="card-subtitle">Reuse your previously saved Apps Script credentials by assigning them to a slab below.</p>
+      </div>
+      <form method="post">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="dismiss_legacy" value="yes">
+        <button class="btn small ghost">Dismiss</button>
+      </form>
+    </div>
+    <form method="post" class="actions-row">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="assign_legacy" value="yes">
+      <select class="input" name="legacy_slab" required style="max-width:260px">
+        <option value="">Select target slab…</option>
+        <option value="og_gang">OG Gang</option>
+        <option value="slab_1">Slab 1</option>
+        <option value="slab_2">Slab 2</option>
+        <option value="couple">Couple</option>
+      </select>
+      <button class="btn primary">Assign connection</button>
+    </form>
+  </div>
+{% endif %}
+
+<form method="post">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <div class="slab-grid">
+    {% for source in sources %}
+      <div class="card" style="display:grid;gap:10px;align-content:start">
+        <div class="card-header" style="margin-bottom:0">
+          <h3 class="card-title">{{ source.name }}</h3>
+          <span class="pill {{ 'paid' if source.connected else 'pending' }}">
+            {{ 'Connected' if source.connected else 'Not set' }}
+          </span>
+        </div>
+        <div class="card-subtitle tnum">Price: {{ source.price|inr }}</div>
+        <div class="field">
+          <label for="url-{{ source.key }}">Web App URL (/exec)</label>
+          <input id="url-{{ source.key }}" name="url_{{ source.key }}" type="url" value="{{ source.url }}" placeholder="https://script.google.com/macros/s/.../exec">
+        </div>
+        <div class="field">
+          <label for="tok-{{ source.key }}">Access Token</label>
+          <input id="tok-{{ source.key }}" name="token_{{ source.key }}" type="password" placeholder="{{ 'Saved — blank keeps current' if source.connected else 'Paste script token' }}">
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+  <div class="actions-row" style="margin-top:14px">
+    <button class="btn primary">Save form connections</button>
+  </div>
+</form>
+
+<div class="grid-equal" style="margin-top:16px">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Live synchronization</h3>
+        <p class="card-subtitle">Background auto-sync runs every 60 seconds while the Desktop/Server app is running.</p>
+      </div>
+    </div>
+    {% if last_sync_message %}
+      <div class="flash {{ 'success' if last_sync_status == 'ok' else 'error' }}" style="margin-bottom:12px">
+        {{ last_sync_message }}{% if last_sync_at %} · <span class="mono">{{ last_sync_at[11:19] }}</span>{% endif %}
+      </div>
+    {% endif %}
+    <form method="post" action="{{ url_for('main.google_sync_run') }}" data-ajax>
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn primary">↻ Sync all connected forms now</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3 class="card-title" style="margin-bottom:8px">Apps Script bridge setup</h3>
+    <p class="card-subtitle" style="margin-bottom:14px">
+      In each response Google Sheet: <strong>Extensions → Apps Script</strong>, paste <code>google_apps_script.gs</code>, set a private <code>ACCESS_TOKEN</code>, run <code>authorizeServices</code>, and deploy as Web App (Execute as: Me, Access: Anyone).
+    </p>
+    <a class="btn" href="{{ url_for('static', filename='google_apps_script.gs') }}" download="google_apps_script.gs">Download google_apps_script.gs</a>
+  </div>
+</div>
+{% endblock %}

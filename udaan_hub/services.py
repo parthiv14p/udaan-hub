@@ -1,0 +1,889 @@
+from __future__ import annotations
+
+import io
+import ipaddress
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import requests
+from werkzeug.utils import secure_filename
+
+from .config import ALLOWED_EXTENSIONS, ROOT, SLAB_SOURCES, UPLOAD_DIR
+from .db import db_conn, get_setting, init_db, init_sqlite_schema, is_postgres, set_setting
+from .realtime import publish_event
+
+
+def allowed_file(filename: str) -> bool:
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def save_upload(file: Any) -> str | None:
+    if not file or not getattr(file, "filename", ""):
+        return None
+    if not allowed_file(file.filename):
+        raise ValueError("Only PNG, JPG, JPEG, WEBP, and PDF files are allowed.")
+
+    raw_bytes = file.read()
+    if len(raw_bytes) > 8 * 1024 * 1024:
+        raise ValueError("Proof file is too large. Maximum file size is 8 MB.")
+
+    ext = file.filename.rsplit(".", 1)[1].lower()
+    name = secure_filename(f"{uuid.uuid4().hex}.{ext}")
+    (UPLOAD_DIR / name).write_bytes(raw_bytes)
+
+    if is_postgres():
+        ctype = getattr(file, "mimetype", "") or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        with db_conn() as con:
+            con.execute(
+                """
+                INSERT INTO uploaded_files(filename, content_type, data, created_at)
+                VALUES(?, ?, ?, ?)
+                ON CONFLICT(filename) DO UPDATE SET content_type = excluded.content_type, data = excluded.data
+                """,
+                (name, ctype, raw_bytes, datetime.now().isoformat(timespec="seconds")),
+            )
+    return name
+
+
+def get_uploaded_file(filename: str) -> tuple[bytes, str] | None:
+    safe = secure_filename(filename)
+    if not safe or safe != filename:
+        return None
+    disk_path = UPLOAD_DIR / safe
+    if disk_path.is_file():
+        ctype = mimetypes.guess_type(safe)[0] or "application/octet-stream"
+        return disk_path.read_bytes(), ctype
+
+    with db_conn() as con:
+        row = con.execute(
+            "SELECT data, content_type FROM uploaded_files WHERE filename = ?",
+            (safe,),
+        ).fetchone()
+    if row:
+        return bytes(row["data"]), row["content_type"]
+    return None
+
+
+def normalize_phone_digits(phone: str) -> str:
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    if len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if len(digits) == 10:
+        return "91" + digits
+    return digits
+
+
+def pick_cell(headers: list[Any], values: list[Any], *needles: str) -> str:
+    """Find the first non-empty value whose header matches a requested label."""
+    pairs = []
+    for i, header in enumerate(headers or []):
+        value = values[i] if i < len(values) else ""
+        pairs.append((str(header or "").strip().lower(), str(value or "").strip()))
+
+    for wanted in needles:
+        w = wanted.lower()
+        for header, value in pairs:
+            if header == w and value:
+                return value
+
+    for wanted in needles:
+        w = wanted.lower()
+        for header, value in pairs:
+            if w in header and value:
+                return value
+    return ""
+
+
+def source_config(source_key: str) -> tuple[str, str]:
+    return (
+        get_setting(f"google_source_{source_key}_url").strip(),
+        get_setting(f"google_source_{source_key}_token").strip(),
+    )
+
+
+def configured_sources() -> list[tuple[str, str, str, str]]:
+    configured = []
+    for source_key, slab_name in SLAB_SOURCES:
+        url, token = source_config(source_key)
+        if url and token:
+            configured.append((source_key, slab_name, url, token))
+    return configured
+
+
+def legacy_connection_info() -> dict[str, Any]:
+    legacy_url = get_setting("google_script_url").strip()
+    legacy_token = get_setting("google_script_token").strip()
+    if not legacy_url or not legacy_token:
+        return {"connected": False, "url": ""}
+    assigned_urls = {source_config(k)[0] for k, _ in SLAB_SOURCES}
+    if legacy_url in assigned_urls:
+        return {"connected": False, "url": legacy_url}
+    return {"connected": True, "url": legacy_url}
+
+
+def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, token: str) -> tuple[int, int]:
+    response = requests.get(script_url, params={"token": token}, timeout=35)
+    response.raise_for_status()
+    payload = response.json()
+    if not payload.get("ok"):
+        raise ValueError(payload.get("error", "Google Apps Script returned an error."))
+
+    headers = payload.get("headers", [])
+    rows = payload.get("rows", [])
+    imported = 0
+    skipped = 0
+
+    with db_conn() as con:
+        slab = con.execute("SELECT * FROM slabs WHERE name = ?", (slab_name,)).fetchone()
+        if not slab:
+            return 0, len(rows)
+
+        for item in rows:
+            row_number = item.get("rowNumber")
+            values = item.get("values", [])
+            if not row_number:
+                skipped += 1
+                continue
+
+            name = pick_cell(headers, values, "full name", "participant name", "name")
+            phone = pick_cell(headers, values, "mobile number", "phone number", "phone", "contact number")
+            email = pick_cell(headers, values, "email address", "email", "e-mail")
+            home_club = pick_cell(headers, values, "home club", "club")
+            zone = pick_cell(headers, values, "zone")
+            food = pick_cell(headers, values, "food preference", "food")
+            payment_method = pick_cell(headers, values, "payment method", "mode of payment")
+            payment_url = pick_cell(headers, values, "payment screenshot", "payment proof")
+            id_url = pick_cell(headers, values, "id proof", "identity proof")
+            raw_ts = pick_cell(headers, values, "timestamp", "submitted at")
+            timestamp = raw_ts or datetime.now().isoformat(timespec="seconds")
+
+            if not name or not phone:
+                skipped += 1
+                continue
+
+            mark = f"{raw_ts}|{phone}" if raw_ts else f"row:{row_number}|{phone}"
+            legacy_mark = f"row:{row_number}"
+            source_key_value = f"google:{source_key}:{mark}"
+            legacy_source_key = f"google:{source_key}:{legacy_mark}"
+
+            exists = con.execute(
+                """
+                SELECT 1 FROM registrations
+                WHERE source_key = ?
+                   OR source_key = ?
+                   OR (source_key LIKE ? AND created_at = ? AND phone = ?)
+                LIMIT 1
+                """,
+                (source_key_value, legacy_source_key, f"google:{source_key}:%", raw_ts, phone),
+            ).fetchone()
+            deleted = con.execute(
+                "SELECT 1 FROM deleted_sources WHERE key = ? OR key = ? LIMIT 1",
+                (mark, legacy_mark),
+            ).fetchone()
+
+            if exists or deleted:
+                skipped += 1
+                continue
+
+            con.execute(
+                """
+                INSERT INTO registrations (
+                    name, email, phone, slab_id, amount, payment_status,
+                    payment_file_url, id_file_url, home_club, zone, food,
+                    payment_method, source_key, qr_token, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    name,
+                    email,
+                    phone,
+                    slab["id"],
+                    slab["price"],
+                    payment_url,
+                    id_url,
+                    home_club,
+                    zone,
+                    food,
+                    payment_method,
+                    source_key_value,
+                    secrets.token_urlsafe(20),
+                    timestamp,
+                ),
+            )
+            imported += 1
+
+    return imported, skipped
+
+
+def sync_google_sheets(notify: bool = True) -> tuple[int, int]:
+    sources = configured_sources()
+    if not sources:
+        raise ValueError("Connect at least one slab form under Google Sync settings.")
+    total_imported = 0
+    total_skipped = 0
+    errors: list[str] = []
+
+    for source_key, slab_name, script_url, token in sources:
+        try:
+            imported, skipped = sync_one_google_sheet(source_key, slab_name, script_url, token)
+            total_imported += imported
+            total_skipped += skipped
+        except Exception as exc:
+            errors.append(f"{slab_name}: {exc}")
+
+    now_str = datetime.now().isoformat(timespec="seconds")
+    set_setting("last_sync_at", now_str)
+
+    if errors:
+        msg = " | ".join(errors) + f" (Imported {total_imported}, skipped {total_skipped}.)"
+        set_setting("last_sync_status", "warning")
+        set_setting("last_sync_message", msg)
+        if notify:
+            publish_event("sync", msg, scope="sync")
+        raise ValueError(msg)
+
+    msg = f"Synced: {total_imported} new, {total_skipped} unchanged"
+    set_setting("last_sync_status", "ok")
+    set_setting("last_sync_message", msg)
+    if notify and total_imported > 0:
+        publish_event(
+            "registration_imported",
+            f"Google Sync imported {total_imported} new registration(s).",
+            scope="all",
+            extra={"imported": total_imported},
+        )
+    elif notify:
+        publish_event("sync", msg, scope="sync")
+    return total_imported, total_skipped
+
+
+def send_payment_confirmation(registration_id: int) -> bool:
+    with db_conn() as con:
+        row = con.execute(
+            """
+            SELECT r.*, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.id = ?
+            """,
+            (registration_id,),
+        ).fetchone()
+    if not row:
+        raise ValueError("Registration not found.")
+
+    available = sorted(configured_sources(), key=lambda x: not (x[1] == row["slab_name"]))
+    if available:
+        _, _, script_url, token = available[0]
+    else:
+        script_url = get_setting("google_script_url").strip()
+        token = get_setting("google_script_token").strip()
+    if not script_url or not token:
+        raise ValueError("Connect at least one Google Apps Script Web App before sending confirmation emails.")
+    if not (row["email"] or "").strip():
+        raise ValueError("Participant email is missing. Add an email address before sending confirmation.")
+
+    response = requests.post(
+        script_url,
+        json={
+            "token": token,
+            "action": "send_confirmation",
+            "to": row["email"].strip(),
+            "participantName": row["name"],
+            "slab": row["slab_name"],
+            "amount": row["amount"],
+            "registrationId": row["id"],
+        },
+        timeout=35,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not payload.get("ok"):
+        raise ValueError(payload.get("error", "Email service returned an error."))
+    return True
+
+
+def run_payment_ocr(rid: int) -> tuple[str, str]:
+    """Run local Tesseract OCR on an uploaded image proof. Returns (status_message, flash_category)."""
+    with db_conn() as con:
+        row = con.execute("SELECT * FROM registrations WHERE id = ?", (rid,)).fetchone()
+    if not row:
+        raise LookupError("Registration not found.")
+
+    filename = row["payment_file"]
+    if not filename:
+        return (
+            "This screenshot is hosted in Google Drive. Open the Drive proof and upload a local copy to run local OCR.",
+            "error",
+        )
+    if filename.lower().endswith(".pdf"):
+        return ("PDF proof cannot be scanned directly by image OCR; please inspect the PDF manually.", "error")
+    loaded = get_uploaded_file(filename)
+    if not loaded:
+        return ("Uploaded payment file could not be found.", "error")
+    raw_bytes, _ = loaded
+
+    try:
+        from PIL import Image
+        import pytesseract
+
+        for candidate in (
+            shutil.which("tesseract"),
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+            r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        ):
+            if candidate and Path(candidate).exists():
+                pytesseract.pytesseract.tesseract_cmd = str(candidate)
+                break
+
+        text = pytesseract.image_to_string(Image.open(io.BytesIO(raw_bytes)))
+        raw_matches = re.findall(
+            r"(?:₹|INR|Rs\.?)\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d{1,2},\d{3}(?:\.\d{2})?)\b",
+            text,
+            re.I,
+        )
+        candidates: set[int] = set()
+        for a, b in raw_matches:
+            val_str = (a or b).replace(",", "")
+            try:
+                val = int(float(val_str))
+                if val > 0:
+                    candidates.add(val)
+            except ValueError:
+                pass
+
+        # Fallback: if expected slab amount appears plainly (e.g. Tesseract missed '₹'), detect it.
+        expected = row["amount"]
+        if not candidates and expected:
+            plain_nums = {
+                int(float(n.replace(",", "")))
+                for n in re.findall(r"\b(\d{3,6}(?:\.\d{1,2})?)\b", text)
+            }
+            if expected in plain_nums:
+                candidates.add(expected)
+
+        detected: int | None = None
+        if expected and expected in candidates:
+            detected = expected
+        elif len(candidates) == 1:
+            detected = next(iter(candidates))
+        elif candidates:
+            # Prefer plausible registration fees (>= 500)
+            plausible = [c for c in candidates if 500 <= c <= 200000]
+            if len(plausible) == 1:
+                detected = plausible[0]
+
+        m = re.search(
+            r"(?:UTR|UPI(?:\s*(?:Ref|transaction|txn))?(?:\s*ID)?|Ref(?:erence)?(?:\s*No\.?)?)\D{0,20}(\d{12})",
+            text,
+            re.I,
+        )
+        if not m:
+            m = re.search(r"\b(\d{12})\b", text)
+        utr = m.group(1) if m else None
+
+        with db_conn() as con:
+            dup = (
+                con.execute(
+                    "SELECT id FROM registrations WHERE ocr_reference = ? AND id != ?",
+                    (utr, rid),
+                ).fetchone()
+                if utr
+                else None
+            )
+            if dup:
+                status = f"Duplicate UTR warning: matches UDAAN-{dup['id']:04d}"
+            elif detected is not None and expected is not None and detected != expected:
+                status = f"Amount mismatch: read ₹{detected:,} vs ₹{expected:,}"
+            elif detected is not None:
+                status = "Amount read, verify transaction"
+            else:
+                status = "Unclear screenshot, verify manually"
+
+            con.execute(
+                "UPDATE registrations SET ocr_amount = ?, ocr_reference = ?, ocr_status = ? WHERE id = ?",
+                (detected, utr, status, rid),
+            )
+
+        publish_event("payment_ocr", status, scope="payments", extra={"id": rid})
+        category = "error" if (dup or detected is None or (expected and detected != expected)) else "success"
+        return status, category
+
+    except ImportError:
+        return (
+            "OCR requires Pillow, pytesseract, and Tesseract-OCR engine installed. Manual review remains available.",
+            "error",
+        )
+    except Exception as exc:
+        msg = str(exc)
+        if "tesseract is not installed" in msg.lower() or "not in your path" in msg.lower():
+            return (
+                "Tesseract OCR engine is not installed on this Windows PC. Install Tesseract-OCR to scan screenshots automatically, or verify manually.",
+                "error",
+            )
+        return (f"OCR could not process this file: {exc}", "error")
+
+
+def get_lan_ips() -> list[str]:
+    """Return active private LAN IPv4 addresses suitable for iOS Wi-Fi access."""
+    ips: list[str] = []
+    # Preferred: outbound UDP trick (does not transmit packets) gets primary NIC IP.
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(0.3)
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                ips.append(ip)
+    except OSError:
+        pass
+
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            addr = info[4][0]
+            try:
+                ip_obj = ipaddress.ip_address(addr)
+                if ip_obj.is_private and not ip_obj.is_loopback and not ip_obj.is_link_local:
+                    if addr not in ips:
+                        ips.append(addr)
+            except ValueError:
+                pass
+    except OSError:
+        pass
+
+    return ips
+
+
+def get_lan_urls(port: int) -> list[str]:
+    return [f"http://{ip}:{port}" for ip in get_lan_ips()]
+
+
+class TunnelManager:
+    """Manager for launching cloudflared or ngrok quick tunnels for remote iOS HTTPS access."""
+
+    CLOUDFLARED_WIN_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[str] | None = None
+        self._provider: str = ""
+        self._public_url: str = ""
+        self._status: str = "stopped"
+        self._error: str = ""
+        self._last_line: str = ""
+
+    def _candidate_paths(self, tool: str) -> list[Path]:
+        local_app = Path(os.environ.get("LOCALAPPDATA", "")) if os.environ.get("LOCALAPPDATA") else None
+        bin_dir = ROOT / "bin"
+        if tool == "cloudflared":
+            paths = [
+                bin_dir / "cloudflared.exe",
+                Path(r"C:\Program Files (x86)\cloudflared\cloudflared.exe"),
+                Path(r"C:\Program Files\cloudflared\cloudflared.exe"),
+                Path(r"C:\ProgramData\chocolatey\bin\cloudflared.exe"),
+                Path.home() / "scoop" / "shims" / "cloudflared.exe",
+            ]
+            if local_app:
+                paths.append(local_app / "Microsoft" / "WinGet" / "Links" / "cloudflared.exe")
+            return paths
+        paths = [
+            bin_dir / "ngrok.exe",
+            Path(r"C:\Program Files\ngrok\ngrok.exe"),
+            Path(r"C:\Program Files (x86)\ngrok\ngrok.exe"),
+            Path(r"C:\ProgramData\chocolatey\bin\ngrok.exe"),
+            Path.home() / "scoop" / "shims" / "ngrok.exe",
+        ]
+        if local_app:
+            paths.append(local_app / "Microsoft" / "WinGet" / "Links" / "ngrok.exe")
+        return paths
+
+    def resolve_binary(self, tool: str) -> str | None:
+        on_path = shutil.which(tool)
+        if on_path:
+            return on_path
+        for candidate in self._candidate_paths(tool):
+            if candidate.is_file():
+                return str(candidate)
+        return None
+
+    def available_providers(self) -> list[str]:
+        found = []
+        for tool in ("cloudflared", "ngrok"):
+            if self.resolve_binary(tool):
+                found.append(tool)
+        return found
+
+    def install_cloudflared(self) -> str:
+        existing = self.resolve_binary("cloudflared")
+        if existing:
+            return existing
+        bin_dir = ROOT / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        target = bin_dir / "cloudflared.exe"
+        with requests.get(self.CLOUDFLARED_WIN_URL, stream=True, timeout=60) as resp:
+            resp.raise_for_status()
+            tmp = target.with_suffix(".tmp")
+            with open(tmp, "wb") as f:
+                for chunk in resp.iter_content(chunk_size=1024 * 128):
+                    if chunk:
+                        f.write(chunk)
+            tmp.replace(target)
+        return str(target)
+
+    def state(self) -> dict[str, Any]:
+        with self._lock:
+            running = self._proc is not None and self._proc.poll() is None
+            if not running and self._status in ("running", "starting"):
+                self._status = "error" if self._error else "stopped"
+                self._public_url = ""
+            return {
+                "running": running,
+                "provider": self._provider,
+                "url": self._public_url,
+                "status": self._status,
+                "error": self._error,
+                "available": self.available_providers(),
+            }
+
+    def start(self, port: int, provider: str = "auto") -> dict[str, Any]:
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                return self.state()
+
+            available = self.available_providers()
+            if not available:
+                self._status = "error"
+                self._error = "Neither cloudflared nor ngrok was found on this computer."
+                raise RuntimeError(self._error)
+
+            chosen = provider if provider in available else available[0]
+            exe_path = self.resolve_binary(chosen)
+            if not exe_path:
+                self._status = "error"
+                self._error = f"Could not locate {chosen} executable."
+                raise RuntimeError(self._error)
+
+            self._provider = chosen
+            self._public_url = ""
+            self._error = ""
+            self._last_line = ""
+            self._status = "starting"
+
+            if chosen == "cloudflared":
+                cmd = [exe_path, "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate"]
+                self._proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                threading.Thread(target=self._watch_cloudflared, daemon=True).start()
+            else:
+                cmd = [exe_path, "http", str(port), "--log=stdout"]
+                self._proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                threading.Thread(target=self._watch_ngrok, daemon=True).start()
+
+        # Wait up to 12s for trycloudflare / ngrok URL capture so UI updates immediately.
+        deadline = time.time() + 12.0
+        while time.time() < deadline:
+            st = self.state()
+            if st["url"] or st["status"] == "error" or not st["running"]:
+                break
+            time.sleep(0.25)
+        return self.state()
+
+    def _watch_cloudflared(self) -> None:
+        proc = self._proc
+        if not proc or not proc.stdout:
+            return
+        url_re = re.compile(r"https://[a-zA-Z0-9.-]+\.trycloudflare\.com")
+        for line in proc.stdout:
+            clean = line.strip()
+            if clean:
+                with self._lock:
+                    self._last_line = clean
+            m = url_re.search(line)
+            if m:
+                with self._lock:
+                    self._public_url = m.group(0)
+                    self._status = "running"
+                publish_event("tunnel", f"Remote HTTPS tunnel active: {m.group(0)}", scope="account")
+        rc = proc.wait()
+        with self._lock:
+            if self._proc is proc:
+                if rc != 0 and not self._public_url:
+                    self._error = self._last_line or f"cloudflared exited with code {rc}"
+                    self._status = "error"
+                else:
+                    self._status = "stopped"
+                self._public_url = ""
+
+    def _watch_ngrok(self) -> None:
+        proc = self._proc
+        if not proc or not proc.stdout:
+            return
+        url_re = re.compile(r"url=(https://[^\s]+)")
+        for line in proc.stdout:
+            clean = line.strip()
+            if clean:
+                with self._lock:
+                    self._last_line = clean
+            m = url_re.search(line)
+            if m:
+                with self._lock:
+                    self._public_url = m.group(1)
+                    self._status = "running"
+                publish_event("tunnel", f"Remote HTTPS tunnel active: {m.group(1)}", scope="account")
+        rc = proc.wait()
+        with self._lock:
+            if self._proc is proc:
+                if rc != 0 and not self._public_url:
+                    self._error = self._last_line or f"ngrok exited with code {rc}"
+                    self._status = "error"
+                else:
+                    self._status = "stopped"
+                self._public_url = ""
+
+    def stop(self) -> dict[str, Any]:
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                self._proc.terminate()
+                try:
+                    self._proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self._proc.kill()
+            self._proc = None
+            self._public_url = ""
+            self._status = "stopped"
+            self._error = ""
+            self._last_line = ""
+        publish_event("tunnel", "Remote tunnel stopped.", scope="account")
+        return self.state()
+
+
+tunnel_manager = TunnelManager()
+
+
+def get_public_base_url(fallback_root: str = "", port: int = 5000) -> str:
+    """Resolve the best external/QR URL: active quick tunnel > saved custom URL > request root > LAN URL."""
+    t_state = tunnel_manager.state()
+    if t_state["running"] and t_state["url"]:
+        return t_state["url"].rstrip("/")
+
+    custom = get_setting("public_base_url").strip().rstrip("/")
+    if custom:
+        return custom
+
+    clean_fallback = (fallback_root or "").strip().rstrip("/")
+    if clean_fallback and not any(
+        h in clean_fallback for h in ("//127.0.0.1", "//localhost", "//0.0.0.0")
+    ):
+        return clean_fallback
+
+    lan_urls = get_lan_urls(port)
+    if lan_urls:
+        return lan_urls[0]
+
+    return clean_fallback or f"http://127.0.0.1:{port}"
+
+
+_TABLE_COLUMNS: list[tuple[str, list[str]]] = [
+    ("users", ["id", "username", "password_hash"]),
+    ("slabs", ["id", "name", "price", "is_open"]),
+    (
+        "registrations",
+        [
+            "id", "name", "email", "phone", "slab_id", "amount", "payment_status",
+            "payment_reference", "payment_file", "id_file", "notes", "room",
+            "transport", "checked_in", "checked_in_at", "qr_token", "created_at",
+            "home_club", "zone", "food", "payment_method", "source_key",
+            "payment_file_url", "id_file_url", "email_sent_at", "ocr_amount",
+            "ocr_reference", "ocr_status", "review_note",
+        ],
+    ),
+    ("announcements", ["id", "title", "body", "created_at"]),
+    ("deleted_sources", ["key"]),
+    ("app_settings", ["key", "value"]),
+]
+
+
+def export_backup_zip_bytes() -> io.BytesIO:
+    mem = io.BytesIO()
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "udaan_hub.db"
+        extra_files: list[tuple[str, bytes]] = []
+
+        if not is_postgres():
+            with db_conn() as src:
+                dst = sqlite3.connect(copy)
+                try:
+                    src.backup(dst)
+                finally:
+                    dst.close()
+        else:
+            dst = sqlite3.connect(copy)
+            try:
+                init_sqlite_schema(dst)
+                with db_conn() as src:
+                    for table, cols in _TABLE_COLUMNS:
+                        col_sql = ", ".join(cols)
+                        placeholders = ", ".join("?" for _ in cols)
+                        rows = src.execute(f"SELECT {col_sql} FROM {table}").fetchall()
+                        for r in rows:
+                            dst.execute(
+                                f"INSERT INTO {table} ({col_sql}) VALUES ({placeholders})",
+                                tuple(r[c] for c in cols),
+                            )
+                    file_rows = src.execute(
+                        "SELECT filename, content_type, data, created_at FROM uploaded_files"
+                    ).fetchall()
+                    for fr in file_rows:
+                        raw = bytes(fr["data"])
+                        dst.execute(
+                            "INSERT INTO uploaded_files (filename, content_type, data, created_at) VALUES (?, ?, ?, ?)",
+                            (fr["filename"], fr["content_type"], raw, fr["created_at"]),
+                        )
+                        extra_files.append((fr["filename"], raw))
+                dst.commit()
+            finally:
+                dst.close()
+
+        with zipfile.ZipFile(mem, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(copy, copy.name)
+            written: set[str] = set()
+            for fname, raw in extra_files:
+                z.writestr(f"uploads/{fname}", raw)
+                written.add(fname)
+            if UPLOAD_DIR.is_dir():
+                for f in UPLOAD_DIR.iterdir():
+                    if f.is_file() and f.name not in written:
+                        z.write(f, f"uploads/{f.name}")
+
+    mem.seek(0)
+    return mem
+
+
+def restore_backup_zip_file(zip_file: Any) -> None:
+    import mimetypes
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        zip_path = tmp_path / "upload.zip"
+        zip_file.save(zip_path)
+
+        with zipfile.ZipFile(zip_path, "r") as z:
+            for member in z.infolist():
+                target_path = (tmp_path / member.filename).resolve()
+                if not str(target_path).startswith(str(tmp_path.resolve())):
+                    raise ValueError("Unsafe file path detected in backup archive.")
+            z.extractall(tmp_path)
+
+        db_candidate = tmp_path / "udaan_hub.db"
+        if not db_candidate.is_file():
+            raise ValueError("Backup ZIP does not contain udaan_hub.db.")
+
+        src = sqlite3.connect(db_candidate)
+        src.row_factory = sqlite3.Row
+        try:
+            tables = {
+                r[0]
+                for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            if not {"registrations", "slabs", "users"}.issubset(tables):
+                raise ValueError("Backup database is missing required UDAAN HUB tables.")
+
+            if not is_postgres():
+                with db_conn() as dst:
+                    src.backup(dst)
+            else:
+                init_sqlite_schema(src)
+                with db_conn() as dst:
+                    for del_table in (
+                        "registrations", "slabs", "users",
+                        "announcements", "deleted_sources", "app_settings", "uploaded_files",
+                    ):
+                        dst.execute(f"DELETE FROM {del_table}")
+
+                    for table, cols in _TABLE_COLUMNS:
+                        existing_src_cols = {
+                            r[1] for r in src.execute(f"PRAGMA table_info({table})").fetchall()
+                        }
+                        use_cols = [c for c in cols if c in existing_src_cols]
+                        col_sql = ", ".join(use_cols)
+                        placeholders = ", ".join("?" for _ in use_cols)
+                        for r in src.execute(f"SELECT {col_sql} FROM {table}").fetchall():
+                            dst.execute(
+                                f"INSERT INTO {table} ({col_sql}) VALUES ({placeholders})",
+                                tuple(r[c] for c in use_cols),
+                            )
+
+                    if "uploaded_files" in tables:
+                        for fr in src.execute(
+                            "SELECT filename, content_type, data, created_at FROM uploaded_files"
+                        ).fetchall():
+                            dst.execute(
+                                """
+                                INSERT INTO uploaded_files (filename, content_type, data, created_at)
+                                VALUES (?, ?, ?, ?)
+                                ON CONFLICT(filename) DO UPDATE SET content_type = excluded.content_type, data = excluded.data
+                                """,
+                                (fr["filename"], fr["content_type"], bytes(fr["data"]), fr["created_at"]),
+                            )
+
+                    for seq_table in ("users", "slabs", "registrations", "announcements"):
+                        dst.execute(
+                            f"SELECT setval(pg_get_serial_sequence('{seq_table}', 'id'), "
+                            f"COALESCE((SELECT MAX(id) FROM {seq_table}), 1), "
+                            f"(SELECT COUNT(*) > 0 FROM {seq_table}))"
+                        )
+        finally:
+            src.close()
+
+        init_db()
+
+        restored_uploads = tmp_path / "uploads"
+        if restored_uploads.is_dir():
+            for item in restored_uploads.iterdir():
+                if item.is_file():
+                    safe_name = secure_filename(item.name)
+                    if not safe_name:
+                        continue
+                    shutil.copy2(item, UPLOAD_DIR / safe_name)
+                    if is_postgres():
+                        ctype = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+                        with db_conn() as dst:
+                            dst.execute(
+                                """
+                                INSERT INTO uploaded_files (filename, content_type, data, created_at)
+                                VALUES (?, ?, ?, ?)
+                                ON CONFLICT(filename) DO UPDATE SET content_type = excluded.content_type, data = excluded.data
+                                """,
+                                (safe_name, ctype, item.read_bytes(), datetime.now().isoformat(timespec="seconds")),
+                            )

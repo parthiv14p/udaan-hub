@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit Registration' if is_edit else 'Add Registration' }} — UDAAN HUB{% endblock %}
+{% block heading %}{{ 'Edit registration' if is_edit else 'Add registration' }}{% endblock %}
+{% block live_attrs %}data-no-auto-refresh="1"{% endblock %}
+{% block content %}
+<div class="notice-banner">
+  <div>Upload local proof files up to 8 MB each (PNG, JPG, JPEG, WEBP, or PDF). Existing Google Drive proof links remain linked if present.</div>
+</div>
+
+<div class="card" style="max-width:860px">
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div class="form-grid">
+      <div class="field">
+        <label for="f-name">Full Name *</label>
+        <input id="f-name" name="name" required value="{{ row.name if row else '' }}">
+      </div>
+      <div class="field">
+        <label for="f-phone">Phone / WhatsApp *</label>
+        <input id="f-phone" name="phone" required value="{{ row.phone if row else '' }}">
+      </div>
+      <div class="field">
+        <label for="f-email">Email Address</label>
+        <input id="f-email" type="email" name="email" value="{{ row.email if row else '' }}">
+      </div>
+      <div class="field">
+        <label for="f-slab">Registration Slab *</label>
+        <select id="f-slab" name="slab_id" required>
+          {% for s in slabs %}
+            <option value="{{ s.id }}"
+              {% if row and row.slab_id == s.id %}selected{% endif %}
+              {% if not s.is_open and not is_edit %}disabled{% endif %}>
+              {{ s.name }} — {{ s.price|inr }}{% if not s.is_open %} (Closed){% endif %}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      {% if is_edit %}
+        <div class="field">
+          <label for="f-status">Payment Status</label>
+          <select id="f-status" name="payment_status">
+            {% for st in ['Pending', 'Paid', 'Rejected'] %}
+              <option value="{{ st }}" {% if row and row.payment_status == st %}selected{% endif %}>{{ st }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="f-method">Payment Method</label>
+          <input id="f-method" name="payment_method" value="{{ row.payment_method or '' if row else '' }}" placeholder="UPI, Bank transfer…">
+        </div>
+      {% endif %}
+
+      <div class="field">
+        <label for="f-club">Home Club</label>
+        <input id="f-club" name="home_club" value="{{ row.home_club or '' if row else '' }}" placeholder="Rotaract / Club name">
+      </div>
+      <div class="field">
+        <label for="f-zone">Zone</label>
+        <input id="f-zone" name="zone" value="{{ row.zone or '' if row else '' }}" placeholder="Zone">
+      </div>
+      <div class="field">
+        <label for="f-food">Food Preference</label>
+        <input id="f-food" name="food" value="{{ row.food or '' if row else '' }}" placeholder="Veg / Jain / Non-Veg">
+      </div>
+      <div class="field">
+        <label for="f-room">Room / Cottage</label>
+        <input id="f-room" name="room" value="{{ row.room or '' if row else '' }}" placeholder="Optional assignment">
+      </div>
+      <div class="field full">
+        <label for="f-transport">Transport / Pickup</label>
+        <input id="f-transport" name="transport" value="{{ row.transport or '' if row else '' }}" placeholder="Bus / train / pickup details">
+      </div>
+      <div class="field full">
+        <label for="f-notes">Notes</label>
+        <input id="f-notes" name="notes" value="{{ row.notes or '' if row else '' }}" placeholder="Dietary notes, special requests…">
+      </div>
+
+      <div class="field">
+        <label for="f-pay-file">Payment Screenshot / Receipt (Local)</label>
+        <input id="f-pay-file" type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf">
+        {% if row and row.payment_file %}
+          <span class="sub-text">Saved local file: <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.uploaded_file', filename=row.payment_file) }}" data-preview-title="Payment Proof">Preview</button></span>
+        {% elif row and row.payment_file_url %}
+          <span class="sub-text">Drive link attached: <a href="{{ row.payment_file_url }}" target="_blank" rel="noopener">Open in Drive ↗</a></span>
+        {% endif %}
+      </div>
+
+      <div class="field">
+        <label for="f-id-file">ID Proof (Local)</label>
+        <input id="f-id-file" type="file" name="id_file" accept=".png,.jpg,.jpeg,.webp,.pdf">
+        {% if row and row.id_file %}
+          <span class="sub-text">Saved local file: <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.uploaded_file', filename=row.id_file) }}" data-preview-title="ID Proof">Preview</button></span>
+        {% elif row and row.id_file_url %}
+          <span class="sub-text">Drive link attached: <a href="{{ row.id_file_url }}" target="_blank" rel="noopener">Open in Drive ↗</a></span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="actions-row" style="margin-top:20px">
+      <button class="btn primary">Save registration</button>
+      <a class="btn" href="{{ url_for('main.registrations') }}">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

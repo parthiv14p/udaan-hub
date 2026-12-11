@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Check-in Desk — UDAAN HUB{% endblock %}
+{% block heading %}Live check-in desk{% endblock %}
+{% block content %}
+<div class="card" style="margin-bottom:16px">
+  <div class="card-header" style="margin-bottom:10px">
+    <div>
+      <h3 class="card-title">Gate QR scanner & rapid check-in</h3>
+      <p class="card-subtitle">Scan participant passes or search instantly by name, phone, or UDAAN ID. Changes sync live to all devices.</p>
+    </div>
+    <button type="button" id="start-qr-scan" class="btn primary">Scan QR Pass</button>
+  </div>
+
+  <div id="scanner-status" class="flash error" hidden style="margin-bottom:10px"></div>
+
+  <div id="scanner-container" class="scanner-box" hidden style="margin-bottom:14px">
+    <video id="qr-video" playsinline muted></video>
+    <div style="padding:10px;display:flex;justify-content:space-between;align-items:center;background:rgba(15,23,42,0.85);color:#fff">
+      <span style="font-size:12.5px">Point camera at participant QR pass…</span>
+      <button type="button" id="stop-qr-scan" class="btn small">Stop camera</button>
+    </div>
+  </div>
+
+  <div class="toolbar" style="margin-bottom:10px">
+    <div class="search-form">
+      <input class="input" data-live-search placeholder="Instant search: name, phone, UDAAN-0001, or club…" autofocus>
+    </div>
+    <div class="actions-row">
+      <span class="pill paid tnum">{{ badges.checked_in }} Checked in</span>
+      <span class="pill neutral tnum">{{ badges.total }} Total</span>
+    </div>
+  </div>
+
+  <div class="chips" data-chips style="margin-bottom:0">
+    <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
+    <button type="button" class="chip" data-value="Waiting" aria-pressed="false">Not checked in</button>
+    <button type="button" class="chip" data-value="Checked" aria-pressed="false">Checked in</button>
+  </div>
+</div>
+
+<div style="display:grid;gap:10px">
+  {% for r in rows %}
+    <article class="card" style="padding:14px 16px" data-filter-item data-status="{{ 'Checked' if r.checked_in else 'Waiting' }}" data-search="{{ r.name }} {{ r.phone }} {{ r.email }} {{ r.home_club or '' }} {{ r.slab_name }} UDAAN-{{ '%04d'|format(r.id) }} {{ r.qr_token }}">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div style="min-width:0">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong style="font-size:15.5px">{{ r.name }}</strong>
+            <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
+            <span class="pill {{ 'paid' if r.checked_in else 'neutral' }}">{{ 'Checked in' if r.checked_in else 'Waiting' }}</span>
+          </div>
+          <div class="sub-text" style="margin-top:4px">
+            <span class="mono">UDAAN-{{ '%04d'|format(r.id) }}</span> · {{ r.slab_name }} · {{ r.phone }}
+            {% if r.room %} · Room: <strong>{{ r.room }}</strong>{% endif %}
+            {% if r.food %} · {{ r.food }}{% endif %}
+          </div>
+        </div>
+
+        <div class="actions-row">
+          <a class="btn small" href="{{ url_for('main.checkin_landing', token=r.qr_token) }}">Details</a>
+          {% if r.checked_in %}
+            <form method="post" action="{{ url_for('main.checkout', token=r.qr_token) }}" data-ajax>
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small ghost">Undo check-in</button>
+            </form>
+          {% else %}
+            <form method="post" action="{{ url_for('main.checkin', token=r.qr_token) }}" data-ajax {% if r.payment_status != 'Paid' %}data-confirm="Payment is {{ r.payment_status }} (not approved). Check in {{ r.name }} anyway?"{% endif %}>
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn primary">✓ Check in</button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+    </article>
+  {% else %}
+    <div class="card empty-state">No participants found yet.</div>
+  {% endfor %}
+</div>
+
+<div class="card empty-state" data-filter-empty hidden style="margin-top:12px">
+  No participants match this search or filter.
+</div>
+{% endblock %}

@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: udaan-hub
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-cloud.txt
+    startCommand: gunicorn --worker-class gthread --workers 1 --threads 16 --timeout 0 --bind 0.0.0.0:$PORT app:app
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: UDAAN_SECRET_KEY
+        generateValue: true
+      - key: UDAAN_ADMIN_USER
+        value: admin
+      - key: UDAAN_ADMIN_PASSWORD
+        sync: false
+      - key: PYTHON_VERSION
+        value: 3.12.7

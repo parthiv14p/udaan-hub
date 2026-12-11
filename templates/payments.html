@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}Payment Review — UDAAN HUB{% endblock %}
+{% block heading %}Payment review{% endblock %}
+{% block content %}
+<div class="notice-banner">
+  <div><strong>Verify funds in your bank/UPI app before approving.</strong> Screenshots and OCR readings are advisory only and never auto-approve payments.</div>
+</div>
+
+<div class="chips" data-chips>
+  <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
+  <button type="button" class="chip" data-value="Pending" aria-pressed="false">Pending ({{ counts.get('Pending', 0) }})</button>
+  <button type="button" class="chip" data-value="Paid" aria-pressed="false">Paid ({{ counts.get('Paid', 0) }})</button>
+  <button type="button" class="chip" data-value="Rejected" aria-pressed="false">Rejected ({{ counts.get('Rejected', 0) }})</button>
+</div>
+
+<div class="review-split">
+  <div class="queue-panel">
+    {% for r in rows %}
+      <button type="button" class="queue-item {{ 'selected' if loop.first else '' }}" data-filter-item data-status="{{ r.payment_status }}" data-target="p{{ r.id }}">
+        <div style="min-width:0">
+          <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</strong>
+          <span class="sub-text">{{ r.slab_name }} · {{ r.amount|inr }}</span>
+        </div>
+        <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
+      </button>
+    {% else %}
+      <div class="empty-state">No registrations to review yet.</div>
+    {% endfor %}
+    <div class="empty-state" data-filter-empty hidden>No payments match this status.</div>
+  </div>
+
+  <div>
+    {% for r in rows %}
+      <article class="card payment-pane" id="p{{ r.id }}" {% if not loop.first %}hidden{% endif %}>
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" style="font-size:18px">
+              {{ r.name }}
+              <span class="pill {{ r.payment_status|lower }}" style="margin-left:6px">{{ r.payment_status }}</span>
+            </h3>
+            <p class="card-subtitle mono">
+              UDAAN-{{ '%04d'|format(r.id) }} · {{ r.slab_name }} · {{ r.phone }}{% if r.email %} · {{ r.email }}{% endif %}
+            </p>
+          </div>
+          <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit details</a>
+        </div>
+
+        <div class="detail-grid">
+          <div class="detail-box">
+            <small>Expected amount</small>
+            <strong class="tnum">{{ r.amount|inr }}</strong>
+          </div>
+          <div class="detail-box">
+            <small>OCR detected</small>
+            <strong class="tnum">{{ '₹{:,}'.format(r.ocr_amount) if r.ocr_amount is not none else 'Not read' }}</strong>
+          </div>
+          <div class="detail-box">
+            <small>UTR / Reference</small>
+            <strong class="mono">{{ r.ocr_reference or 'Not read' }}</strong>
+          </div>
+          <div class="detail-box">
+            <small>OCR status</small>
+            <strong>{{ r.ocr_status or 'Not run' }}</strong>
+          </div>
+        </div>
+
+        {% if r.home_club or r.zone or r.food or r.payment_method %}
+          <p class="card-subtitle" style="margin-bottom:12px">
+            {% if r.home_club %}Club: <strong>{{ r.home_club }}</strong> · {% endif %}
+            {% if r.zone %}Zone: <strong>{{ r.zone }}</strong> · {% endif %}
+            {% if r.food %}Food: <strong>{{ r.food }}</strong> · {% endif %}
+            {% if r.payment_method %}Method: <strong>{{ r.payment_method }}</strong>{% endif %}
+          </p>
+        {% endif %}
+
+        {% if r.payment_file %}
+          <div class="proof-preview-wrap">
+            <div>
+              <strong>Local Payment Proof</strong>
+              <span class="sub-text">Click thumbnail to inspect full-size proof before approving.</span>
+            </div>
+            {% if r.payment_file.endswith('.pdf') %}
+              <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof PDF" data-preview-kind="pdf">Inspect PDF proof</button>
+            {% else %}
+              <img class="proof-thumb" src="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" alt="Payment proof" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof">
+            {% endif %}
+          </div>
+        {% elif r.payment_file_url %}
+          <div class="proof-preview-wrap">
+            <div>
+              <strong>Google Drive Payment Screenshot</strong>
+              <span class="sub-text">Hosted in Drive. Open in Drive, or upload a local copy via Edit to run OCR.</span>
+            </div>
+            <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Open Drive proof ↗</a>
+          </div>
+        {% else %}
+          <div class="proof-preview-wrap">
+            <span class="card-subtitle">No payment screenshot attached yet.</span>
+          </div>
+        {% endif %}
+
+        <div class="actions-row" style="margin-top:14px">
+          <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
+          {% if r.id_file %}
+            <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.id_file) }}" data-preview-title="{{ r.name }} — ID Proof" data-preview-kind="{{ 'pdf' if r.id_file.endswith('.pdf') else 'image' }}">View ID proof</button>
+          {% elif r.id_file_url %}
+            <a class="btn small" href="{{ r.id_file_url }}" target="_blank" rel="noopener">Drive ID proof ↗</a>
+          {% endif %}
+          {% if r.payment_file %}
+            <form method="post" action="{{ url_for('main.payment_ocr', rid=r.id) }}" data-ajax>
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small">✧ Run OCR</button>
+            </form>
+          {% endif %}
+          {% if r.payment_status != 'Paid' %}
+            <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='approve') }}" data-ajax data-confirm="Have you verified the transaction in your account? Approve payment for {{ r.name }}?">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small success">✓ Approve payment</button>
+            </form>
+          {% endif %}
+          {% if r.payment_status != 'Rejected' %}
+            <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='reject') }}" data-ajax data-confirm="Reject payment for {{ r.name }}?">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small danger">Reject</button>
+            </form>
+          {% endif %}
+          {% if r.payment_status != 'Pending' %}
+            <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='pending') }}" data-ajax>
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small">Reset to Pending</button>
+            </form>
+          {% endif %}
+          {% if r.payment_status == 'Paid' and not r.email_sent_at %}
+            <form method="post" action="{{ url_for('main.resend_confirmation', rid=r.id) }}" data-ajax>
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small primary">Send confirmation email</button>
+            </form>
+          {% endif %}
+        </div>
+
+        <form class="note-form" method="post" action="{{ url_for('main.payment_review_note', rid=r.id) }}" data-ajax>
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <input class="input" name="review_note" value="{{ r.review_note or '' }}" placeholder="Internal admin review note (optional)…">
+          <button class="btn small">Save note</button>
+        </form>
+
+        {% if r.payment_status == 'Paid' and r.email_sent_at %}
+          <p class="sub-text" style="margin-top:10px;color:var(--success)">✓ Confirmation email sent at {{ r.email_sent_at }}</p>
+        {% endif %}
+      </article>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

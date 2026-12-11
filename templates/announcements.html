@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Announcements — UDAAN HUB{% endblock %}
+{% block heading %}Announcements{% endblock %}
+{% block content %}
+<div class="grid-equal">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Publish notice</h3>
+        <p class="card-subtitle">Broadcast updates to the admin team across Desktop & iOS.</p>
+      </div>
+    </div>
+    <form method="post" style="display:grid;gap:12px">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <div class="field">
+        <label for="ann-title">Title</label>
+        <input id="ann-title" name="title" required placeholder="e.g. Gate 2 opens at 9:00 AM">
+      </div>
+      <div class="field">
+        <label for="ann-body">Message</label>
+        <textarea id="ann-body" name="body" required placeholder="Details for volunteers and coordinators…"></textarea>
+      </div>
+      <div>
+        <button class="btn primary">Publish notice</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Admin noticeboard</h3>
+        <p class="card-subtitle">{{ rows|length }} active notice(s)</p>
+      </div>
+    </div>
+    {% for a in rows %}
+      <div style="padding:12px 0;border-bottom:1px solid var(--border)">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+          <div>
+            <strong>{{ a.title }}</strong>
+            <span class="sub-text mono">{{ a.created_at[:16].replace('T', ' ') }}</span>
+          </div>
+          <form method="post" action="{{ url_for('main.delete_announcement', aid=a.id) }}" data-confirm="Delete this announcement?">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small danger">Delete</button>
+          </form>
+        </div>
+        <p style="margin:8px 0 0;white-space:pre-wrap;color:var(--ink-secondary)">{{ a.body }}</p>
+      </div>
+    {% else %}
+      <div class="empty-state">No announcements published yet.</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

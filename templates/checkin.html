@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Check-in: {{ row.name }} — UDAAN HUB{% endblock %}
+{% block heading %}Participant verification{% endblock %}
+{% block content %}
+<div class="card" style="max-width:580px">
+  <div class="card-header">
+    <div>
+      <div class="page-eyebrow mono">UDAAN-{{ '%04d'|format(row.id) }} · {{ row.slab_name }}</div>
+      <h2 class="card-title" style="font-size:22px;margin-top:4px">{{ row.name }}</h2>
+      <p class="card-subtitle">{{ row.phone }}{% if row.email %} · {{ row.email }}{% endif %}</p>
+    </div>
+    <span class="pill {{ row.payment_status|lower }}">{{ row.payment_status }}</span>
+  </div>
+
+  <div class="detail-grid" style="grid-template-columns:repeat(2, minmax(0, 1fr))">
+    <div class="detail-box">
+      <small>Check-in status</small>
+      <strong>{{ 'Checked in' if row.checked_in else 'Not checked in' }}</strong>
+    </div>
+    <div class="detail-box">
+      <small>Room / Cottage</small>
+      <strong>{{ row.room or 'Unassigned' }}</strong>
+    </div>
+    <div class="detail-box">
+      <small>Food / Club</small>
+      <strong>{{ row.food or '—' }}{% if row.home_club %} · {{ row.home_club }}{% endif %}</strong>
+    </div>
+    <div class="detail-box">
+      <small>Transport</small>
+      <strong>{{ row.transport or '—' }}</strong>
+    </div>
+  </div>
+
+  {% if row.payment_status != 'Paid' %}
+    <div class="flash error">
+      Payment is <strong>{{ row.payment_status }}</strong> (not approved). Verify payment before granting venue entry.
+    </div>
+  {% endif %}
+
+  <div class="actions-row" style="margin-top:16px">
+    {% if not row.checked_in %}
+      <form method="post" action="{{ url_for('main.checkin', token=row.qr_token) }}" {% if row.payment_status != 'Paid' %}data-confirm="Payment is not approved. Check in anyway?"{% endif %}>
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn primary">✓ Confirm check-in</button>
+      </form>
+    {% else %}
+      <form method="post" action="{{ url_for('main.checkout', token=row.qr_token) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn">Undo check-in</button>
+      </form>
+    {% endif %}
+    <a class="btn" href="{{ url_for('main.desk') }}">Back to Check-in Desk</a>
+  </div>
+</div>
+{% endblock %}

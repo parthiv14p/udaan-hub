@@ -1,0 +1,30 @@
+{
+  "name": "UDAAN HUB — Conference Control",
+  "short_name": "UDAAN HUB",
+  "description": "Real-time conference registration, payments, passes, and check-in hub for UDAAN : HIGH FIVE.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f8fafc",
+  "theme_color": "#be123c",
+  "icons": [
+    {
+      "src": "/static/icons/udaan-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/icons/udaan-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icons/udaan-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

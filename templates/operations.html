@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Rooms & Transport — UDAAN HUB{% endblock %}
+{% block heading %}Rooms & transport logistics{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <div class="search-form">
+    <input class="input" data-live-search placeholder="Filter participant by name, phone, room, or transport…">
+  </div>
+  <a class="btn" href="{{ url_for('main.desk') }}">Open Check-in Desk →</a>
+</div>
+
+<div class="chips" data-chips>
+  <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
+  <button type="button" class="chip" data-value="Pending" aria-pressed="false">Not checked in</button>
+  <button type="button" class="chip" data-value="Done" aria-pressed="false">Checked in</button>
+</div>
+
+<div class="card table-card desktop-table-wrap">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Participant</th>
+          <th>Room / Cottage</th>
+          <th>Transport / Pickup</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+          <tr data-filter-item data-status="{{ 'Done' if r.checked_in else 'Pending' }}" data-search="{{ r.name }} {{ r.phone }} {{ r.slab_name }} {{ r.room or '' }} {{ r.transport or '' }}">
+            <td>
+              <strong>{{ r.name }}</strong>
+              <span class="sub-text">{{ r.slab_name }} · {{ r.phone }}</span>
+            </td>
+            <td>
+              <form id="ops-form-{{ r.id }}" method="post" action="{{ url_for('main.operations') }}" data-ajax>
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="rid" value="{{ r.id }}">
+              </form>
+              <input class="input" form="ops-form-{{ r.id }}" name="room" placeholder="Room / cottage" value="{{ r.room or '' }}" style="min-width:150px">
+            </td>
+            <td>
+              <input class="input" form="ops-form-{{ r.id }}" name="transport" placeholder="Bus / pickup" value="{{ r.transport or '' }}" style="min-width:160px">
+            </td>
+            <td>
+              <span class="pill {{ 'paid' if r.checked_in else 'pending' }}">
+                {{ 'Checked in' if r.checked_in else 'Not checked in' }}
+              </span>
+              {% if r.checked_in_at %}
+                <span class="sub-text mono">{{ r.checked_in_at[11:16] }}</span>
+              {% endif %}
+            </td>
+            <td>
+              <div class="actions-row">
+                <button class="btn small" form="ops-form-{{ r.id }}">Save</button>
+                {% if r.checked_in %}
+                  <form method="post" action="{{ url_for('main.checkout', token=r.qr_token) }}" data-ajax>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <button class="btn small ghost">Undo</button>
+                  </form>
+                {% else %}
+                  <form method="post" action="{{ url_for('main.checkin', token=r.qr_token) }}" data-ajax {% if r.payment_status != 'Paid' %}data-confirm="Payment status is {{ r.payment_status }}. Check in {{ r.name }} anyway?"{% endif %}>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <button class="btn small primary">Check in</button>
+                  </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="empty-state">Add registrations to manage rooms and transport.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Mobile Card View -->
+<div class="mobile-cards">
+  {% for r in rows %}
+    <article class="m-card" data-filter-item data-status="{{ 'Done' if r.checked_in else 'Pending' }}" data-search="{{ r.name }} {{ r.phone }} {{ r.slab_name }} {{ r.room or '' }} {{ r.transport or '' }}">
+      <div class="m-card-head">
+        <div>
+          <strong>{{ r.name }}</strong>
+          <span class="sub-text">{{ r.slab_name }} · {{ r.phone }}</span>
+        </div>
+        <span class="pill {{ 'paid' if r.checked_in else 'pending' }}">{{ 'Checked in' if r.checked_in else 'Waiting' }}</span>
+      </div>
+      <form method="post" action="{{ url_for('main.operations') }}" data-ajax style="display:grid;gap:8px">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="rid" value="{{ r.id }}">
+        <div class="form-grid" style="gap:8px">
+          <input class="input" name="room" placeholder="Room / cottage" value="{{ r.room or '' }}">
+          <input class="input" name="transport" placeholder="Bus / pickup" value="{{ r.transport or '' }}">
+        </div>
+        <div class="actions-row">
+          <button class="btn small">Save logistics</button>
+        </div>
+      </form>
+      <div class="actions-row">
+        {% if r.checked_in %}
+          <form method="post" action="{{ url_for('main.checkout', token=r.qr_token) }}" data-ajax>
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small ghost">Undo check-in</button>
+          </form>
+        {% else %}
+          <form method="post" action="{{ url_for('main.checkin', token=r.qr_token) }}" data-ajax {% if r.payment_status != 'Paid' %}data-confirm="Payment status is {{ r.payment_status }}. Check in {{ r.name }} anyway?"{% endif %}>
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small primary">✓ Check in</button>
+          </form>
+        {% endif %}
+      </div>
+    </article>
+  {% else %}
+    <div class="card empty-state">No registrations yet.</div>
+  {% endfor %}
+</div>
+
+<div class="card empty-state" data-filter-empty hidden style="margin-top:12px">
+  No participants match this filter.
+</div>
+{% endblock %}

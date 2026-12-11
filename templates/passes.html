@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Entry Passes — UDAAN HUB{% endblock %}
+{% block heading %}Verified entry passes{% endblock %}
+{% block content %}
+<div class="toolbar noprint">
+  <div class="search-form">
+    <input class="input" data-live-search placeholder="Filter verified passes by name, club, or ID…">
+  </div>
+  <div class="actions-row">
+    <span class="pill paid tnum">{{ rows|length }} Verified Passes</span>
+    <button type="button" class="btn primary" onclick="window.print()">Print all passes</button>
+  </div>
+</div>
+
+<div class="notice-banner noprint">
+  <div>Only participants with <strong>Paid</strong> status receive entry passes. QR codes currently encode: <span class="mono">{{ public_url }}</span></div>
+</div>
+
+<div class="passes-grid">
+  {% for r in rows %}
+    <article class="pass-card" data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.phone }} {{ r.slab_name }} {{ r.home_club or '' }} UDAAN-{{ '%04d'|format(r.id) }}">
+      <div style="min-width:0">
+        <div class="page-eyebrow" style="color:var(--accent)">UDAAN : HIGH FIVE</div>
+        <h3 class="card-title" style="font-size:17px;margin-top:3px">{{ r.name }}</h3>
+        <div class="sub-text mono" style="margin-bottom:8px">UDAAN-{{ '%04d'|format(r.id) }}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+          <span class="pill paid">{{ r.slab_name }}</span>
+          {% if r.food %}<span class="pill neutral">{{ r.food }}</span>{% endif %}
+        </div>
+        <div class="sub-text">
+          {% if r.home_club %}{{ r.home_club }}<br>{% endif %}
+          {% if r.room %}Room: <strong>{{ r.room }}</strong>{% else %}Room: Unassigned{% endif %}
+          {% if r.transport %} · {{ r.transport }}{% endif %}
+        </div>
+      </div>
+      <img class="pass-qr" src="{{ url_for('main.qr_code', rid=r.id) }}" alt="QR pass for {{ r.name }}" loading="lazy">
+    </article>
+  {% else %}
+    <div class="card empty-state" style="grid-column:1/-1">
+      No verified (Paid) registrations yet. Approve payments under Payment Review to issue entry passes.
+    </div>
+  {% endfor %}
+</div>
+
+<div class="card empty-state" data-filter-empty hidden style="margin-top:12px">
+  No passes match your search.
+</div>
+{% endblock %}

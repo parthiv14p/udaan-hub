@@ -1,0 +1,461 @@
+from __future__ import annotations
+
+import io
+import json
+import socket
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import requests
+from werkzeug.serving import make_server
+
+import udaan_hub.config as cfg
+import udaan_hub.db as db_mod
+import udaan_hub.realtime as rt_mod
+import udaan_hub.routes as routes_mod
+import udaan_hub.services as svc_mod
+
+
+class UdaanHubTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        tmp_path = Path(self.tmpdir.name)
+        self.orig_db = cfg.DB_PATH
+        self.orig_upload = cfg.UPLOAD_DIR
+
+        test_db = tmp_path / "test_udaan.db"
+        test_uploads = tmp_path / "uploads"
+        test_uploads.mkdir(parents=True, exist_ok=True)
+
+        # Patch DB_PATH and UPLOAD_DIR across modules so production DB stays untouched.
+        cfg.DB_PATH = test_db
+        db_mod.DB_PATH = test_db
+        cfg.UPLOAD_DIR = test_uploads
+        svc_mod.UPLOAD_DIR = test_uploads
+        routes_mod.UPLOAD_DIR = test_uploads
+
+        import app as app_mod
+
+        db_mod.init_db()
+        self.app = app_mod.create_app()
+        self.app.config["TESTING"] = True
+        self.client = self.app.test_client()
+
+    def tearDown(self) -> None:
+        cfg.DB_PATH = self.orig_db
+        db_mod.DB_PATH = self.orig_db
+        cfg.UPLOAD_DIR = self.orig_upload
+        svc_mod.UPLOAD_DIR = self.orig_upload
+        routes_mod.UPLOAD_DIR = self.orig_upload
+        self.tmpdir.cleanup()
+
+    def _get_csrf(self, html: str) -> str:
+        import re
+
+        m = re.search(r'name="_csrf"\s+value="([^"]+)"', html)
+        if not m:
+            m = re.search(r'name="csrf-token"\s+content="([^"]+)"', html)
+        self.assertIsNotNone(m, "CSRF token should be present in rendered HTML")
+        return m.group(1)
+
+    def _login(self, password: str = "Udaan@123") -> str:
+        res = self.client.get("/login")
+        self.assertEqual(res.status_code, 200)
+        csrf = self._get_csrf(res.get_data(as_text=True))
+        login_res = self.client.post(
+            "/login",
+            data={"_csrf": csrf, "username": "admin", "password": password},
+            follow_redirects=True,
+        )
+        self.assertEqual(login_res.status_code, 200)
+        self.assertIn("Dashboard", login_res.get_data(as_text=True))
+        return self._get_csrf(login_res.get_data(as_text=True))
+
+    def test_health_and_pwa_assets(self) -> None:
+        health = self.client.get("/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertTrue(health.get_json()["ok"])
+
+        sw = self.client.get("/service-worker.js")
+        self.assertEqual(sw.status_code, 200)
+        sw.close()
+
+        manifest = self.client.get("/manifest.webmanifest")
+        self.assertEqual(manifest.status_code, 200)
+        manifest_data = json.loads(manifest.get_data(as_text=True))
+        self.assertEqual(manifest_data["short_name"], "UDAAN HUB")
+        manifest.close()
+
+        for asset in (
+            "/static/udaan-logo.png",
+            "/static/icons/udaan-180.png",
+            "/static/icons/udaan-192.png",
+            "/static/icons/udaan-512.png",
+            "/static/css/app.css",
+            "/static/js/app.js",
+        ):
+            r = self.client.get(asset)
+            self.assertEqual(r.status_code, 200, f"Asset missing: {asset}")
+            r.close()
+
+    def test_all_pages_render_authenticated(self) -> None:
+        self._login()
+        pages = [
+            "/",
+            "/registrations",
+            "/registrations/new",
+            "/payments",
+            "/slabs",
+            "/operations",
+            "/desk",
+            "/passes",
+            "/announcements",
+            "/google-sync",
+            "/account",
+        ]
+        for path in pages:
+            res = self.client.get(path)
+            self.assertEqual(res.status_code, 200, f"Expected 200 on {path}")
+
+    def test_registration_crud_payment_checkin_and_exports(self) -> None:
+        csrf = self._login()
+
+        # Draft preservation when validation fails (missing phone)
+        bad_res = self.client.post(
+            "/registrations/new",
+            data={"_csrf": csrf, "name": "Draft User", "email": "draft@example.com", "phone": "", "slab_id": "2"},
+        )
+        self.assertEqual(bad_res.status_code, 200)
+        self.assertIn("Draft User", bad_res.get_data(as_text=True))
+
+        # 1. Create registration with local image upload
+        fake_png = io.BytesIO(
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+            b"\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        create_res = self.client.post(
+            "/registrations/new",
+            data={
+                "_csrf": csrf,
+                "name": "Aarav Mehta",
+                "phone": "09876543210",
+                "email": "aarav@example.com",
+                "slab_id": "2",
+                "home_club": "RC Jaisalmer",
+                "food": "Veg",
+                "payment_file": (fake_png, "proof.png"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertEqual(create_res.status_code, 200)
+        html = create_res.get_data(as_text=True)
+        self.assertIn("Aarav Mehta", html)
+        self.assertIn("https://wa.me/919876543210", html)
+
+        with db_mod.db_conn() as con:
+            row = con.execute("SELECT * FROM registrations WHERE name = 'Aarav Mehta'").fetchone()
+            self.assertIsNotNone(row)
+            rid = row["id"]
+            token = row["qr_token"]
+
+        # 2. Check /api/state & /api/registrations
+        api_state = self.client.get("/api/state")
+        self.assertEqual(api_state.status_code, 200)
+        self.assertEqual(api_state.get_json()["total"], 1)
+
+        api_regs = self.client.get("/api/registrations?q=Aarav")
+        self.assertEqual(api_regs.status_code, 200)
+        self.assertEqual(len(api_regs.get_json()["rows"]), 1)
+
+        # 3. Edit registration fields & upload retrieval
+        edit_res = self.client.post(
+            f"/registrations/{rid}/edit",
+            data={
+                "_csrf": csrf,
+                "name": "Aarav Mehta",
+                "phone": "9876543210",
+                "email": "aarav@example.com",
+                "slab_id": "2",
+                "payment_status": "Pending",
+                "home_club": "RC Udaipur",
+                "zone": "Zone 2",
+                "food": "Jain",
+                "room": "Cottage 12",
+                "transport": "Bus A",
+                "notes": "VIP",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(edit_res.status_code, 200)
+        self.assertIn("RC Udaipur", edit_res.get_data(as_text=True))
+
+        # 4. Operations AJAX save
+        ops_res = self.client.post(
+            "/operations",
+            data={"_csrf": csrf, "rid": str(rid), "room": "Suite 101", "transport": "Bus B"},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(ops_res.status_code, 200)
+        self.assertTrue(ops_res.get_json()["ok"])
+
+        # 5. Approve payment via AJAX JSON & save review note
+        approve_res = self.client.post(
+            f"/registrations/{rid}/payment/approve",
+            headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf},
+        )
+        self.assertEqual(approve_res.status_code, 200)
+        self.assertEqual(approve_res.get_json()["payment_status"], "Paid")
+
+        note_res = self.client.post(
+            f"/registrations/{rid}/review-note",
+            data={"_csrf": csrf, "review_note": "Checked bank ledger"},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(note_res.status_code, 200)
+        self.assertEqual(note_res.get_json()["review_note"], "Checked bank ledger")
+
+        # 6. Passes now include Aarav Mehta & QR endpoint works
+        passes_res = self.client.get("/passes")
+        self.assertIn("Aarav Mehta", passes_res.get_data(as_text=True))
+        qr_res = self.client.get(f"/qr/{rid}")
+        self.assertEqual(qr_res.status_code, 200)
+        self.assertEqual(qr_res.mimetype, "image/png")
+        qr_res.close()
+
+        # 7. Check-in landing, Check-in and Undo Check-in via AJAX
+        landing = self.client.get(f"/checkin/{token}")
+        self.assertEqual(landing.status_code, 200)
+        self.assertIn("Suite 101", landing.get_data(as_text=True))
+
+        ci_res = self.client.post(
+            f"/checkin/{token}",
+            headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf},
+        )
+        self.assertEqual(ci_res.status_code, 200)
+        self.assertEqual(ci_res.get_json()["checked_in"], 1)
+
+        co_res = self.client.post(
+            f"/checkout/{token}",
+            headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf},
+        )
+        self.assertEqual(co_res.status_code, 200)
+        self.assertEqual(co_res.get_json()["checked_in"], 0)
+
+        # 8. CSV and ZIP Backup exports
+        csv_res = self.client.get("/reports.csv")
+        self.assertEqual(csv_res.status_code, 200)
+        self.assertIn("Aarav Mehta", csv_res.get_data(as_text=True))
+        csv_res.close()
+
+        zip_res = self.client.get("/backup.zip")
+        self.assertEqual(zip_res.status_code, 200)
+        zip_res.close()
+
+        # 9. Announcements create & delete
+        ann_res = self.client.post(
+            "/announcements",
+            data={"_csrf": csrf, "title": "Bus Departure", "body": "Bus leaves at 8 AM"},
+            follow_redirects=True,
+        )
+        self.assertIn("Bus Departure", ann_res.get_data(as_text=True))
+
+        # 10. Pairing QR and custom public URL
+        pair_res = self.client.get("/api/pairing-qr")
+        self.assertEqual(pair_res.status_code, 200)
+        self.assertEqual(pair_res.mimetype, "image/png")
+        pair_res.close()
+
+        pub_res = self.client.post(
+            "/account",
+            data={"_csrf": csrf, "form_kind": "public_url", "public_base_url": "https://udaan.example.com"},
+            follow_redirects=True,
+        )
+        self.assertEqual(pub_res.status_code, 200)
+        self.assertIn("https://udaan.example.com", pub_res.get_data(as_text=True))
+
+    def test_slab_tbd_backfill_and_ocr_graceful_fallback(self) -> None:
+        csrf = self._login()
+        # Create TBD registration under Slab 2 (id=3) via direct DB insert (as Google sync would)
+        with db_mod.db_conn() as con:
+            cur = con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, qr_token, created_at)
+                VALUES ('TBD Guest', 'tbd@example.com', '9111122222', 3, NULL, 'Pending', 'tbd-tok', '2026-12-11T10:00:00')
+                """
+            )
+            rid = cur.lastrowid
+
+        # Set Slab 2 price to 7200 with apply_pending=on
+        slab_res = self.client.post(
+            "/slabs",
+            data={"_csrf": csrf, "slab_id": "3", "price": "7200", "is_open": "on", "apply_pending": "on"},
+            follow_redirects=True,
+        )
+        self.assertEqual(slab_res.status_code, 200)
+        with db_mod.db_conn() as con:
+            row = con.execute("SELECT amount FROM registrations WHERE id = ?", (rid,)).fetchone()
+            self.assertEqual(row["amount"], 7200)
+
+        # OCR without local file returns friendly JSON message without crashing
+        ocr_res = self.client.post(
+            f"/registrations/{rid}/ocr",
+            headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf},
+        )
+        self.assertEqual(ocr_res.status_code, 200)
+        self.assertFalse(ocr_res.get_json()["ok"])
+
+    def test_realtime_broker_and_live_sse_http_stream(self) -> None:
+        q = rt_mod.broker.subscribe()
+        try:
+            ver = rt_mod.publish_event("test_event", "Live ping", scope="all")
+            self.assertGreaterEqual(ver, 1)
+            msg = q.get(timeout=1.0)
+            self.assertIn("event: update", msg)
+            self.assertIn("Live ping", msg)
+        finally:
+            rt_mod.broker.unsubscribe(q)
+
+        # Start real threaded WSGI server briefly to verify SSE handshake over HTTP
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+
+        srv = make_server("127.0.0.1", port, self.app, threaded=True)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            sess = requests.Session()
+            login_page = sess.get(f"http://127.0.0.1:{port}/login", timeout=3)
+            csrf = self._get_csrf(login_page.text)
+            sess.post(
+                f"http://127.0.0.1:{port}/login",
+                data={"_csrf": csrf, "username": "admin", "password": "Udaan@123"},
+                timeout=3,
+            )
+            with sess.get(f"http://127.0.0.1:{port}/api/stream", stream=True, timeout=3) as stream_resp:
+                self.assertEqual(stream_resp.status_code, 200)
+                first_line = next(stream_resp.iter_lines(decode_unicode=True))
+                self.assertEqual(first_line, "event: connected")
+        finally:
+            srv.shutdown()
+
+    def test_google_sync_deduplicates_legacy_row_keys(self) -> None:
+        self._login()
+        db_mod.set_setting("google_source_slab_1_url", "https://script.google.com/macros/s/fake/exec")
+        db_mod.set_setting("google_source_slab_1_token", "secret123")
+
+        with db_mod.db_conn() as con:
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, source_key, qr_token, created_at)
+                VALUES ('Legacy User', 'leg@example.com', '9999988888', 2, 6555, 'Paid', 'google:slab_1:row:2', 'tok123', '11/12/2026 02:19:11')
+                """
+            )
+
+        class FakeResp:
+            ok = True
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return {
+                    "ok": True,
+                    "headers": ["Timestamp", "Email Address", "Full Name", "Mobile Number"],
+                    "rows": [
+                        {"rowNumber": 2, "values": ["11/12/2026 02:19:11", "leg@example.com", "Legacy User", "9999988888"]},
+                        {"rowNumber": 3, "values": ["11/12/2026 03:00:00", "new@example.com", "New User", "9888877777"]},
+                    ],
+                }
+
+        with patch("udaan_hub.services.requests.get", return_value=FakeResp()):
+            imported, skipped = svc_mod.sync_google_sheets(notify=False)
+        self.assertEqual(imported, 1)
+        self.assertEqual(skipped, 1)
+
+    def test_tunnel_discovery_and_account_controls(self) -> None:
+        self._login()
+        # Account page renders Start HTTPS tunnel when provider is detected (e.g. Program Files (x86))
+        with patch.object(svc_mod.tunnel_manager, "available_providers", return_value=["cloudflared"]):
+            res = self.client.get("/account")
+            self.assertEqual(res.status_code, 200)
+            self.assertIn("Start HTTPS tunnel", res.get_data(as_text=True))
+
+        # When neither tool is installed, renders Install & Start HTTPS tunnel button
+        with patch.object(svc_mod.tunnel_manager, "available_providers", return_value=[]):
+            res2 = self.client.get("/account")
+            self.assertEqual(res2.status_code, 200)
+            self.assertIn("Install & Start HTTPS tunnel", res2.get_data(as_text=True))
+
+        # Windows standard path resolution finds Program Files (x86)\cloudflared\cloudflared.exe if present
+        resolved = svc_mod.tunnel_manager.resolve_binary("cloudflared")
+        if Path(r"C:\Program Files (x86)\cloudflared\cloudflared.exe").is_file():
+            self.assertIsNotNone(resolved)
+
+    def test_backup_restore_roundtrip(self) -> None:
+        csrf = self._login()
+        with db_mod.db_conn() as con:
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, qr_token, created_at)
+                VALUES ('Migrated Guest', 'mig@example.com', '9123456789', 2, 6555, 'Paid', 'mig-tok', '2026-12-11T10:00:00')
+                """
+            )
+        backup_res = self.client.get("/backup.zip")
+        self.assertEqual(backup_res.status_code, 200)
+        zip_bytes = backup_res.data
+        backup_res.close()
+
+        # Wipe registrations table, then restore from backup ZIP
+        with db_mod.db_conn() as con:
+            con.execute("DELETE FROM registrations")
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM registrations").fetchone()[0], 0)
+
+        restore_res = self.client.post(
+            "/restore-backup",
+            data={"_csrf": csrf, "backup_file": (io.BytesIO(zip_bytes), "backup.zip")},
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertEqual(restore_res.status_code, 200)
+        self.assertIn("Backup restored successfully", restore_res.get_data(as_text=True))
+
+        with db_mod.db_conn() as con:
+            row = con.execute("SELECT name FROM registrations WHERE qr_token = 'mig-tok'").fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row["name"], "Migrated Guest")
+
+    def test_postgres_helpers_and_db_upload_fallback(self) -> None:
+        # Placeholder translation preserves literal '?' inside strings and escapes '%'
+        sql = "SELECT * FROM registrations WHERE name LIKE '%foo?%' AND id = ? AND phone = ?"
+        converted = db_mod._qmark_to_pyformat(sql)
+        self.assertEqual(
+            converted,
+            "SELECT * FROM registrations WHERE name LIKE '%foo?%' AND id = %s AND phone = %s",
+        )
+
+        # Normalize postgres:// -> postgresql://
+        with patch.dict("os.environ", {"DATABASE_URL": "postgres://user:pass@host/db"}):
+            self.assertEqual(db_mod.get_database_url(), "postgresql://user:pass@host/db")
+            self.assertTrue(db_mod.is_postgres())
+
+        # Serving uploaded file falls back to uploaded_files DB table when disk file is absent
+        csrf = self._login()
+        with db_mod.db_conn() as con:
+            con.execute(
+                "INSERT INTO uploaded_files (filename, content_type, data, created_at) VALUES (?, ?, ?, ?)",
+                ("db_proof.png", "image/png", b"\x89PNG\r\n\x1a\nDATA", "2026-12-11T12:00:00"),
+            )
+        file_res = self.client.get("/uploads/db_proof.png")
+        self.assertEqual(file_res.status_code, 200)
+        self.assertEqual(file_res.data, b"\x89PNG\r\n\x1a\nDATA")
+        file_res.close()
+        self.assertTrue(bool(csrf))
+
+
+if __name__ == "__main__":
+    unittest.main()
