@@ -1,37 +1,68 @@
 {% extends "base.html" %}
-{% block title %}Slab Pricing — UDAAN HUB{% endblock %}
-{% block heading %}Slab pricing & availability{% endblock %}
+{% block title %}Slab Pricing & Emails — UDAAN HUB{% endblock %}
+{% block heading %}Slab pricing &amp; confirmation emails{% endblock %}
+{% block live_attrs %}data-no-auto-refresh="1"{% endblock %}
 {% block content %}
 <div class="notice-banner">
-  <div>Configure registration prices and open/close status per slab. Leave price blank for <strong>TBD</strong>.</div>
+  <div>
+    Configure slab prices, open/closed availability, and each slab's unique modern confirmation email.
+    Optional placeholders: <code>{name}</code>, <code>{slab}</code>, <code>{amount}</code>, <code>{id}</code>, <code>{zone}</code>, <code>{food}</code>.
+  </div>
 </div>
 
-<div class="slab-grid">
+<div class="grid-equal">
   {% for s in rows %}
     <div class="card">
       <div class="card-header" style="margin-bottom:8px">
-        <h3 class="card-title">{{ s.name }}</h3>
-        <span class="pill {{ 'paid' if s.is_open else 'rejected' }}">{{ 'Open' if s.is_open else 'Closed' }}</span>
+        <div>
+          <h3 class="card-title" style="font-size:17px">{{ s.name }}</h3>
+          <span class="sub-text tnum">{{ s['count'] }} participant(s)</span>
+        </div>
+        <div class="actions-row">
+          <span class="pill {{ 'paid' if s.is_open else 'rejected' }}">{{ 'Open' if s.is_open else 'Closed' }}</span>
+          <button type="button" class="btn small" data-preview-url="{{ url_for('main.slab_email_preview', sid=s.id) }}" data-preview-title="{{ s.name }} — Confirmation Email Preview" data-preview-kind="html">Preview email</button>
+        </div>
       </div>
-      <div class="kpi-value tnum" style="color:var(--accent);margin:6px 0 4px">{{ s.price|inr }}</div>
-      <div class="card-subtitle tnum" style="margin-bottom:14px">{{ s['count'] }} participant(s)</div>
+
+      <div class="kpi-value tnum" style="color:var(--accent);margin:6px 0 14px">{{ s.price|inr }}</div>
 
       <form method="post" style="display:grid;gap:12px">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="slab_id" value="{{ s.id }}">
-        <div class="field">
-          <label for="price-{{ s.id }}">Price (INR)</label>
-          <input id="price-{{ s.id }}" name="price" type="number" min="1" placeholder="Leave blank for TBD" value="{{ s.price if s.price is not none else '' }}">
+
+        <div class="form-grid" style="gap:10px">
+          <div class="field">
+            <label for="price-{{ s.id }}">Price (INR)</label>
+            <input id="price-{{ s.id }}" name="price" type="number" min="1" placeholder="Leave blank for TBD" value="{{ s.price if s.price is not none else '' }}">
+          </div>
+          <div class="field">
+            <label for="badge-{{ s.id }}">Email Header Badge</label>
+            <input id="badge-{{ s.id }}" name="email_badge" value="{{ s.email_badge or '' }}" placeholder="e.g. OG GANG · FOUNDING CREW">
+          </div>
         </div>
-        <label class="check-row">
-          <input type="checkbox" name="is_open" {% if s.is_open %}checked{% endif %}>
-          Open for new registrations
-        </label>
-        <label class="check-row" style="font-size:12px">
-          <input type="checkbox" name="apply_pending" checked>
-          Update Pending TBD registrations
-        </label>
-        <button class="btn primary block">Save settings</button>
+
+        <div class="field">
+          <label for="subj-{{ s.id }}">Confirmation Email Subject</label>
+          <input id="subj-{{ s.id }}" name="email_subject" value="{{ s.email_subject or '' }}" placeholder="UDAAN : HIGH FIVE | Registration Confirmed">
+        </div>
+
+        <div class="field">
+          <label for="body-{{ s.id }}">Unique Slab Confirmation Message</label>
+          <textarea id="body-{{ s.id }}" name="email_body" rows="3" placeholder="Custom message sent when approving payments for {{ s.name }}…">{{ s.email_body or '' }}</textarea>
+        </div>
+
+        <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center">
+          <label class="check-row">
+            <input type="checkbox" name="is_open" {% if s.is_open %}checked{% endif %}>
+            Open for new registrations
+          </label>
+          <label class="check-row" style="font-size:12px">
+            <input type="checkbox" name="apply_pending" checked>
+            Update Pending TBD registrations
+          </label>
+        </div>
+
+        <button class="btn primary block">Save {{ s.name }} pricing &amp; email</button>
       </form>
     </div>
   {% endfor %}

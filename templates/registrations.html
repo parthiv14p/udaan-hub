@@ -4,7 +4,11 @@
 {% block content %}
 <div class="toolbar">
   <form class="search-form" method="get">
-    <input class="input" name="q" value="{{ q }}" data-live-search placeholder="Search name, phone, email, club, or UDAAN ID…">
+    <input type="hidden" name="zone" value="{{ zone_filter }}">
+    <input type="hidden" name="food" value="{{ food_filter }}">
+    <input type="hidden" name="slab" value="{{ slab_filter }}">
+    <input type="hidden" name="group" value="{{ group_by }}">
+    <input class="input" name="q" value="{{ q }}" data-live-search placeholder="Search name, phone, email, club, zone, food, or UDAAN ID…">
     <button class="btn">Search</button>
   </form>
   <div class="actions-row">
@@ -17,112 +21,163 @@
   </div>
 </div>
 
+<!-- Division & Grouping Bar: Group by Zone (3 Zones), Food (2 Types), or Slab -->
+<div class="card" style="padding:12px 14px;margin-bottom:14px;display:grid;gap:10px">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <div class="actions-row">
+      <span class="sub-text" style="margin:0;font-weight:700">Divide by:</span>
+      <a class="chip" style="display:inline-flex;align-items:center" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}" aria-pressed="{{ 'true' if not group_by else 'false' }}">All list ({{ rows|length }})</a>
+      <a class="chip" style="display:inline-flex;align-items:center" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='zone') }}" aria-pressed="{{ 'true' if group_by == 'zone' else 'false' }}">Zones ({{ zones_summary|length }})</a>
+      <a class="chip" style="display:inline-flex;align-items:center" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='food') }}" aria-pressed="{{ 'true' if group_by == 'food' else 'false' }}">Food ({{ foods_summary|length }})</a>
+      <a class="chip" style="display:inline-flex;align-items:center" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='slab') }}" aria-pressed="{{ 'true' if group_by == 'slab' else 'false' }}">Slabs</a>
+    </div>
+    {% if zone_filter or food_filter or slab_filter %}
+      <a class="btn small ghost" href="{{ url_for('main.registrations', q=q, group=group_by) }}">Clear filters</a>
+    {% endif %}
+  </div>
+
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    {% for z in zones_summary %}
+      <a class="pill {{ 'paid' if zone_filter|lower == z.label|lower else 'neutral' }}" href="{{ url_for('main.registrations', q=q, zone='' if zone_filter|lower == z.label|lower else z.label, food=food_filter, slab=slab_filter, group=group_by) }}">
+        {{ z.label }}: {{ z.total }}
+      </a>
+    {% endfor %}
+    {% if zones_summary and foods_summary %}<span class="muted">·</span>{% endif %}
+    {% for f in foods_summary %}
+      <a class="pill {{ 'warning' if food_filter|lower == f.label|lower else 'neutral' }}" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food='' if food_filter|lower == f.label|lower else f.label, slab=slab_filter, group=group_by) }}">
+        {{ f.label }}: {{ f.total }}
+      </a>
+    {% endfor %}
+  </div>
+</div>
+
 <div class="chips" data-chips>
-  <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
+  <button type="button" class="chip" data-value="" aria-pressed="true">All Status ({{ rows|length }})</button>
   <button type="button" class="chip" data-value="Pending" aria-pressed="false">Pending</button>
   <button type="button" class="chip" data-value="Paid" aria-pressed="false">Paid</button>
   <button type="button" class="chip" data-value="Rejected" aria-pressed="false">Rejected</button>
 </div>
 
-<div class="card table-card desktop-table-wrap">
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>Participant</th>
-          <th>Contact</th>
-          <th>Slab & Club</th>
-          <th>Amount</th>
-          <th>Payment</th>
-          <th>Proofs</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for r in rows %}
-          <tr data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} UDAAN-{{ '%04d'|format(r.id) }}">
-            <td>
-              <strong>{{ r.name }}</strong>
-              <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }}{% if r.checked_in %} · Checked in{% endif %}</span>
-            </td>
-            <td>
-              <span class="tnum">{{ r.phone }}</span>
-              <span class="sub-text">{{ r.email or 'No email' }}</span>
-            </td>
-            <td>
-              <span>{{ r.slab_name }}</span>
-              {% if r.home_club or r.food %}
-                <span class="sub-text">{{ r.home_club or '' }}{% if r.home_club and r.food %} · {% endif %}{{ r.food or '' }}</span>
-              {% endif %}
-            </td>
-            <td class="tnum"><strong>{{ r.amount|inr }}</strong></td>
-            <td><span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span></td>
-            <td>
-              <div class="actions-row">
-                {% if r.payment_file %}
-                  <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay proof</button>
-                {% elif r.payment_file_url %}
-                  <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Drive Pay ↗</a>
-                {% endif %}
-                {% if r.id_file %}
-                  <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.id_file) }}" data-preview-title="{{ r.name }} — ID Proof" data-preview-kind="{{ 'pdf' if r.id_file.endswith('.pdf') else 'image' }}">ID proof</button>
-                {% elif r.id_file_url %}
-                  <a class="btn small" href="{{ r.id_file_url }}" target="_blank" rel="noopener">Drive ID ↗</a>
-                {% endif %}
-              </div>
-            </td>
-            <td>
-              <div class="actions-row">
-                <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
-                <button type="button" class="btn small" data-preview-url="{{ url_for('main.qr_code', rid=r.id) }}" data-preview-title="{{ r.name }} — Gate QR Pass">QR</button>
-                <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
-                <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Delete {{ r.name }}'s registration?">
-                  <input type="hidden" name="_csrf" value="{{ csrf }}">
-                  <button class="btn small danger">Delete</button>
-                </form>
-              </div>
-            </td>
+{% macro render_desktop_table(items) %}
+  <div class="card table-card desktop-table-wrap">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Participant</th>
+            <th>Contact</th>
+            <th>Slab · Zone · Food</th>
+            <th>Amount</th>
+            <th>Payment</th>
+            <th>Proofs</th>
+            <th>Actions</th>
           </tr>
-        {% else %}
-          <tr><td colspan="7" class="empty-state">No registrations found.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {% for r in items %}
+            <tr data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
+              <td>
+                <strong>{{ r.name }}</strong>
+                <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }}{% if r.checked_in %} · Checked in{% endif %}</span>
+              </td>
+              <td>
+                <span class="tnum">{{ r.phone }}</span>
+                <span class="sub-text">{{ r.email or 'No email' }}</span>
+              </td>
+              <td>
+                <span><strong>{{ r.slab_name }}</strong> · {{ r.zone_label }}</span>
+                <span class="sub-text">{{ r.food_label }}{% if r.home_club %} · {{ r.home_club }}{% endif %}</span>
+              </td>
+              <td class="tnum"><strong>{{ r.amount|inr }}</strong></td>
+              <td><span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span></td>
+              <td>
+                <div class="actions-row">
+                  {% if r.payment_file %}
+                    <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay proof</button>
+                  {% elif r.payment_file_url %}
+                    <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Drive Pay ↗</a>
+                  {% endif %}
+                  {% if r.id_file %}
+                    <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.id_file) }}" data-preview-title="{{ r.name }} — ID Proof" data-preview-kind="{{ 'pdf' if r.id_file.endswith('.pdf') else 'image' }}">ID proof</button>
+                  {% elif r.id_file_url %}
+                    <a class="btn small" href="{{ r.id_file_url }}" target="_blank" rel="noopener">Drive ID ↗</a>
+                  {% endif %}
+                </div>
+              </td>
+              <td>
+                <div class="actions-row">
+                  <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
+                  <button type="button" class="btn small" data-preview-url="{{ url_for('main.qr_code', rid=r.id) }}" data-preview-title="{{ r.name }} — Gate QR Pass">QR</button>
+                  <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
+                  <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Delete {{ r.name }}'s registration?">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <button class="btn small danger">Delete</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="7" class="empty-state">No registrations found.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </div>
-</div>
+{% endmacro %}
 
-<!-- Native Mobile / iOS Card List -->
-<div class="mobile-cards">
-  {% for r in rows %}
-    <article class="m-card" data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} UDAAN-{{ '%04d'|format(r.id) }}">
-      <div class="m-card-head">
-        <div style="min-width:0">
-          <strong style="font-size:15px">{{ r.name }}</strong>
-          <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.phone }}</span>
+{% macro render_mobile_cards(items) %}
+  <div class="mobile-cards">
+    {% for r in items %}
+      <article class="m-card" data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
+        <div class="m-card-head">
+          <div style="min-width:0">
+            <strong style="font-size:15px">{{ r.name }}</strong>
+            <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.phone }}</span>
+          </div>
+          <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
         </div>
-        <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
-      </div>
-      <div class="m-card-meta">
-        <div><small>Slab</small><strong>{{ r.slab_name }}</strong></div>
-        <div><small>Amount</small><strong class="tnum">{{ r.amount|inr }}</strong></div>
-        <div><small>Club / Zone</small><strong>{{ r.home_club or '—' }}</strong></div>
-        <div><small>Check-in</small><strong>{{ 'Checked in' if r.checked_in else 'Pending' }}</strong></div>
-      </div>
-      <div class="actions-row">
-        <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
-        <button type="button" class="btn small" data-preview-url="{{ url_for('main.qr_code', rid=r.id) }}" data-preview-title="{{ r.name }} — Gate QR Pass">QR Pass</button>
-        {% if r.payment_file %}
-          <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay proof</button>
-        {% elif r.payment_file_url %}
-          <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Drive Pay ↗</a>
-        {% endif %}
-        <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
-      </div>
-    </article>
-  {% else %}
-    <div class="card empty-state">No registrations found.</div>
-  {% endfor %}
-</div>
+        <div class="m-card-meta">
+          <div><small>Slab</small><strong>{{ r.slab_name }}</strong></div>
+          <div><small>Amount</small><strong class="tnum">{{ r.amount|inr }}</strong></div>
+          <div><small>Zone</small><strong>{{ r.zone_label }}</strong></div>
+          <div><small>Food</small><strong>{{ r.food_label }}</strong></div>
+        </div>
+        <div class="actions-row">
+          <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
+          <button type="button" class="btn small" data-preview-url="{{ url_for('main.qr_code', rid=r.id) }}" data-preview-title="{{ r.name }} — Gate QR Pass">QR Pass</button>
+          {% if r.payment_file %}
+            <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay proof</button>
+          {% elif r.payment_file_url %}
+            <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Drive Pay ↗</a>
+          {% endif %}
+          <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
+        </div>
+      </article>
+    {% else %}
+      <div class="card empty-state">No registrations found.</div>
+    {% endfor %}
+  </div>
+{% endmacro %}
+
+{% if group_by and grouped_sections %}
+  <div style="display:grid;gap:18px">
+    {% for sec in grouped_sections %}
+      <section>
+        <div class="card-header" style="margin-bottom:10px">
+          <div>
+            <h3 class="card-title" style="font-size:17px">{{ sec.label }}</h3>
+            <p class="card-subtitle tnum">{{ sec.rows|length }} participant(s) · {{ sec.paid }} paid · {{ sec.pending }} pending</p>
+          </div>
+        </div>
+        {{ render_desktop_table(sec.rows) }}
+        {{ render_mobile_cards(sec.rows) }}
+      </section>
+    {% endfor %}
+  </div>
+{% else %}
+  {{ render_desktop_table(rows) }}
+  {{ render_mobile_cards(rows) }}
+{% endif %}
 
 <div class="card empty-state" data-filter-empty hidden style="margin-top:12px">
   No registrations match the current search or status filter.

@@ -672,6 +672,96 @@ class UdaanHubTestCase(unittest.TestCase):
         )
         self.assertIn("0 registration(s) added, 2 duplicate", imp_dup.get_data(as_text=True))
 
+    def test_slab_wise_emails_and_zone_food_divisions(self) -> None:
+        csrf = self._login()
+
+        # 1. Customize OG Gang confirmation email + preview HTML
+        slab_save = self.client.post(
+            "/slabs",
+            data={
+                "_csrf": csrf,
+                "slab_id": "1",
+                "price": "6255",
+                "is_open": "on",
+                "email_badge": "OG CREW VIP",
+                "email_subject": "Welcome {name} to {slab} ({amount})",
+                "email_body": "Special OG perk for {id} in {zone} ({food}).",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(slab_save.status_code, 200)
+        self.assertIn("OG CREW VIP", slab_save.get_data(as_text=True))
+
+        preview = self.client.get("/slabs/1/email-preview")
+        self.assertEqual(preview.status_code, 200)
+        prev_html = preview.get_data(as_text=True)
+        self.assertIn("OG CREW VIP", prev_html)
+        self.assertIn("₹6,255", prev_html)
+
+        # 2. Seed registrations across 3 Zones and 2 Food types
+        with db_mod.db_conn() as con:
+            r_og = con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, qr_token, created_at)
+                VALUES ('Zone1 Regular', 'z1@example.com', '9100000001', 1, 6255, 'Paid', '1', 'Regular', 't1', '2026-12-11T10:00:00')
+                RETURNING id
+                """
+            ).fetchone()
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, qr_token, created_at)
+                VALUES ('Zone2 Jain', 'z2@example.com', '9100000002', 2, 6555, 'Pending', 'Zone 2', 'Jain', 't2', '2026-12-11T10:01:00')
+                """
+            )
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, qr_token, created_at)
+                VALUES ('Zone3 Regular', 'z3@example.com', '9100000003', 2, 6555, 'Paid', '3', 'Regular', 't3', '2026-12-11T10:02:00')
+                """
+            )
+
+        # 3. Verify confirmation email sends custom slab subject + htmlBody + textBody
+        db_mod.set_setting("google_source_og_gang_url", "https://script.google.com/macros/s/og/exec")
+        db_mod.set_setting("google_source_og_gang_token", "og-tok")
+        captured_payloads: list[dict] = []
+
+        class FakeMailResp:
+            ok = True
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return {"ok": True}
+
+        def fake_post(url, json=None, timeout=None):
+            captured_payloads.append(json or {})
+            return FakeMailResp()
+
+        with patch("udaan_hub.services.requests.post", side_effect=fake_post):
+            svc_mod.send_payment_confirmation(r_og["id"])
+
+        self.assertEqual(len(captured_payloads), 1)
+        sent = captured_payloads[0]
+        self.assertEqual(sent["subject"], "Welcome Zone1 Regular to OG Gang (₹6,255)")
+        self.assertIn("OG CREW VIP", sent["htmlBody"])
+        self.assertIn("Zone 1", sent["htmlBody"])
+        self.assertIn("₹6,255", sent["htmlBody"])
+
+        # 4. Verify Dashboard & Registrations Zone (3 zones) and Food (2 types) divisions
+        dash_html = self.client.get("/").get_data(as_text=True)
+        for expected_txt in ("Divided by Zone", "Zone 1", "Zone 2", "Zone 3", "Divided by Food Preference", "Regular", "Jain"):
+            self.assertIn(expected_txt, dash_html)
+
+        by_zone = self.client.get("/registrations?group=zone").get_data(as_text=True)
+        self.assertIn("Zone 1", by_zone)
+        self.assertIn("Zone 2", by_zone)
+        self.assertIn("Zone 3", by_zone)
+
+        only_jain = self.client.get("/registrations?food=Jain").get_data(as_text=True)
+        self.assertIn("Zone2 Jain", only_jain)
+        self.assertNotIn("Zone1 Regular", only_jain)
+
 
 if __name__ == "__main__":
     unittest.main()

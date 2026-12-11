@@ -102,22 +102,28 @@ function doPost(e) {
     const name = String(body.participantName || "Participant").trim();
     const slab = String(body.slab || "UDAAN registration").trim();
     const amount = body.amount ? "₹" + Number(body.amount).toLocaleString("en-IN") : "As per registration";
-    const subject = "UDAAN : HIGH FIVE | Registration Confirmed";
-    const textBody =
-      "Dear " + name + ",\n\n" +
+    const subject = String(body.subject || "UDAAN : HIGH FIVE | Registration Confirmed").trim();
+    const textBody = String(
+      body.textBody ||
+      ("Dear " + name + ",\n\n" +
       "Your payment has been successfully verified by the UDAAN team.\n\n" +
       "We are delighted to confirm your registration for UDAAN : HIGH FIVE.\n\n" +
       "Registration category: " + slab + "\n" +
       "Registration amount: " + amount + "\n" +
       "Registration ID: UDAAN-" + body.registrationId + "\n\n" +
       "Get ready for an incredible experience. We can't wait to welcome you!\n\n" +
-      "Warm regards,\nTeam UDAAN : HIGH FIVE";
-    MailApp.sendEmail({
+      "Warm regards,\nTeam UDAAN : HIGH FIVE")
+    );
+    const mailOpts = {
       to: to,
       subject: subject,
       body: textBody,
       name: "Team UDAAN : HIGH FIVE"
-    });
+    };
+    if (body.htmlBody) {
+      mailOpts.htmlBody = String(body.htmlBody);
+    }
+    MailApp.sendEmail(mailOpts);
     return json_({ok: true, message: "Confirmation email sent"});
   } catch (err) {
     return json_({ok: false, error: String(err)});

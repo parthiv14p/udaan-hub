@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import html
 import io
 import ipaddress
 import mimetypes
@@ -25,7 +26,7 @@ import requests
 from werkzeug.utils import secure_filename
 
 from .config import ALLOWED_EXTENSIONS, ROOT, SLAB_SOURCES, UPLOAD_DIR
-from .db import db_conn, get_setting, init_db, init_sqlite_schema, is_postgres, set_setting
+from .db import DEFAULT_SLAB_EMAILS, db_conn, get_setting, init_db, init_sqlite_schema, is_postgres, set_setting
 from .realtime import publish_event
 
 
@@ -290,11 +291,219 @@ def sync_google_sheets(notify: bool = True) -> tuple[int, int]:
     return total_imported, total_skipped
 
 
+def format_zone_label(raw_zone: str | None) -> str:
+    val = (raw_zone or "").strip()
+    if not val:
+        return "Unassigned"
+    if val.isdigit():
+        return f"Zone {val}"
+    m = re.fullmatch(r"zone\s*[-:]?\s*(\d+)", val, re.I)
+    if m:
+        return f"Zone {m.group(1)}"
+    return val
+
+
+def format_food_label(raw_food: str | None) -> str:
+    val = (raw_food or "").strip()
+    return val if val else "Unspecified"
+
+
+def build_group_breakdowns(rows: list[Any]) -> dict[str, list[dict[str, Any]]]:
+    """Compute live registration counts divided by Zone and Food type."""
+    zone_map: dict[str, dict[str, Any]] = {}
+    food_map: dict[str, dict[str, Any]] = {}
+
+    for r in rows:
+        z_label = format_zone_label(r["zone"])
+        f_label = format_food_label(r["food"])
+        is_paid = 1 if r["payment_status"] == "Paid" else 0
+        is_checked = 1 if r["checked_in"] else 0
+
+        z_entry = zone_map.setdefault(
+            z_label, {"label": z_label, "total": 0, "paid": 0, "pending": 0, "checked_in": 0}
+        )
+        z_entry["total"] += 1
+        z_entry["paid"] += is_paid
+        z_entry["pending"] += 1 if r["payment_status"] == "Pending" else 0
+        z_entry["checked_in"] += is_checked
+
+        f_entry = food_map.setdefault(
+            f_label, {"label": f_label, "total": 0, "paid": 0, "pending": 0, "checked_in": 0}
+        )
+        f_entry["total"] += 1
+        f_entry["paid"] += is_paid
+        f_entry["pending"] += 1 if r["payment_status"] == "Pending" else 0
+        f_entry["checked_in"] += is_checked
+
+    def _zone_sort(item: dict[str, Any]) -> tuple[int, str]:
+        lbl = item["label"]
+        if lbl == "Unassigned":
+            return (2, lbl)
+        m = re.search(r"(\d+)", lbl)
+        return (0, f"{int(m.group(1)):04d}") if m else (1, lbl.lower())
+
+    def _food_sort(item: dict[str, Any]) -> tuple[int, str]:
+        lbl = item["label"]
+        if lbl == "Unspecified":
+            return (2, lbl)
+        return (0, lbl.lower())
+
+    return {
+        "zones": sorted(zone_map.values(), key=_zone_sort),
+        "foods": sorted(food_map.values(), key=_food_sort),
+    }
+
+
+def _apply_email_placeholders(template: str, ctx: dict[str, str]) -> str:
+    out = template or ""
+    for key, val in ctx.items():
+        out = out.replace("{" + key + "}", val)
+    return out
+
+
+def build_confirmation_email(row: Any) -> dict[str, str]:
+    """Build modern, slab-wise confirmation email subject, plain text, and responsive HTML."""
+    slab_name = str(row["slab_name"] or "Registration").strip()
+    reg_id = int(row["id"] or 1)
+    pass_code = f"UDAAN-{reg_id:04d}"
+    name = str(row["name"] or "Participant").strip()
+    raw_amount = row["amount"] if row["amount"] is not None else row.get("slab_price") if isinstance(row, dict) else None
+    amount_str = f"₹{int(raw_amount):,}" if raw_amount is not None else "As per registration"
+    zone_label = format_zone_label(row["zone"] if "zone" in row.keys() else "")
+    food_label = format_food_label(row["food"] if "food" in row.keys() else "")
+    home_club = str((row["home_club"] if "home_club" in row.keys() else "") or "").strip()
+
+    default_badge, default_subj, default_body = DEFAULT_SLAB_EMAILS.get(
+        slab_name,
+        (
+            f"{slab_name.upper()} · CONFIRMED PASS",
+            f"UDAAN : HIGH FIVE | {slab_name} Registration Confirmed!",
+            "Your payment of {amount} for UDAAN : HIGH FIVE has been verified and your pass is confirmed!",
+        ),
+    )
+
+    badge_raw = (row["email_badge"] if "email_badge" in row.keys() else None) or default_badge
+    subj_raw = (row["email_subject"] if "email_subject" in row.keys() else None) or default_subj
+    body_raw = (row["email_body"] if "email_body" in row.keys() else None) or default_body
+
+    ctx = {
+        "name": name,
+        "slab": slab_name,
+        "amount": amount_str,
+        "id": pass_code,
+        "zone": zone_label,
+        "food": food_label,
+    }
+    badge = _apply_email_placeholders(badge_raw, ctx).strip()
+    subject = _apply_email_placeholders(subj_raw, ctx).strip()
+    body_msg = _apply_email_placeholders(body_raw, ctx).strip()
+
+    text_lines = [
+        f"Dear {name},",
+        "",
+        body_msg,
+        "",
+        "--- PASS DETAILS ---",
+        f"Pass ID: {pass_code}",
+        f"Category: {slab_name}",
+        f"Verified Amount: {amount_str}",
+        f"Zone: {zone_label}",
+        f"Food Preference: {food_label}",
+    ]
+    if home_club:
+        text_lines.append(f"Home Club: {home_club}")
+    text_lines.extend(
+        [
+            "",
+            f"Please carry a valid Photo ID and quote {pass_code} at the venue check-in desk.",
+            "",
+            "Warm regards,",
+            "Team UDAAN : HIGH FIVE",
+        ]
+    )
+    text_body = "\n".join(text_lines)
+
+    e_name = html.escape(name)
+    e_badge = html.escape(badge)
+    e_slab = html.escape(slab_name)
+    e_amount = html.escape(amount_str)
+    e_pass = html.escape(pass_code)
+    e_zone = html.escape(zone_label)
+    e_food = html.escape(food_label)
+    e_club = html.escape(home_club)
+    e_body_html = "<br>".join(html.escape(line) for line in body_msg.splitlines())
+
+    club_row = (
+        f"<tr><td style=\"padding:10px 0;border-top:1px solid #e2e8f0;color:#64748b;font-size:13px\">Home Club</td>"
+        f"<td style=\"padding:10px 0;border-top:1px solid #e2e8f0;text-align:right;color:#0f172a;font-weight:600;font-size:13px\">{e_club}</td></tr>"
+        if e_club
+        else ""
+    )
+
+    html_body = f"""<!doctype html>
+<html>
+<body style="margin:0;padding:24px 12px;background:#f4f6fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 12px 32px rgba(15,23,42,0.08)">
+    <tr>
+      <td style="padding:28px 28px 24px;background:linear-gradient(135deg,#4c0519 0%,#9f1239 58%,#be123c 100%);color:#ffffff">
+        <div style="display:inline-block;padding:5px 11px;border-radius:999px;background:rgba(255,255,255,0.16);border:1px solid rgba(253,224,71,0.45);color:#fde68a;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase">{e_badge}</div>
+        <h1 style="margin:12px 0 4px;font-size:24px;font-weight:800;letter-spacing:-0.02em;color:#ffffff">UDAAN : HIGH FIVE</h1>
+        <p style="margin:0;color:rgba(255,255,255,0.85);font-size:13px">Jaisalmer · Official Registration Confirmation</p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:26px 28px">
+        <div style="display:inline-block;padding:5px 12px;border-radius:999px;background:#ecfdf5;color:#047857;font-size:12px;font-weight:700;margin-bottom:14px">✓ PAYMENT VERIFIED &amp; SEAT CONFIRMED</div>
+        <h2 style="margin:0 0 10px;font-size:19px;color:#0f172a">Dear {e_name},</h2>
+        <p style="margin:0 0 20px;font-size:14.5px;line-height:1.65;color:#334155">{e_body_html}</p>
+
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;margin-bottom:18px">
+          <tr>
+            <td style="padding:8px 0;color:#64748b;font-size:13px">Pass ID</td>
+            <td style="padding:8px 0;text-align:right;color:#0f172a;font-family:monospace;font-weight:700;font-size:14px">{e_pass}</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 0;border-top:1px solid #e2e8f0;color:#64748b;font-size:13px">Registration Slab</td>
+            <td style="padding:10px 0;border-top:1px solid #e2e8f0;text-align:right;color:#9f1239;font-weight:700;font-size:14px">{e_slab}</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 0;border-top:1px solid #e2e8f0;color:#64748b;font-size:13px">Verified Amount</td>
+            <td style="padding:10px 0;border-top:1px solid #e2e8f0;text-align:right;color:#047857;font-weight:800;font-size:16px">{e_amount}</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 0;border-top:1px solid #e2e8f0;color:#64748b;font-size:13px">Zone</td>
+            <td style="padding:10px 0;border-top:1px solid #e2e8f0;text-align:right;color:#0f172a;font-weight:600;font-size:13px">{e_zone}</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 0;border-top:1px solid #e2e8f0;color:#64748b;font-size:13px">Food Preference</td>
+            <td style="padding:10px 0;border-top:1px solid #e2e8f0;text-align:right;color:#0f172a;font-weight:600;font-size:13px">{e_food}</td>
+          </tr>
+          {club_row}
+        </table>
+
+        <div style="padding:13px 16px;border-radius:12px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:13px;line-height:1.55">
+          <strong>Check-in Reminder:</strong> Please carry a valid Photo ID and mention Pass ID <strong>{e_pass}</strong> at the venue welcome desk.
+        </div>
+
+        <p style="margin:22px 0 0;font-size:13.5px;color:#475569">
+          See you soon,<br>
+          <strong style="color:#0f172a">Team UDAAN : HIGH FIVE</strong>
+        </p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+    return {"subject": subject, "textBody": text_body, "htmlBody": html_body}
+
+
 def send_payment_confirmation(registration_id: int) -> bool:
     with db_conn() as con:
         row = con.execute(
             """
-            SELECT r.*, s.name AS slab_name
+            SELECT r.*, s.name AS slab_name, s.price AS slab_price,
+                   s.email_badge, s.email_subject, s.email_body
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
             WHERE r.id = ?
@@ -315,6 +524,7 @@ def send_payment_confirmation(registration_id: int) -> bool:
     if not (row["email"] or "").strip():
         raise ValueError("Participant email is missing. Add an email address before sending confirmation.")
 
+    mail_parts = build_confirmation_email(row)
     response = requests.post(
         script_url,
         json={
@@ -325,6 +535,9 @@ def send_payment_confirmation(registration_id: int) -> bool:
             "slab": row["slab_name"],
             "amount": row["amount"],
             "registrationId": row["id"],
+            "subject": mail_parts["subject"],
+            "textBody": mail_parts["textBody"],
+            "htmlBody": mail_parts["htmlBody"],
         },
         timeout=35,
     )
@@ -961,7 +1174,7 @@ def get_public_base_url(fallback_root: str = "", port: int = 5000) -> str:
 
 _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
     ("users", ["id", "username", "password_hash"]),
-    ("slabs", ["id", "name", "price", "is_open"]),
+    ("slabs", ["id", "name", "price", "is_open", "email_badge", "email_subject", "email_body"]),
     (
         "registrations",
         [

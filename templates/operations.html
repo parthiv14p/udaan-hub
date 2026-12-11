@@ -29,10 +29,10 @@
       </thead>
       <tbody>
         {% for r in rows %}
-          <tr data-filter-item data-status="{{ 'Done' if r.checked_in else 'Pending' }}" data-search="{{ r.name }} {{ r.phone }} {{ r.slab_name }} {{ r.room or '' }} {{ r.transport or '' }}">
+          <tr data-filter-item data-status="{{ 'Done' if r.checked_in else 'Pending' }}" data-search="{{ r.name }} {{ r.phone }} {{ r.slab_name }} {{ r.zone|zone_label }} {{ r.food|food_label }} {{ r.room or '' }} {{ r.transport or '' }}">
             <td>
               <strong>{{ r.name }}</strong>
-              <span class="sub-text">{{ r.slab_name }} · {{ r.phone }}</span>
+              <span class="sub-text">{{ r.slab_name }} · {{ r.zone|zone_label }} · {{ r.food|food_label }} · {{ r.phone }}</span>
             </td>
             <td>
               <form id="ops-form-{{ r.id }}" method="post" action="{{ url_for('main.operations') }}" data-ajax>
@@ -80,11 +80,11 @@
 <!-- Mobile Card View -->
 <div class="mobile-cards">
   {% for r in rows %}
-    <article class="m-card" data-filter-item data-status="{{ 'Done' if r.checked_in else 'Pending' }}" data-search="{{ r.name }} {{ r.phone }} {{ r.slab_name }} {{ r.room or '' }} {{ r.transport or '' }}">
+    <article class="m-card" data-filter-item data-status="{{ 'Done' if r.checked_in else 'Pending' }}" data-search="{{ r.name }} {{ r.phone }} {{ r.slab_name }} {{ r.zone|zone_label }} {{ r.food|food_label }} {{ r.room or '' }} {{ r.transport or '' }}">
       <div class="m-card-head">
         <div>
           <strong>{{ r.name }}</strong>
-          <span class="sub-text">{{ r.slab_name }} · {{ r.phone }}</span>
+          <span class="sub-text">{{ r.slab_name }} · {{ r.zone|zone_label }} · {{ r.food|food_label }} · {{ r.phone }}</span>
         </div>
         <span class="pill {{ 'paid' if r.checked_in else 'pending' }}">{{ 'Checked in' if r.checked_in else 'Waiting' }}</span>
       </div>

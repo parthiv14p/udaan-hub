@@ -133,4 +133,48 @@
     {% endfor %}
   </div>
 </section>
+
+<section class="grid-equal" style="margin-top:16px">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Divided by Zone</h3>
+        <p class="card-subtitle">Click a zone to view its participants</p>
+      </div>
+      <a class="btn small" href="{{ url_for('main.registrations', group='zone') }}">Group view →</a>
+    </div>
+    {% for z in zone_breakdown %}
+      <a href="{{ url_for('main.registrations', zone=z.label) }}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;margin-bottom:8px;border-radius:11px;border:1px solid var(--border);background:var(--surface-muted);color:var(--ink)">
+        <div>
+          <strong>{{ z.label }}</strong>
+          <span class="sub-text tnum">{{ z.paid }} paid · {{ z.checked_in }} checked in</span>
+        </div>
+        <span class="pill neutral tnum">{{ z.total }} total</span>
+      </a>
+    {% else %}
+      <div class="empty-state">No zone data recorded yet.</div>
+    {% endfor %}
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Divided by Food Preference</h3>
+        <p class="card-subtitle">Live catering count across food types</p>
+      </div>
+      <a class="btn small" href="{{ url_for('main.registrations', group='food') }}">Group view →</a>
+    </div>
+    {% for f in food_breakdown %}
+      <a href="{{ url_for('main.registrations', food=f.label) }}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;margin-bottom:8px;border-radius:11px;border:1px solid var(--border);background:var(--surface-muted);color:var(--ink)">
+        <div>
+          <strong>{{ f.label }}</strong>
+          <span class="sub-text tnum">{{ f.paid }} paid · {{ f.pending }} pending</span>
+        </div>
+        <span class="pill paid tnum">{{ f.total }} total</span>
+      </a>
+    {% else %}
+      <div class="empty-state">No food preferences recorded yet.</div>
+    {% endfor %}
+  </div>
+</section>
 {% endblock %}

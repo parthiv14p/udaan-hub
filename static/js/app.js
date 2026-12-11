@@ -71,7 +71,7 @@
     if (!modal || !modalBody) return;
     modalTitle.textContent = title;
     modalBody.innerHTML = "";
-    if (kind === "pdf" || url.toLowerCase().endsWith(".pdf")) {
+    if (kind === "pdf" || kind === "html" || url.toLowerCase().endsWith(".pdf")) {
       const frame = document.createElement("iframe");
       frame.src = url;
       modalBody.appendChild(frame);
@@ -83,7 +83,7 @@
     }
     if (modalDownload) {
       modalDownload.href = url;
-      modalDownload.hidden = false;
+      modalDownload.hidden = kind === "html";
     }
     modal.hidden = false;
   }

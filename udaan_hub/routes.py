@@ -39,8 +39,12 @@ from .config import SLAB_SOURCES, STATIC_DIR, UPLOAD_DIR, get_server_host_port
 from .db import db_conn, delete_setting, get_setting, init_db, set_setting
 from .realtime import broker, publish_event
 from .services import (
+    build_confirmation_email,
+    build_group_breakdowns,
     export_backup_zip_bytes,
     find_sources_for_token,
+    format_food_label,
+    format_zone_label,
     get_lan_urls,
     get_public_base_url,
     get_uploaded_file,
@@ -157,6 +161,16 @@ def inr_filter(amount: Any) -> str:
         return str(amount)
 
 
+@bp.app_template_filter("zone_label")
+def zone_label_filter(val: str | None) -> str:
+    return format_zone_label(val)
+
+
+@bp.app_template_filter("food_label")
+def food_label_filter(val: str | None) -> str:
+    return format_food_label(val)
+
+
 @bp.get("/health")
 def health():
     return jsonify({"ok": True, "app": "udaan-hub", "version": broker.version})
@@ -248,14 +262,18 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
             SELECT s.*, COUNT(r.id) AS count
             FROM slabs s
             LEFT JOIN registrations r ON r.slab_id = s.id
-            GROUP BY s.id, s.name, s.price, s.is_open
+            GROUP BY s.id, s.name, s.price, s.is_open, s.email_badge, s.email_subject, s.email_body
             ORDER BY s.id
             """
+        ).fetchall()
+        all_for_groups = con.execute(
+            "SELECT zone, food, payment_status, checked_in FROM registrations"
         ).fetchall()
         notices = con.execute(
             "SELECT * FROM announcements ORDER BY id DESC LIMIT 4"
         ).fetchall()
 
+    breakdowns = build_group_breakdowns(all_for_groups)
     return {
         "total": int(counts["total"] or 0),
         "paid": int(counts["paid"] or 0),
@@ -266,6 +284,8 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         "recent": [dict(r) for r in recent],
         "slabs": [{**dict(s), "count": int(s["count"] or 0)} for s in slabs],
         "notices": [dict(n) for n in notices],
+        "zone_breakdown": breakdowns["zones"],
+        "food_breakdown": breakdowns["foods"],
     }
 
 
@@ -281,6 +301,13 @@ def dashboard():
 def registrations():
     q = request.args.get("q", "").strip()
     status_filter = request.args.get("status", "").strip()
+    zone_filter = request.args.get("zone", "").strip()
+    food_filter = request.args.get("food", "").strip()
+    slab_filter = request.args.get("slab", "").strip()
+    group_by = request.args.get("group", "").strip()
+    if group_by not in {"", "zone", "food", "slab"}:
+        group_by = ""
+
     with db_conn() as con:
         rows = con.execute(
             """
@@ -293,12 +320,66 @@ def registrations():
             (f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"),
         ).fetchall()
         slab_rows = con.execute("SELECT * FROM slabs ORDER BY id").fetchall()
+
+    normalized: list[dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        item["zone_label"] = format_zone_label(item.get("zone"))
+        item["food_label"] = format_food_label(item.get("food"))
+        normalized.append(item)
+
+    breakdowns = build_group_breakdowns(rows)
+    filtered_rows = [
+        item
+        for item in normalized
+        if (not zone_filter or item["zone_label"].lower() == zone_filter.lower())
+        and (not food_filter or item["food_label"].lower() == food_filter.lower())
+        and (not slab_filter or str(item["slab_name"]).lower() == slab_filter.lower())
+    ]
+
+    grouped_sections: list[dict[str, Any]] = []
+    if group_by:
+        groups_dict: dict[str, list[dict[str, Any]]] = {}
+        for item in filtered_rows:
+            key = (
+                item["zone_label"]
+                if group_by == "zone"
+                else item["food_label"]
+                if group_by == "food"
+                else item["slab_name"]
+            )
+            groups_dict.setdefault(key, []).append(item)
+        ordered_keys = (
+            [z["label"] for z in breakdowns["zones"] if z["label"] in groups_dict]
+            if group_by == "zone"
+            else [f["label"] for f in breakdowns["foods"] if f["label"] in groups_dict]
+            if group_by == "food"
+            else [s["name"] for s in slab_rows if s["name"] in groups_dict]
+        )
+        for k in ordered_keys:
+            members = groups_dict[k]
+            grouped_sections.append(
+                {
+                    "label": k,
+                    "rows": members,
+                    "paid": sum(1 for m in members if m["payment_status"] == "Paid"),
+                    "pending": sum(1 for m in members if m["payment_status"] == "Pending"),
+                }
+            )
+
     return render_template(
         "registrations.html",
-        rows=rows,
+        rows=filtered_rows,
         slabs=slab_rows,
         q=q,
         status_filter=status_filter,
+        zone_filter=zone_filter,
+        food_filter=food_filter,
+        slab_filter=slab_filter,
+        group_by=group_by,
+        grouped_sections=grouped_sections,
+        zones_summary=breakdowns["zones"],
+        foods_summary=breakdowns["foods"],
     )
 
 
@@ -701,6 +782,9 @@ def slabs():
         price_raw = request.form.get("price", "").strip()
         is_open = 1 if request.form.get("is_open") == "on" else 0
         apply_pending = request.form.get("apply_pending") == "on"
+        email_badge = request.form.get("email_badge", "").strip()[:120]
+        email_subject = request.form.get("email_subject", "").strip()[:240]
+        email_body = request.form.get("email_body", "").strip()[:2500]
 
         if price_raw and (not price_raw.isdigit() or int(price_raw) < 1):
             flash("Enter a valid positive price, or leave blank for TBD.", "error")
@@ -708,16 +792,20 @@ def slabs():
             new_price = int(price_raw) if price_raw else None
             with db_conn() as con:
                 con.execute(
-                    "UPDATE slabs SET price = ?, is_open = ? WHERE id = ?",
-                    (new_price, is_open, sid),
+                    """
+                    UPDATE slabs
+                    SET price = ?, is_open = ?, email_badge = ?, email_subject = ?, email_body = ?
+                    WHERE id = ?
+                    """,
+                    (new_price, is_open, email_badge or None, email_subject or None, email_body or None, sid),
                 )
                 if new_price is not None and apply_pending:
                     con.execute(
                         "UPDATE registrations SET amount = ? WHERE slab_id = ? AND payment_status = 'Pending' AND amount IS NULL",
                         (new_price, sid),
                     )
-            publish_event("slab_updated", "Slab pricing or availability updated", scope="all")
-            flash("Slab settings saved.", "success")
+            publish_event("slab_updated", "Slab pricing & email settings updated", scope="all")
+            flash("Slab pricing & confirmation email template saved.", "success")
         return redirect(url_for("main.slabs"))
 
     with db_conn() as con:
@@ -726,11 +814,36 @@ def slabs():
             SELECT s.*, COUNT(r.id) AS count
             FROM slabs s
             LEFT JOIN registrations r ON r.slab_id = s.id
-            GROUP BY s.id, s.name, s.price, s.is_open
+            GROUP BY s.id, s.name, s.price, s.is_open, s.email_badge, s.email_subject, s.email_body
             ORDER BY s.id
             """
         ).fetchall()
     return render_template("slabs.html", rows=rows)
+
+
+@bp.get("/slabs/<int:sid>/email-preview")
+@login_required
+def slab_email_preview(sid: int):
+    with db_conn() as con:
+        slab = con.execute("SELECT * FROM slabs WHERE id = ?", (sid,)).fetchone()
+    if not slab:
+        abort(404)
+
+    sample_row = {
+        "id": 1,
+        "name": "Aarav Mehta",
+        "slab_name": slab["name"],
+        "amount": slab["price"],
+        "slab_price": slab["price"],
+        "zone": "Zone 1",
+        "food": "Regular",
+        "home_club": "Rotaract Club",
+        "email_badge": slab["email_badge"],
+        "email_subject": slab["email_subject"],
+        "email_body": slab["email_body"],
+    }
+    mail_parts = build_confirmation_email(sample_row)
+    return Response(mail_parts["htmlBody"], mimetype="text/html")
 
 
 @bp.route("/operations", methods=["GET", "POST"])
