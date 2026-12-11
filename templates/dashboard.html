@@ -37,9 +37,9 @@
     <div class="kpi-mid">
       <div class="kpi-value tnum">{{ total }}</div>
       <svg class="kpi-spark" viewBox="0 0 72 28" aria-hidden="true">
-        <defs><linearGradient id="spIndigo" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#4f46e5" stop-opacity="0.22"/><stop offset="100%" stop-color="#4f46e5" stop-opacity="0"/></linearGradient></defs>
+        <defs><linearGradient id="spIndigo" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2563eb" stop-opacity="0.3"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/></linearGradient></defs>
         <path d="M2 24 C16 22, 22 14, 34 15 C46 16, 54 6, 70 4 L70 28 L2 28 Z" fill="url(#spIndigo)"/>
-        <path d="M2 24 C16 22, 22 14, 34 15 C46 16, 54 6, 70 4" fill="none" stroke="#4f46e5" stroke-width="2" stroke-linecap="round"/>
+        <path d="M2 24 C16 22, 22 14, 34 15 C46 16, 54 6, 70 4" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round"/>
       </svg>
     </div>
     <div class="kpi-foot">
@@ -92,9 +92,9 @@
     <div class="kpi-mid">
       <div class="kpi-value tnum">₹{{ "{:,}".format(revenue) }}</div>
       <svg class="kpi-spark" viewBox="0 0 72 28" aria-hidden="true">
-        <defs><linearGradient id="spGreen" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#059669" stop-opacity="0.22"/><stop offset="100%" stop-color="#059669" stop-opacity="0"/></linearGradient></defs>
+        <defs><linearGradient id="spGreen" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.3"/><stop offset="100%" stop-color="#2563eb" stop-opacity="0"/></linearGradient></defs>
         <path d="M2 23 C14 20, 26 18, 38 12 C50 7, 60 6, 70 3 L70 28 L2 28 Z" fill="url(#spGreen)"/>
-        <path d="M2 23 C14 20, 26 18, 38 12 C50 7, 60 6, 70 3" fill="none" stroke="#059669" stroke-width="2" stroke-linecap="round"/>
+        <path d="M2 23 C14 20, 26 18, 38 12 C50 7, 60 6, 70 3" fill="none" stroke="#0ea5e9" stroke-width="2.2" stroke-linecap="round"/>
       </svg>
     </div>
     <div class="kpi-foot">
@@ -127,7 +127,7 @@
     </div>
   </div>
 
-  {% set palette = ['#4f46e5', '#10b981', '#f59e0b', '#0ea5e9', '#e11d48'] %}
+  {% set palette = ['#2563eb', '#0ea5e9', '#3b82f6', '#6366f1', '#06b6d4'] %}
 
   <!-- TAB 1: BY SLAB -->
   <div class="analytics-split" data-analytics-panel="slab">
@@ -216,7 +216,7 @@
       {% for f in food_breakdown %}
         {% set w = ((f.total / safe_total) * 100)|round(1) if total else 0 %}
         {% set fl = f.label|lower %}
-        {% set fc = '#f59e0b' if 'jain' in fl else ('#10b981' if ('veg' in fl or 'regular' in fl) and 'non' not in fl else '#4f46e5') %}
+        {% set fc = '#0ea5e9' if 'jain' in fl else ('#2563eb' if ('veg' in fl or 'regular' in fl) and 'non' not in fl else '#6366f1') %}
         <a class="breakdown-row" href="{{ url_for('main.registrations', food=f.label) }}">
           <div class="breakdown-top">
             <div style="display:flex;align-items:center;gap:8px">
@@ -243,7 +243,7 @@
   </div>
 </section>
 
-<!-- 3. Clean Latest Registrations Table with Avatars -->
+<!-- 3. Clean Latest Registrations Table with Avatars (Responsive Desktop Table + Mobile Cards) -->
 <section class="card table-card">
   <div class="card-header" style="padding:18px 22px;margin:0;border-bottom:1px solid var(--border)">
     <div>
@@ -254,7 +254,7 @@
   </div>
 
   {% if recent %}
-    <div class="table-wrap">
+    <div class="table-wrap desktop-table-wrap">
       <table>
         <thead>
           <tr>
@@ -292,6 +292,28 @@
           {% endfor %}
         </tbody>
       </table>
+    </div>
+
+    <div class="mobile-cards" style="padding:12px">
+      {% for r in recent %}
+        {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
+        <div class="m-card" style="padding:12px;box-shadow:none;border-color:var(--border-subtle)">
+          <div class="m-card-head">
+            <div class="person-cell">
+              <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ initials or 'U' }}</span>
+              <div style="min-width:0">
+                <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</strong>
+                <span class="sub-text">{{ r.slab_name }} · {{ r.zone|zone_label }} · {{ r.food|food_label }}</span>
+              </div>
+            </div>
+            <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:12.5px">
+            <strong class="tnum">{{ r.amount|inr }}</strong>
+            <a class="btn small ghost" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
+          </div>
+        </div>
+      {% endfor %}
     </div>
   {% else %}
     <div class="empty-state">No registrations recorded yet. Add one or sync Google Forms.</div>

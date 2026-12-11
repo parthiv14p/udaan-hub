@@ -87,11 +87,11 @@
         </div>
 
         {% if r.home_club or r.zone or r.food or r.payment_method %}
-          <p class="card-subtitle" style="margin-bottom:12px">
-            {% if r.home_club %}Club: <strong>{{ r.home_club }}</strong> · {% endif %}
-            {% if r.zone %}Zone: <strong>{{ r.zone }}</strong> · {% endif %}
-            {% if r.food %}Food: <strong>{{ r.food }}</strong> · {% endif %}
-            {% if r.payment_method %}Method: <strong>{{ r.payment_method }}</strong>{% endif %}
+          <p class="card-subtitle" style="margin-bottom:12px;display:flex;gap:12px;flex-wrap:wrap">
+            {% if r.home_club %}<span>Club: <strong>{{ r.home_club }}</strong></span>{% endif %}
+            {% if r.zone %}<span><strong>{{ r.zone|zone_label }}</strong></span>{% endif %}
+            {% if r.food %}<span>Food: <strong>{{ r.food|food_label }}</strong></span>{% endif %}
+            {% if r.payment_method %}<span>Method: <strong>{{ r.payment_method }}</strong></span>{% endif %}
           </p>
         {% endif %}
 

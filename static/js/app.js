@@ -265,9 +265,9 @@
 
     destroyApexCharts();
     const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-    const textColor = isDark ? "#e5e7eb" : "#111827";
-    const mutedColor = isDark ? "#9ca3af" : "#6b7280";
-    const gridColor = isDark ? "#262932" : "#e5e7eb";
+    const textColor = isDark ? "#f8fafc" : "#0b1530";
+    const mutedColor = isDark ? "#94a3b8" : "#64748b";
+    const gridColor = isDark ? "rgba(96, 165, 250, 0.14)" : "rgba(37, 99, 235, 0.1)";
     const fontFamily = '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
     const themeMode = isDark ? "dark" : "light";
 
@@ -280,11 +280,12 @@
       activeApexChart = new window.ApexCharts(el, {
         chart: {
           type: "bar",
-          height: 270,
+          height: 276,
           stacked: true,
           background: "transparent",
           fontFamily,
           toolbar: { show: false },
+          dropShadow: { enabled: true, top: 4, blur: 10, color: "#2563eb", opacity: 0.16 },
           events: {
             dataPointSelection: (_e, _ctx, cfg) => {
               const s = slabs[cfg.dataPointIndex];
@@ -297,11 +298,22 @@
           { name: "Verified Paid", data: slabs.map((s) => s.paid) },
           { name: "Pending", data: slabs.map((s) => s.pending) },
         ],
-        colors: ["#4f46e5", isDark ? "#3f3f46" : "#d4d4d8"],
+        colors: ["#2563eb", isDark ? "rgba(147, 197, 253, 0.28)" : "#bfdbfe"],
+        fill: {
+          type: ["gradient", "solid"],
+          gradient: {
+            shade: isDark ? "dark" : "light",
+            type: "vertical",
+            shadeIntensity: 0.2,
+            gradientToColors: ["#38bdf8", "#bfdbfe"],
+            opacityFrom: 1,
+            opacityTo: 0.88,
+          },
+        },
         plotOptions: {
           bar: {
-            columnWidth: slabs.length <= 2 ? "52px" : "44%",
-            borderRadius: 7,
+            columnWidth: slabs.length <= 2 ? "54px" : "46%",
+            borderRadius: 9,
             borderRadiusApplication: "end",
             dataLabels: {
               total: {
@@ -324,7 +336,7 @@
           tickAmount: Math.min(5, maxSlab),
           labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
         },
-        grid: { borderColor: gridColor, strokeDashArray: 3 },
+        grid: { borderColor: gridColor, strokeDashArray: 4 },
         legend: {
           position: "top",
           horizontalAlign: "left",
@@ -354,11 +366,12 @@
       activeApexChart = new window.ApexCharts(el, {
         chart: {
           type: "bar",
-          height: 270,
+          height: 276,
           stacked: true,
           background: "transparent",
           fontFamily,
           toolbar: { show: false },
+          dropShadow: { enabled: true, top: 4, blur: 10, color: "#0ea5e9", opacity: 0.16 },
           events: {
             dataPointSelection: (_e, _ctx, cfg) => {
               const z = zones[cfg.dataPointIndex];
@@ -371,11 +384,21 @@
           { name: "Verified Paid", data: zones.map((z) => z.paid) },
           { name: "Pending", data: zones.map((z) => z.pending) },
         ],
-        colors: ["#10b981", isDark ? "#3f3f46" : "#d4d4d8"],
+        colors: ["#0284c7", isDark ? "rgba(147, 197, 253, 0.28)" : "#bae6fd"],
+        fill: {
+          type: ["gradient", "solid"],
+          gradient: {
+            shade: isDark ? "dark" : "light",
+            type: "vertical",
+            gradientToColors: ["#38bdf8", "#bae6fd"],
+            opacityFrom: 1,
+            opacityTo: 0.9,
+          },
+        },
         plotOptions: {
           bar: {
-            columnWidth: zones.length <= 2 ? "52px" : "44%",
-            borderRadius: 7,
+            columnWidth: zones.length <= 2 ? "54px" : "46%",
+            borderRadius: 9,
             borderRadiusApplication: "end",
             dataLabels: {
               total: {
@@ -398,7 +421,7 @@
           tickAmount: Math.min(5, maxZone),
           labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
         },
-        grid: { borderColor: gridColor, strokeDashArray: 3 },
+        grid: { borderColor: gridColor, strokeDashArray: 4 },
         legend: {
           position: "top",
           horizontalAlign: "left",
@@ -418,18 +441,19 @@
 
       const foodColors = foods.map((f, idx) => {
         const l = String(f.label || "").toLowerCase();
-        if (l.includes("jain")) return "#f59e0b";
-        if ((l.includes("veg") || l.includes("regular")) && !l.includes("non")) return "#10b981";
-        if (l.includes("non")) return "#ef4444";
-        return ["#2563eb", "#6366f1", "#6b7280"][idx % 3];
+        if (l.includes("jain")) return "#0ea5e9";
+        if ((l.includes("veg") || l.includes("regular")) && !l.includes("non")) return "#2563eb";
+        if (l.includes("non")) return "#6366f1";
+        return ["#2563eb", "#0ea5e9", "#60a5fa"][idx % 3];
       });
 
       activeApexChart = new window.ApexCharts(el, {
         chart: {
           type: "donut",
-          height: 270,
+          height: 276,
           background: "transparent",
           fontFamily,
+          dropShadow: { enabled: true, top: 4, blur: 12, color: "#2563eb", opacity: 0.16 },
           events: {
             dataPointSelection: (_e, _ctx, cfg) => {
               const f = foods[cfg.dataPointIndex];
@@ -441,7 +465,7 @@
         series: foods.map((f) => f.total),
         labels: foods.map((f) => f.label),
         colors: foodColors,
-        stroke: { width: 3, colors: [isDark ? "#15171c" : "#ffffff"] },
+        stroke: { width: 3, colors: [isDark ? "#0f1b38" : "#ffffff"] },
         plotOptions: {
           pie: {
             donut: {
