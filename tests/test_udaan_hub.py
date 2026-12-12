@@ -98,6 +98,7 @@ class UdaanHubTestCase(unittest.TestCase):
             "/static/icons/udaan-180.png",
             "/static/icons/udaan-192.png",
             "/static/icons/udaan-512.png",
+            "/static/icons/udaan-maskable-512.png",
             "/static/css/app.css",
             "/static/js/app.js",
         ):
