@@ -1604,3 +1604,7 @@ tbody tr:hover {
     grid-template-columns: 1fr;
   }
 }
+
+details > summary::-webkit-details-marker {
+  display: none;
+}

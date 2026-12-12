@@ -1,23 +1,45 @@
 {% extends "base.html" %}
 {% block title %}{{ 'Edit Registration' if is_edit else 'Add Registration' }} — UDAAN HUB{% endblock %}
 {% block heading %}{{ 'Edit registration' if is_edit else 'Add registration' }}{% endblock %}
+{% block subheading %}Log normal participants, Couple passes, or unclaimed anonymous payments (including closed slabs){% endblock %}
 {% block live_attrs %}data-no-auto-refresh="1"{% endblock %}
 {% block content %}
-<div class="notice-banner">
-  <div>Upload local proof files up to 8 MB each (PNG, JPG, JPEG, WEBP, or PDF). Existing Google Drive proof links remain linked if present.</div>
+<div class="notice-banner" style="justify-content:space-between">
+  <div>
+    Received a payment with no name or phone yet (for example ₹6,255 into OG Gang)? Use <strong>Unclaimed / Anonymous Payment</strong> below and fill participant details later.
+  </div>
+  {% if not is_edit %}
+    <button type="button" id="quick-unclaimed-og" class="btn small primary" style="white-space:nowrap">
+      Quick Fill: Unclaimed OG Gang (₹6,255 · Paid)
+    </button>
+  {% endif %}
 </div>
 
-<div class="card" style="max-width:860px">
-  <form method="post" enctype="multipart/form-data">
+<div class="card" style="max-width:900px">
+  <form id="reg-entry-form" method="post" enctype="multipart/form-data">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
+
+    <div style="display:flex;gap:16px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);margin-bottom:16px">
+      <label class="check-row" style="font-size:13px">
+        <input id="f-unclaimed" type="checkbox" name="is_unclaimed" {% if is_unclaimed %}checked{% endif %}>
+        Unclaimed / Anonymous payment (no name or phone yet)
+      </label>
+      {% if not is_edit %}
+        <label class="check-row" style="font-size:13px">
+          <input id="f-allow-closed" type="checkbox" name="allow_closed" {% if allow_closed %}checked{% endif %}>
+          Allow entry into Closed slab (Admin override)
+        </label>
+      {% endif %}
+    </div>
+
     <div class="form-grid">
       <div class="field">
-        <label for="f-name">Full Name *</label>
-        <input id="f-name" name="name" required value="{{ row.name if row else '' }}">
+        <label for="f-name">Full Name {% if not is_unclaimed %}*{% else %}(Optional if unclaimed){% endif %}</label>
+        <input id="f-name" name="name" {% if not is_unclaimed %}required{% endif %} value="{{ row.name if row else '' }}" placeholder="Participant name or Unclaimed Payment">
       </div>
       <div class="field">
-        <label for="f-phone">Phone / WhatsApp *</label>
-        <input id="f-phone" name="phone" required value="{{ row.phone if row else '' }}">
+        <label for="f-phone">Phone / WhatsApp {% if not is_unclaimed %}*{% else %}(Optional if unclaimed){% endif %}</label>
+        <input id="f-phone" name="phone" {% if not is_unclaimed %}required{% endif %} value="{{ row.phone if row else '' }}" placeholder="10-digit WhatsApp number">
       </div>
       <div class="field">
         <label for="f-email">Email Address</label>
@@ -28,28 +50,36 @@
         <select id="f-slab" name="slab_id" required>
           {% for s in slabs %}
             <option value="{{ s.id }}"
-              {% if row and row.slab_id == s.id %}selected{% endif %}
-              {% if not s.is_open and not is_edit %}disabled{% endif %}>
+              data-price="{{ s.price if s.price is not none else '' }}"
+              data-name="{{ s.name }}"
+              data-open="{{ '1' if s.is_open else '0' }}"
+              {% if row and row.slab_id|int == s.id|int %}selected{% endif %}>
               {{ s.name }} — {{ s.price|inr }}{% if not s.is_open %} (Closed){% endif %}
             </option>
           {% endfor %}
         </select>
       </div>
 
-      {% if is_edit %}
-        <div class="field">
-          <label for="f-status">Payment Status</label>
-          <select id="f-status" name="payment_status">
-            {% for st in ['Pending', 'Paid', 'Rejected'] %}
-              <option value="{{ st }}" {% if row and row.payment_status == st %}selected{% endif %}>{{ st }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="field">
-          <label for="f-method">Payment Method</label>
-          <input id="f-method" name="payment_method" value="{{ row.payment_method or '' if row else '' }}" placeholder="UPI, Bank transfer…">
-        </div>
-      {% endif %}
+      <div class="field">
+        <label for="f-amount">Amount Paid / Expected (INR)</label>
+        <input id="f-amount" type="number" name="amount" min="0" value="{{ row.amount if row and row.amount is not none else '' }}" placeholder="Auto-uses slab price if blank">
+      </div>
+      <div class="field">
+        <label for="f-status">Payment Status</label>
+        <select id="f-status" name="payment_status">
+          {% for st in ['Pending', 'Paid', 'Rejected'] %}
+            <option value="{{ st }}" {% if row and row.payment_status == st %}selected{% endif %}>{{ st }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="f-method">Payment Method</label>
+        <input id="f-method" name="payment_method" value="{{ row.payment_method or '' if row else '' }}" placeholder="UPI, Bank transfer, Cash…">
+      </div>
+      <div class="field">
+        <label for="f-utr">UTR / Bank Transaction Ref</label>
+        <input id="f-utr" name="ocr_reference" value="{{ row.ocr_reference or '' if row else '' }}" placeholder="12-digit UTR (optional)">
+      </div>
 
       <div class="field">
         <label for="f-club">Home Club</label>
@@ -57,15 +87,29 @@
       </div>
       <div class="field">
         <label for="f-zone">Zone</label>
-        <input id="f-zone" name="zone" value="{{ row.zone or '' if row else '' }}" placeholder="Zone">
+        <input id="f-zone" name="zone" value="{{ row.zone or '' if row else '' }}" placeholder="Zone 1 / Zone 2 / Zone 3">
       </div>
       <div class="field">
         <label for="f-food">Food Preference</label>
-        <input id="f-food" name="food" value="{{ row.food or '' if row else '' }}" placeholder="Regular / Veg / Jain">
+        <input id="f-food" name="food" value="{{ row.food or '' if row else '' }}" placeholder="Regular / Jain">
       </div>
+      <div class="field">
+        <label for="f-guests">Guest Count (Couple = 2)</label>
+        <input id="f-guests" type="number" name="guest_count" min="1" max="10" value="{{ row.guest_count if row and row.guest_count else 1 }}">
+      </div>
+
+      <div class="field">
+        <label for="f-partner-name">Partner / Guest 2 Name (Optional)</label>
+        <input id="f-partner-name" name="partner_name" value="{{ row.partner_name or '' if row else '' }}" placeholder="For Couple pass attendee #2">
+      </div>
+      <div class="field">
+        <label for="f-partner-food">Partner Food Preference (Optional)</label>
+        <input id="f-partner-food" name="partner_food" value="{{ row.partner_food or '' if row else '' }}" placeholder="Regular / Jain for Guest 2">
+      </div>
+
       <div class="field full">
         <label for="f-notes">Notes</label>
-        <input id="f-notes" name="notes" value="{{ row.notes or '' if row else '' }}" placeholder="Dietary notes, special requests…">
+        <input id="f-notes" name="notes" value="{{ row.notes or '' if row else '' }}" placeholder="Bank hint, payer UPI ID, dietary notes…">
       </div>
 
       <div class="field">

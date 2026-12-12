@@ -138,6 +138,19 @@
     const emptyNotice = document.querySelector("[data-filter-empty]");
     if (emptyNotice) emptyNotice.hidden = visibleCount > 0;
 
+    // Keep Export Filtered CSV link in sync with current live search & status filter.
+    document.querySelectorAll("[data-export-filtered-csv]").forEach((exportLink) => {
+      try {
+        const u = new URL(exportLink.href, window.location.origin);
+        if (activeStatusFilter) u.searchParams.set("status", activeStatusFilter);
+        else u.searchParams.delete("status");
+        if (query) u.searchParams.set("q", query);
+        exportLink.href = u.pathname + u.search;
+      } catch {
+        // Ignore URL parsing error.
+      }
+    });
+
     // On Payment Review split view, auto-select first visible item if current selected is hidden.
     const selectedQueue = document.querySelector(".queue-item.selected");
     if (chipBar && document.querySelector(".queue-panel") && (!selectedQueue || selectedQueue.hidden)) {
@@ -881,10 +894,10 @@
     return canvas;
   }
 
-  async function runBrowserOcr(imageUrl, postOcrUrl, submitBtn) {
+  async function runBrowserOcr(imageUrl, postOcrUrl, submitBtn, silentToast = false) {
     try {
       if (submitBtn) submitBtn.textContent = "Reading OCR…";
-      showToast("Reading screenshot in browser…", "info");
+      if (!silentToast) showToast("Reading screenshot in browser…", "info");
       const Tesseract = await loadTesseractJs();
       const source = await preprocessImageForOcr(imageUrl).catch(() => imageUrl);
       const result = await Tesseract.recognize(source, "eng");
@@ -901,11 +914,102 @@
         body: JSON.stringify({ ocr_text: text }),
       });
       const data = await res.json().catch(() => ({}));
-      showToast(data.message || "OCR complete.", data.category === "error" ? "error" : "success");
+      if (!silentToast) {
+        showToast(data.message || "OCR complete.", data.category === "error" ? "error" : "success");
+      }
+      return data;
     } catch (err) {
-      showToast(`Browser OCR unavailable: ${err.message}`, "error");
+      if (!silentToast) showToast(`Browser OCR unavailable: ${err.message}`, "error");
+      return { ok: false };
     }
   }
+
+  async function runBatchOcr(btn) {
+    const url = btn.dataset.url;
+    if (!url) return;
+    const origHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = "Scanning…";
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "X-Requested-With": "XMLHttpRequest",
+          Accept: "application/json",
+          "X-CSRF-Token": csrf,
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Batch OCR failed.", "error");
+        return;
+      }
+      if (data.mode === "server") {
+        showToast(data.message || "Batch OCR completed.", "success");
+        await refreshLiveBadges();
+        await softRefreshView();
+        return;
+      }
+      const tasks = data.tasks || [];
+      if (!tasks.length) {
+        showToast(data.message || "No unscanned image proofs found.", "info");
+        return;
+      }
+      for (let i = 0; i < tasks.length; i++) {
+        btn.textContent = `OCR ${i + 1}/${tasks.length}…`;
+        await runBrowserOcr(tasks[i].image_url, tasks[i].post_ocr_url, null, true);
+      }
+      showToast(`Finished OCR on ${tasks.length} payment proof(s).`, "success");
+      await refreshLiveBadges();
+      await softRefreshView();
+    } catch {
+      showToast("Network error running batch OCR.", "error");
+    } finally {
+      if (document.body.contains(btn)) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    }
+  }
+
+  function applyUnclaimedUi(checked) {
+    const nameEl = document.getElementById("f-name");
+    const phoneEl = document.getElementById("f-phone");
+    const allowClosedEl = document.getElementById("f-allow-closed");
+    if (nameEl) nameEl.required = !checked;
+    if (phoneEl) phoneEl.required = !checked;
+    if (checked && allowClosedEl) allowClosedEl.checked = true;
+  }
+
+  document.addEventListener("change", (e) => {
+    if (e.target && e.target.id === "f-unclaimed") {
+      applyUnclaimedUi(e.target.checked);
+      return;
+    }
+    if (e.target && e.target.id === "f-slab") {
+      const opt = e.target.selectedOptions?.[0];
+      const guestsEl = document.getElementById("f-guests");
+      if (opt && guestsEl) {
+        const sName = (opt.dataset.name || "").toLowerCase();
+        guestsEl.value = sName.includes("couple") ? "2" : "1";
+      }
+      if (opt && opt.dataset.open === "0") {
+        const allowClosedEl = document.getElementById("f-allow-closed");
+        if (allowClosedEl) allowClosedEl.checked = true;
+      }
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !isUserEditing() && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const searchEl = document.querySelector("[data-live-search]");
+      if (searchEl) {
+        e.preventDefault();
+        searchEl.focus();
+        searchEl.select?.();
+      }
+    }
+  });
 
   // ---------- AJAX Forms (Instant Zero-Reload Mutations) ----------
   document.addEventListener("submit", async (e) => {
@@ -1272,6 +1376,38 @@
   }, true);
 
   document.addEventListener("click", (e) => {
+    const batchBtn = e.target.closest("[data-batch-ocr]");
+    if (batchBtn) {
+      runBatchOcr(batchBtn);
+      return;
+    }
+    if (e.target.closest("#quick-unclaimed-og")) {
+      const unclaimedEl = document.getElementById("f-unclaimed");
+      const allowClosedEl = document.getElementById("f-allow-closed");
+      const slabEl = document.getElementById("f-slab");
+      const nameEl = document.getElementById("f-name");
+      const phoneEl = document.getElementById("f-phone");
+      const amtEl = document.getElementById("f-amount");
+      const statusEl = document.getElementById("f-status");
+      const methEl = document.getElementById("f-method");
+      const notesEl = document.getElementById("f-notes");
+      if (unclaimedEl) unclaimedEl.checked = true;
+      if (allowClosedEl) allowClosedEl.checked = true;
+      applyUnclaimedUi(true);
+      if (slabEl) {
+        const ogOpt = Array.from(slabEl.options).find((o) => (o.dataset.name || "").toLowerCase().includes("og"));
+        if (ogOpt) slabEl.value = ogOpt.value;
+      }
+      if (nameEl) nameEl.value = "Unclaimed Payment";
+      if (phoneEl) phoneEl.value = "";
+      if (amtEl) amtEl.value = "6255";
+      if (statusEl) statusEl.value = "Paid";
+      if (methEl) methEl.value = "UPI";
+      if (notesEl && !notesEl.value) notesEl.value = "Paid ₹6,255 into OG Gang — awaiting name/details.";
+      document.getElementById("f-utr")?.focus();
+      showToast("Prefilled Unclaimed OG Gang (₹6,255 · Paid). Click Save registration.", "success");
+      return;
+    }
     if (e.target.closest("#start-qr-scan")) startCameraScanner();
     if (e.target.closest("#stop-qr-scan")) stopCameraScanner();
     const copyBtn = e.target.closest("[data-copy-text]");

@@ -134,10 +134,21 @@
     <div class="sheet-panel">
       <div class="sheet-grab"></div>
       <div class="card-header" style="margin-bottom:12px">
-        <h3 class="card-title">More tools &amp; Sync</h3>
+        <div>
+          <h3 class="card-title">More tools &amp; Sync</h3>
+          <span class="sub-text" style="margin:0">{{ current_user }} · {{ current_role|title }}</span>
+        </div>
         <button type="button" id="close-more-sheet" class="btn small">Done</button>
       </div>
       <div class="sheet-grid">
+        <a class="sheet-link" href="{{ url_for('main.reconcile_payments') }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          Bank CSV Match
+        </a>
+        <a class="sheet-link" href="{{ url_for('main.activity') }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          Activity Log
+        </a>
         <a class="sheet-link" href="{{ url_for('main.slabs') }}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
           Slabs &amp; Emails

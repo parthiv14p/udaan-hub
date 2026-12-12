@@ -92,7 +92,7 @@
       In each response Google Sheet: <strong>Extensions → Apps Script</strong>, paste <code>google_apps_script.gs</code>, set a private <code>ACCESS_TOKEN</code>, run <code>authorizeServices</code>, and deploy as Web App (Execute as: Me, Access: Anyone). Do <strong>not</strong> reuse the same Web App URL across multiple slab cards.
     </p>
     <p class="card-subtitle" style="margin-bottom:14px">
-      For instant (&lt;1s) push on form submit, set <code>HUB_WEBHOOK_URL</code> to <code class="mono">{{ public_url }}/api/google-webhook</code> and add an <em>On form submit</em> trigger for <code>onFormSubmit</code>.
+      For instant (&lt;1s) push on form submit, set <code>HUB_WEBHOOK_URL</code> to <code class="mono">{{ public_url }}/api/google-webhook</code> and add an <em>On form submit</em> trigger for <code>onFormSubmit</code>. To keep Render Free Tier awake with 0s delay, ping <code class="mono">{{ public_url }}/health</code> every 5 minutes via UptimeRobot.
     </p>
     <a class="btn" href="{{ url_for('static', filename='google_apps_script.gs') }}" download="google_apps_script.gs">Download google_apps_script.gs</a>
   </div>

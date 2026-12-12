@@ -56,7 +56,9 @@
     <div class="kpi-body">
       <div class="kpi-value tnum">{{ '-₹' ~ '{:,}'.format(net_balance|abs) if net_balance < 0 else '₹' ~ '{:,}'.format(net_balance) }}</div>
       <div class="kpi-label">Net Surplus</div>
-      <div class="kpi-delta {{ 'good' if net_balance >= 0 else 'warn' }} tnum">Revenue ₹{{ "{:,}".format(collected_rev) }}</div>
+      <div class="kpi-delta {{ 'good' if net_balance >= 0 else 'warn' }} tnum">
+        {% if break_even_needed > 0 %}{{ break_even_needed }} more passes to break even{% else %}Revenue ₹{{ "{:,}".format(collected_rev) }}{% endif %}
+      </div>
     </div>
   </div>
 </section>
@@ -142,20 +144,39 @@
     </form>
   </div>
 
-  <!-- Right Column: Category Breakdown + Searchable Expense Ledger -->
+  <!-- Right Column: Category Budgets + Breakdown + Searchable Expense Ledger -->
   <div style="display:grid;gap:16px">
-    {% if category_summary %}
-      <div class="card">
-        <div class="card-header" style="margin-bottom:10px">
-          <div>
-            <h3 class="card-title">Spend by Category</h3>
-            <p class="card-subtitle">Click a category pill to filter bills</p>
-          </div>
+    <div class="card">
+      <div class="card-header" style="margin-bottom:10px">
+        <div>
+          <h3 class="card-title">Category Budgets &amp; Breakdown</h3>
+          <p class="card-subtitle tnum">
+            Click a category pill to filter{% if total_budget > 0 %} · Budgeted ₹{{ "{:,}".format(total_budget) }} ({{ ((total_exp / total_budget) * 100)|round(1) }}% used){% endif %}
+          </p>
+        </div>
+        <div class="actions-row">
           {% if cat_filter %}
             <a class="btn small ghost" href="{{ url_for('main.expenses') }}">Show all</a>
           {% endif %}
+          <details style="display:inline-block">
+            <summary class="btn small" style="list-style:none;cursor:pointer">Set Budgets</summary>
+            <div style="margin-top:10px;padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);min-width:280px">
+              <form method="post" action="{{ url_for('main.save_expense_budgets') }}" style="display:grid;gap:8px">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                {% for c in categories %}
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                    <label for="bd-{{ loop.index0 }}" style="font-size:12px;font-weight:600;color:var(--ink-secondary)">{{ c }}</label>
+                    <input id="bd-{{ loop.index0 }}" type="number" min="0" name="budget_{{ loop.index0 }}" value="{{ budgets.get(c, '') }}" placeholder="0" class="input" style="max-width:110px;padding:5px 8px;font-size:12px">
+                  </div>
+                {% endfor %}
+                <button class="btn small primary">Save Budgets</button>
+              </form>
+            </div>
+          </details>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
+      </div>
+      {% if category_summary %}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:{{ '12px' if budget_rows else '0' }}">
           {% for cs in category_summary %}
             <a class="dist-pill tnum"
                style="{% if cat_filter|lower == cs.category|lower %}border-color:var(--blue);background:var(--blue-soft);color:var(--blue){% endif %}"
@@ -164,8 +185,25 @@
             </a>
           {% endfor %}
         </div>
-      </div>
-    {% endif %}
+      {% endif %}
+      {% if total_budget > 0 and budget_rows %}
+        <div style="display:grid;gap:8px;padding-top:10px;border-top:1px solid var(--border)">
+          {% for b in budget_rows if b.limit > 0 %}
+            <div>
+              <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
+                <strong>{{ b.category }}</strong>
+                <span class="tnum" style="color:{{ 'var(--danger)' if b.pct > 100 else ('var(--warning)' if b.pct >= 85 else 'var(--muted)') }}">
+                  ₹{{ "{:,}".format(b.spent) }} / ₹{{ "{:,}".format(b.limit) }} ({{ b.pct }}%)
+                </span>
+              </div>
+              <div style="height:6px;border-radius:999px;background:var(--surface-muted);overflow:hidden">
+                <div style="height:100%;width:{{ [b.pct, 100]|min }}%;background:{{ 'var(--danger)' if b.pct > 100 else ('var(--warning)' if b.pct >= 85 else 'var(--blue)') }}"></div>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </div>
 
     <div class="card table-card">
       <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -213,10 +251,12 @@
                       <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=e.receipt_file) }}" data-preview-title="{{ e.title }} — Receipt" data-preview-kind="{{ 'pdf' if e.receipt_file.endswith('.pdf') else 'image' }}">Receipt</button>
                     {% endif %}
                     <a class="btn small" href="{{ url_for('main.expenses', edit=e.id) }}">Edit</a>
-                    <form method="post" action="{{ url_for('main.delete_expense', eid=e.id) }}" data-ajax data-confirm="Delete expense '{{ e.title }}'?">
-                      <input type="hidden" name="_csrf" value="{{ csrf }}">
-                      <button class="btn small danger">Delete</button>
-                    </form>
+                    {% if current_role == 'admin' %}
+                      <form method="post" action="{{ url_for('main.delete_expense', eid=e.id) }}" data-ajax data-confirm="Delete expense '{{ e.title }}'?">
+                        <input type="hidden" name="_csrf" value="{{ csrf }}">
+                        <button class="btn small danger">Delete</button>
+                      </form>
+                    {% endif %}
                   </div>
                 </td>
               </tr>

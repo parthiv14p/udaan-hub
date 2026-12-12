@@ -1,6 +1,13 @@
 {% extends "base.html" %}
 {% block title %}iOS, Remote & Backup — UDAAN HUB{% endblock %}
 {% block heading %}iOS App, Remote Access & Backup{% endblock %}
+{% block subheading %}Signed in as {{ current_user }} ({{ current_role|upper }}) · Sync across iPhone &amp; Desktop{% endblock %}
+{% block header_actions %}
+  <div class="actions-row">
+    <a class="hero-cta-ghost" href="{{ url_for('main.activity') }}">Activity Audit Log</a>
+    <a class="hero-cta-white" href="{{ url_for('main.backup') }}">Download Backup (.zip)</a>
+  </div>
+{% endblock %}
 {% block content %}
 <div class="grid-2" style="margin-bottom:16px">
   <div class="card">
@@ -135,15 +142,22 @@
       </div>
     </form>
     <p class="sub-text" style="margin:0">
-      <strong>Windows Tray Mode:</strong> Closing the Desktop window minimizes UDAAN HUB to the taskbar tray so iOS & HTTPS tunnel stay alive. Right-click the tray icon and choose <strong>Quit Completely</strong> to stop.
+      <strong>Windows Tray Mode:</strong> Closing the Desktop window minimizes UDAAN HUB to the taskbar tray so iOS & HTTPS tunnel stay alive.
     </p>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;border-top:1px solid var(--border);flex-wrap:wrap">
+      <div>
+        <strong style="font-size:12.5px">Keep-Alive Health Ping URL (For Free Cloud Hosts)</strong>
+        <span class="sub-text mono">{{ public_url }}/health</span>
+      </div>
+      <button type="button" class="btn small" data-copy-text="{{ public_url }}/health">Copy /health URL</button>
+    </div>
   </div>
 
   <div class="card">
     <div class="card-header">
       <div>
-        <h3 class="card-title">Admin password</h3>
-        <p class="card-subtitle">Signed in as <strong>{{ session.get('username') }}</strong>. Use a strong password before enabling remote access.</p>
+        <h3 class="card-title">Change my password</h3>
+        <p class="card-subtitle">Signed in as <strong>{{ session.get('username') }}</strong> ({{ current_role|title }}).</p>
       </div>
     </div>
     <form method="post" style="display:grid;gap:12px">
@@ -163,4 +177,80 @@
     </form>
   </div>
 </div>
+
+{% if current_role == 'admin' %}
+  <div class="card" style="margin-top:16px">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Team Members &amp; Role Permissions</h3>
+        <p class="card-subtitle">Create separate logins for Finance (approve payments &amp; log expenses) and Zone/Food Viewers.</p>
+      </div>
+    </div>
+    <div class="grid-2">
+      <form method="post" style="display:grid;gap:10px;align-content:start">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="form_kind" value="team_create">
+        <div class="form-grid">
+          <div class="field">
+            <label for="t-user">Username *</label>
+            <input id="t-user" name="team_username" required placeholder="e.g. treasurer or zone1">
+          </div>
+          <div class="field">
+            <label for="t-role">Role</label>
+            <select id="t-role" name="team_role">
+              {% for rkey, rlabel in role_labels.items() %}
+                <option value="{{ rkey }}" {% if rkey == 'finance' %}selected{% endif %}>{{ rlabel }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="t-pw">Temporary Password (min 6 chars) *</label>
+          <input id="t-pw" type="password" name="team_password" required minlength="6" placeholder="Minimum 6 characters">
+        </div>
+        <div>
+          <button class="btn primary">Add Team Account</button>
+        </div>
+      </form>
+
+      <div class="table-wrap" style="border:1px solid var(--border);border-radius:12px">
+        <table>
+          <thead>
+            <tr><th>Username</th><th>Role</th><th></th></tr>
+          </thead>
+          <tbody>
+            {% for u in team_users %}
+              <tr>
+                <td><strong>{{ u.username }}</strong>{% if u.id == session.get('user_id') %} <span class="pill paid">You</span>{% endif %}</td>
+                <td>
+                  <form method="post" style="display:flex;gap:6px;align-items:center">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="form_kind" value="team_role">
+                    <input type="hidden" name="uid" value="{{ u.id }}">
+                    <select name="team_role" class="input" style="padding:4px 8px;font-size:12px;max-width:190px">
+                      {% for rkey, rlabel in role_labels.items() %}
+                        <option value="{{ rkey }}" {% if u.role == rkey %}selected{% endif %}>{{ rlabel }}</option>
+                      {% endfor %}
+                    </select>
+                    <button class="btn small">Save</button>
+                  </form>
+                </td>
+                <td style="text-align:right">
+                  {% if u.id != session.get('user_id') %}
+                    <form method="post" data-confirm="Remove team account '{{ u.username }}'?">
+                      <input type="hidden" name="_csrf" value="{{ csrf }}">
+                      <input type="hidden" name="form_kind" value="team_delete">
+                      <input type="hidden" name="uid" value="{{ u.id }}">
+                      <button class="btn small danger">Remove</button>
+                    </form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+{% endif %}
 {% endblock %}

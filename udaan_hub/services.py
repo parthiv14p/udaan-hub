@@ -189,6 +189,9 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
             payment_url = pick_cell(headers, values, "payment screenshot", "payment proof")
             id_url = pick_cell(headers, values, "id proof", "identity proof")
             raw_ts = pick_cell(headers, values, "timestamp", "submitted at")
+            partner_name = pick_cell(headers, values, "partner name", "companion name", "second guest name", "guest 2")
+            partner_food = pick_cell(headers, values, "partner food", "guest 2 food", "second food")
+            guest_count = 2 if "couple" in slab_name.lower() else 1
             timestamp = raw_ts or datetime.now().isoformat(timespec="seconds")
 
             if not name or not phone:
@@ -224,8 +227,9 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
                 INSERT INTO registrations (
                     name, email, phone, slab_id, amount, payment_status,
                     payment_file_url, id_file_url, home_club, zone, food,
-                    payment_method, source_key, qr_token, created_at
-                ) VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    payment_method, source_key, qr_token, created_at,
+                    guest_count, partner_name, partner_food
+                ) VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     name,
@@ -242,6 +246,9 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
                     source_key_value,
                     secrets.token_urlsafe(20),
                     timestamp,
+                    guest_count,
+                    partner_name or None,
+                    partner_food or None,
                 ),
             )
             imported += 1
@@ -324,35 +331,47 @@ def build_group_breakdowns(rows: list[Any]) -> dict[str, Any]:
     matrix_map: dict[str, dict[str, dict[str, int]]] = {}
 
     for r in rows:
+        keys = set(r.keys()) if hasattr(r, "keys") else set()
         z_label = format_zone_label(r["zone"])
         f_label = format_food_label(r["food"])
         is_paid = 1 if r["payment_status"] == "Paid" else 0
         is_pending = 1 if r["payment_status"] == "Pending" else 0
         is_checked = 1 if r["checked_in"] else 0
 
+        raw_gc = r["guest_count"] if "guest_count" in keys else None
+        guests = max(1, int(raw_gc)) if raw_gc else 1
+        p_food_raw = (r["partner_food"] if "partner_food" in keys else "") or ""
+        p_food_label = format_food_label(p_food_raw) if p_food_raw.strip() else ""
+
         z_entry = zone_map.setdefault(
             z_label, {"label": z_label, "total": 0, "paid": 0, "pending": 0, "checked_in": 0}
         )
-        z_entry["total"] += 1
-        z_entry["paid"] += is_paid
-        z_entry["pending"] += is_pending
-        z_entry["checked_in"] += is_checked
+        z_entry["total"] += guests
+        z_entry["paid"] += is_paid * guests
+        z_entry["pending"] += is_pending * guests
+        z_entry["checked_in"] += is_checked * guests
 
-        f_entry = food_map.setdefault(
-            f_label, {"label": f_label, "total": 0, "paid": 0, "pending": 0, "checked_in": 0}
+        food_splits = (
+            [(f_label, 1), (p_food_label, guests - 1)]
+            if (guests > 1 and p_food_label)
+            else [(f_label, guests)]
         )
-        f_entry["total"] += 1
-        f_entry["paid"] += is_paid
-        f_entry["pending"] += is_pending
-        f_entry["checked_in"] += is_checked
+        for plate_label, plate_count in food_splits:
+            f_entry = food_map.setdefault(
+                plate_label, {"label": plate_label, "total": 0, "paid": 0, "pending": 0, "checked_in": 0}
+            )
+            f_entry["total"] += plate_count
+            f_entry["paid"] += is_paid * plate_count
+            f_entry["pending"] += is_pending * plate_count
+            f_entry["checked_in"] += is_checked * plate_count
 
-        cell = matrix_map.setdefault(z_label, {}).setdefault(
-            f_label, {"total": 0, "paid": 0, "pending": 0, "checked_in": 0}
-        )
-        cell["total"] += 1
-        cell["paid"] += is_paid
-        cell["pending"] += is_pending
-        cell["checked_in"] += is_checked
+            cell = matrix_map.setdefault(z_label, {}).setdefault(
+                plate_label, {"total": 0, "paid": 0, "pending": 0, "checked_in": 0}
+            )
+            cell["total"] += plate_count
+            cell["paid"] += is_paid * plate_count
+            cell["pending"] += is_pending * plate_count
+            cell["checked_in"] += is_checked * plate_count
 
     def _zone_sort(item: dict[str, Any]) -> tuple[int, str]:
         lbl = item["label"]
@@ -1229,8 +1248,352 @@ def get_public_base_url(fallback_root: str = "", port: int = 5000) -> str:
     return clean_fallback or f"http://127.0.0.1:{port}"
 
 
+def _pick_ttf_font(size: int, bold: bool = False) -> Any:
+    from PIL import ImageFont
+
+    candidates = (
+        [
+            r"C:\Windows\Fonts\segoeuib.ttf",
+            r"C:\Windows\Fonts\arialbd.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ]
+        if bold
+        else [
+            r"C:\Windows\Fonts\segoeui.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        ]
+    )
+    for path in candidates:
+        if Path(path).is_file():
+            try:
+                return ImageFont.truetype(path, size=size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def render_pass_receipt_png(row: dict[str, Any], pass_url: str = "") -> io.BytesIO:
+    """Render an executive sapphire & ice official pass/receipt card PNG for WhatsApp/download."""
+    import qrcode
+    from PIL import Image, ImageDraw
+
+    w, h = 1040, 580
+    img = Image.new("RGB", (w, h), "#f1f5fb")
+    draw = ImageDraw.Draw(img)
+
+    # Top Sapphire Executive Band with crisp accent border
+    draw.rectangle([(0, 0), (w, 178)], fill="#0d2563")
+    draw.rectangle([(0, 172), (w, 178)], fill="#2563eb")
+
+    f_badge = _pick_ttf_font(18, bold=True)
+    f_brand = _pick_ttf_font(38, bold=True)
+    f_sub = _pick_ttf_font(20, bold=False)
+    f_name = _pick_ttf_font(36, bold=True)
+    f_label = _pick_ttf_font(17, bold=True)
+    f_val = _pick_ttf_font(23, bold=True)
+    f_amt = _pick_ttf_font(34, bold=True)
+    f_foot = _pick_ttf_font(16, bold=False)
+
+    # Gold Pill Badge (auto-sized width)
+    slab_name = str(row.get("slab_name") or "UDAAN PASS")
+    badge_txt = f"{slab_name.upper()} · OFFICIAL PASS"
+    badge_w = int(draw.textlength(badge_txt, font=f_badge)) + 36
+    draw.rounded_rectangle([(44, 26), (max(240, 44 + badge_w), 62)], radius=18, fill="#1d4ed8", outline="#93c5fd", width=1)
+    draw.text((62, 34), badge_txt, fill="#fde68a", font=f_badge)
+
+    draw.text((44, 76), "UDAAN : HIGH FIVE", fill="#ffffff", font=f_brand)
+    draw.text((44, 126), "Jaisalmer Conference · Official Registration & Payment Receipt", fill="#c7d8ff", font=f_sub)
+
+    status = str(row.get("payment_status") or "Pending")
+    if status == "Paid":
+        pill_bg, pill_fg, status_txt = "#dcfce7", "#15803d", "PAYMENT VERIFIED"
+    elif status == "Rejected":
+        pill_bg, pill_fg, status_txt = "#fee2e2", "#b91c1c", "PAYMENT REJECTED"
+    else:
+        pill_bg, pill_fg, status_txt = "#fef3c7", "#b45309", "VERIFICATION PENDING"
+    st_w = int(draw.textlength(status_txt, font=f_badge)) + 40
+    draw.rounded_rectangle([(996 - st_w, 34), (996, 78)], radius=22, fill=pill_bg)
+    draw.text((996 - st_w + 20, 46), status_txt, fill=pill_fg, font=f_badge)
+
+    # White Card Surface
+    draw.rounded_rectangle([(40, 198), (1000, 540)], radius=22, fill="#ffffff", outline="#dbe5f2", width=2)
+
+    rid = int(row.get("id") or 1)
+    pass_code = f"UDAAN-{rid:04d}"
+    name_txt = str(row.get("name") or "Participant")[:32]
+    guests = max(1, int(row.get("guest_count") or 1))
+    amt_raw = row.get("amount")
+    amt_str = f"INR {int(amt_raw):,}" if amt_raw is not None else "TBD"
+    zone_txt = format_zone_label(row.get("zone"))
+    food_txt = format_food_label(row.get("food"))
+    if guests > 1 and row.get("partner_food"):
+        food_txt = f"{food_txt} + {format_food_label(row.get('partner_food'))}"
+    club_txt = str(row.get("home_club") or "—")[:26]
+    phone_txt = str(row.get("phone") or "Unclaimed / TBD")
+    utr_txt = str(row.get("ocr_reference") or row.get("payment_reference") or "—")
+
+    draw.text((70, 224), pass_code, fill="#2563eb", font=f_badge)
+    draw.text((70, 250), name_txt, fill="#0b1530", font=f_name)
+    if guests > 1:
+        partner_info = f" ({guests} Guests{(' · ' + row['partner_name']) if row.get('partner_name') else ''})"
+        draw.text((70, 294), partner_info[:44], fill="#475569", font=f_sub)
+
+    # Detail Grid Left Side
+    fields = [
+        ("SLAB & GUESTS", f"{slab_name} ({guests}x)"),
+        ("ZONE", zone_txt),
+        ("FOOD PREFERENCE", food_txt[:24]),
+        ("HOME CLUB", club_txt),
+        ("PHONE", phone_txt[:22]),
+        ("UTR / REFERENCE", utr_txt[:22]),
+    ]
+    start_y = 334
+    for idx, (lbl, val) in enumerate(fields):
+        col = idx % 2
+        r_idx = idx // 2
+        fx = 70 + col * 320
+        fy = start_y + r_idx * 60
+        draw.text((fx, fy), lbl, fill="#64748b", font=f_label)
+        draw.text((fx, fy + 22), val, fill="#0f172a", font=f_val)
+
+    # Right Payment & QR Panel
+    draw.rounded_rectangle([(726, 224), (972, 514)], radius=18, fill="#f8fbff", outline="#dbe5f2", width=2)
+    draw.text((748, 240), "AMOUNT", fill="#64748b", font=f_label)
+    draw.text((748, 264), amt_str, fill="#047857" if status == "Paid" else "#1d4ed8", font=f_amt)
+
+    qr_target = pass_url or f"UDAAN:{pass_code}:{name_txt}"
+    qr = qrcode.QRCode(box_size=5, border=2)
+    qr.add_data(qr_target)
+    qr.make(fit=True)
+    qr_img = qr.make_image(fill_color="#0b1e4a", back_color="#ffffff").convert("RGB").resize((172, 172))
+    img.paste(qr_img, (763, 314))
+    draw.text((776, 490), "SCAN PASS / ID", fill="#64748b", font=f_foot)
+
+    draw.text((44, 548), "Generated by UDAAN HUB · Official Event Management Command Center", fill="#64748b", font=f_foot)
+
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    out.seek(0)
+    return out
+
+
+def batch_run_payment_ocr(limit: int = 25) -> dict[str, Any]:
+    """Run OCR across unscanned registrations; uses server Tesseract or queues browser OCR tasks."""
+    with db_conn() as con:
+        pending_rows = con.execute(
+            """
+            SELECT r.*, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+              AND (r.payment_file IS NOT NULL OR (r.payment_file_url IS NOT NULL AND r.payment_file_url != ''))
+              AND (r.ocr_status IS NULL OR r.ocr_status = '' OR r.ocr_status = 'Not run')
+            ORDER BY r.id DESC
+            LIMIT ?
+            """,
+            (max(1, min(100, limit)),),
+        ).fetchall()
+
+    tesseract_cmd = _find_tesseract_cmd()
+    processed = 0
+    ok_count = 0
+    issue_count = 0
+    browser_tasks: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    for row in pending_rows:
+        rid = int(row["id"])
+        if tesseract_cmd:
+            try:
+                res = run_payment_ocr(rid)
+                processed += 1
+                if res.get("ok"):
+                    ok_count += 1
+                else:
+                    issue_count += 1
+            except Exception as exc:
+                issue_count += 1
+                errors.append(f"UDAAN-{rid:04d}: {exc}")
+            continue
+
+        filename = row["payment_file"]
+        if not filename and row["payment_file_url"]:
+            try:
+                filename = fetch_drive_proof(rid)
+            except Exception as exc:
+                errors.append(f"{row['name']}: {exc}")
+                continue
+        if filename and not str(filename).lower().endswith(".pdf"):
+            browser_tasks.append(
+                {
+                    "id": rid,
+                    "name": row["name"],
+                    "image_url": f"/uploads/{filename}",
+                    "post_ocr_url": f"/registrations/{rid}/ocr",
+                }
+            )
+
+    if tesseract_cmd:
+        return {
+            "ok": True,
+            "mode": "server",
+            "processed": processed,
+            "matched": ok_count,
+            "issues": issue_count,
+            "errors": errors[:5],
+            "message": f"Batch OCR finished: {processed} scanned ({ok_count} clean, {issue_count} flagged).",
+        }
+    return {
+        "ok": True,
+        "mode": "browser",
+        "tasks": browser_tasks,
+        "errors": errors[:5],
+        "message": (
+            f"Queued {len(browser_tasks)} image proof(s) for instant browser OCR."
+            if browser_tasks
+            else "No unscanned image proofs ready for OCR."
+        ),
+    }
+
+
+def reconcile_bank_statement_csv(csv_text: str) -> dict[str, Any]:
+    """Match uploaded Indian bank/UPI CSV credits (UTR + INR) against registrations."""
+    text = (csv_text or "").lstrip("\ufeff").strip()
+    if not text:
+        raise ValueError("Please upload or paste a bank statement CSV/TSV.")
+
+    first_lines = [ln for ln in text.splitlines() if ln.strip()]
+    sample = "\n".join(first_lines[:10])
+    delimiter = "\t" if ("\t" in sample and sample.count("\t") >= sample.count(",")) else ","
+    raw_rows = [r for r in csv.reader(io.StringIO(text), delimiter=delimiter) if any(str(c).strip() for c in r)]
+    if not raw_rows:
+        raise ValueError("No readable rows found in the uploaded bank statement.")
+
+    # Locate optional table header row (bank exports often begin with 3-8 account metadata lines).
+    header_idx = -1
+    for idx, r in enumerate(raw_rows[:25]):
+        joined = " ".join(str(c or "").strip().lower() for c in r)
+        if any(k in joined for k in ("credit", "deposit", "narration", "description", "particulars", "utr", "ref")):
+            if len([c for c in r if str(c).strip()]) >= 3:
+                header_idx = idx
+                break
+
+    headers = [str(c or "").strip() for c in raw_rows[header_idx]] if header_idx >= 0 else []
+    data_rows = raw_rows[header_idx + 1 :] if header_idx >= 0 else raw_rows
+
+    credits: list[dict[str, Any]] = []
+    seen_utr_amt: set[tuple[str, int]] = set()
+    for row in data_rows:
+        joined_row = " | ".join(str(c or "").strip() for c in row if str(c or "").strip())
+        if not joined_row:
+            continue
+
+        credit_amt: int | None = None
+        if headers:
+            cr_raw = pick_cell(headers, row, "credit", "deposit", "cr amount", "deposit amt", "credited")
+            dr_raw = pick_cell(headers, row, "debit", "withdrawal", "dr amount", "withdrawal amt")
+            type_raw = pick_cell(headers, row, "cr/dr", "dr/cr", "type", "txn type").lower()
+            amt_raw = pick_cell(headers, row, "amount", "txn amount", "transaction amount")
+            if cr_raw:
+                credit_amt = _parse_amount_cell(cr_raw, None)
+            elif dr_raw and _parse_amount_cell(dr_raw, 0):
+                continue
+            elif type_raw in {"dr", "debit", "d"}:
+                continue
+            elif amt_raw:
+                credit_amt = _parse_amount_cell(amt_raw, None)
+            utr_cell = pick_cell(headers, row, "utr", "ref no", "chq./ref.no.", "reference", "transaction id", "txn id")
+            narr_cell = pick_cell(headers, row, "narration", "description", "particulars", "remarks", "details") or joined_row
+            date_cell = pick_cell(headers, row, "txn date", "value date", "date", "posted")
+        else:
+            utr_cell = ""
+            narr_cell = joined_row
+            date_cell = row[0].strip() if row else ""
+            # Heuristic: scan numeric cells for plausible INR amounts if no header
+            for cell in reversed(row):
+                parsed = _parse_amount_cell(cell, None)
+                if parsed and 500 <= parsed <= 500000:
+                    credit_amt = parsed
+                    break
+
+        utr_match = re.search(r"\b(\d{12})\b", f"{utr_cell} {narr_cell}")
+        utr = utr_match.group(1) if utr_match else ""
+        if not credit_amt or credit_amt <= 0:
+            # Try scanning row cells for explicit rupee-sized amounts if header had sparse cols
+            for cell in row:
+                parsed = _parse_amount_cell(cell, None)
+                if parsed and 500 <= parsed <= 500000 and str(parsed) != utr:
+                    credit_amt = parsed
+                    break
+        if not credit_amt or credit_amt <= 0 or not utr:
+            continue
+        if (utr, credit_amt) in seen_utr_amt:
+            continue
+        seen_utr_amt.add((utr, credit_amt))
+        credits.append({"utr": utr, "amount": credit_amt, "date": date_cell, "narration": narr_cell[:140]})
+
+    with db_conn() as con:
+        regs = con.execute(
+            """
+            SELECT r.*, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY r.id DESC
+            """
+        ).fetchall()
+        slabs = con.execute("SELECT id, name, price FROM slabs ORDER BY id").fetchall()
+
+    price_to_slab = {int(s["price"]): {"id": int(s["id"]), "name": s["name"]} for s in slabs if s["price"]}
+    utr_index: dict[str, list[dict[str, Any]]] = {}
+    for r in regs:
+        d = dict(r)
+        found_utrs: set[str] = set()
+        for fld in (d.get("ocr_reference"), d.get("payment_reference"), d.get("notes")):
+            for m in re.findall(r"\b(\d{12})\b", str(fld or "")):
+                found_utrs.add(m)
+        for u in found_utrs:
+            utr_index.setdefault(u, []).append(d)
+
+    exact_matches: list[dict[str, Any]] = []
+    amount_mismatches: list[dict[str, Any]] = []
+    already_paid: list[dict[str, Any]] = []
+    unmatched_credits: list[dict[str, Any]] = []
+    matched_reg_ids: set[int] = set()
+
+    for cr in credits:
+        hits = utr_index.get(cr["utr"], [])
+        if not hits:
+            slab_hint = price_to_slab.get(cr["amount"])
+            unmatched_credits.append({**cr, "suggested_slab": slab_hint})
+            continue
+        for reg in hits:
+            rid = int(reg["id"])
+            if rid in matched_reg_ids:
+                continue
+            matched_reg_ids.add(rid)
+            entry = {**cr, "reg": reg}
+            if reg["payment_status"] == "Paid":
+                already_paid.append(entry)
+            elif reg.get("amount") is None or int(reg["amount"]) == int(cr["amount"]):
+                exact_matches.append(entry)
+            else:
+                amount_mismatches.append(entry)
+
+    return {
+        "total_credits": len(credits),
+        "exact_matches": exact_matches,
+        "amount_mismatches": amount_mismatches,
+        "already_paid": already_paid,
+        "unmatched_credits": unmatched_credits,
+    }
+
+
 _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
-    ("users", ["id", "username", "password_hash"]),
+    ("users", ["id", "username", "password_hash", "role"]),
     ("slabs", ["id", "name", "price", "is_open", "email_badge", "email_subject", "email_body"]),
     (
         "registrations",
@@ -1240,7 +1603,8 @@ _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
             "transport", "checked_in", "checked_in_at", "qr_token", "created_at",
             "home_club", "zone", "food", "payment_method", "source_key",
             "payment_file_url", "id_file_url", "email_sent_at", "ocr_amount",
-            "ocr_reference", "ocr_status", "review_note",
+            "ocr_reference", "ocr_status", "review_note", "guest_count",
+            "partner_name", "partner_food",
         ],
     ),
     ("announcements", ["id", "title", "body", "created_at"]),
@@ -1251,6 +1615,7 @@ _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
             "payment_method", "expense_date", "notes", "receipt_file", "created_at",
         ],
     ),
+    ("audit_logs", ["id", "actor", "action", "target", "details", "created_at"]),
     ("deleted_sources", ["key"]),
     ("app_settings", ["key", "value"]),
 ]
@@ -1349,7 +1714,7 @@ def restore_backup_zip_file(zip_file: Any) -> None:
                 with db_conn() as dst:
                     for del_table in (
                         "registrations", "slabs", "users",
-                        "announcements", "expenses", "deleted_sources", "app_settings", "uploaded_files",
+                        "announcements", "expenses", "audit_logs", "deleted_sources", "app_settings", "uploaded_files",
                     ):
                         dst.execute(f"DELETE FROM {del_table}")
 
@@ -1381,7 +1746,7 @@ def restore_backup_zip_file(zip_file: Any) -> None:
                                 (fr["filename"], fr["content_type"], bytes(fr["data"]), fr["created_at"]),
                             )
 
-                    for seq_table in ("users", "slabs", "registrations", "announcements", "expenses"):
+                    for seq_table in ("users", "slabs", "registrations", "announcements", "expenses", "audit_logs"):
                         dst.execute(
                             f"SELECT setval(pg_get_serial_sequence('{seq_table}', 'id'), "
                             f"COALESCE((SELECT MAX(id) FROM {seq_table}), 1), "
@@ -1517,6 +1882,9 @@ def import_registrations_csv(
             utr = pick_cell(headers, values, "utr", "reference", "transaction id", "ref")
             payment_url = pick_cell(headers, values, "payment screenshot", "payment proof")
             id_url = pick_cell(headers, values, "id proof", "identity proof")
+            partner_name = pick_cell(headers, values, "partner name", "companion name", "guest 2")
+            partner_food = pick_cell(headers, values, "partner food", "guest 2 food", "second food")
+            guest_count = 2 if "couple" in str(chosen_slab["name"]).lower() else 1
             created_at = pick_cell(headers, values, "timestamp", "created at", "date") or datetime.now().isoformat(timespec="seconds")
 
             con.execute(
@@ -1525,8 +1893,8 @@ def import_registrations_csv(
                     name, email, phone, slab_id, amount, payment_status,
                     payment_file_url, id_file_url, home_club, zone, food,
                     payment_method, room, transport, notes, ocr_reference,
-                    source_key, qr_token, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    source_key, qr_token, created_at, guest_count, partner_name, partner_food
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     name,
@@ -1548,6 +1916,9 @@ def import_registrations_csv(
                     f"csv:{slab_id}:{norm_phone or secrets.token_hex(4)}:{secrets.token_hex(4)}",
                     secrets.token_urlsafe(20),
                     created_at,
+                    guest_count,
+                    partner_name or None,
+                    partner_food or None,
                 ),
             )
             if norm_phone:

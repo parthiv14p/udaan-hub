@@ -33,7 +33,7 @@
     <div class="kpi-body">
       <div class="kpi-value tnum">{{ total }}</div>
       <div class="kpi-label">Registrations</div>
-      <div class="kpi-delta good tnum">{{ paid }} paid · {{ pending }} pending</div>
+      <div class="kpi-delta good tnum">{{ paid }} paid · {{ pending }} pending{% if headcount and headcount > total %} · {{ headcount }} guests{% endif %}</div>
     </div>
   </a>
 
@@ -186,7 +186,7 @@
                     </div>
                   </div>
                 </td>
-                <td>{{ r.slab_name }}</td>
+                <td>{{ r.slab_name }}{% if r.guest_count and r.guest_count > 1 %} <span class="pill neutral" style="padding:1px 6px;font-size:10.5px">{{ r.guest_count }}x</span>{% endif %}</td>
                 <td>{{ r.zone|zone_label }}</td>
                 <td>{{ r.food|food_label }}</td>
                 <td><span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span></td>

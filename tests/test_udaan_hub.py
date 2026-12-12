@@ -981,6 +981,175 @@ class UdaanHubTestCase(unittest.TestCase):
             rows = con.execute("SELECT title FROM expenses").fetchall()
         self.assertEqual([r["title"] for r in rows], ["Main Ballroom Hall"])
 
+    def test_one_of_one_upgrades_suite(self) -> None:
+        csrf = self._login()
+
+        # 1. Close OG Gang, then add Unclaimed Rs. 6255 Paid entry with no name or phone
+        with db_mod.db_conn() as con:
+            con.execute("UPDATE slabs SET is_open = 0 WHERE id = 1")
+            con.execute("UPDATE slabs SET price = 12000 WHERE id = 4")
+
+        unclaimed_res = self.client.post(
+            "/registrations/new",
+            data={
+                "_csrf": csrf,
+                "is_unclaimed": "on",
+                "allow_closed": "on",
+                "name": "",
+                "phone": "",
+                "slab_id": "1",
+                "amount": "6255",
+                "payment_status": "Paid",
+                "payment_method": "UPI",
+                "ocr_reference": "671009998877",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(unclaimed_res.status_code, 200)
+        unclaimed_html = unclaimed_res.get_data(as_text=True)
+        self.assertIn("Unclaimed Payment", unclaimed_html)
+        self.assertIn("₹6,255", unclaimed_html)
+
+        # 2. Couple slab creates 2 guests with dual food preference (Regular + Jain)
+        couple_res = self.client.post(
+            "/registrations/new",
+            data={
+                "_csrf": csrf,
+                "name": "Kabir Couple",
+                "phone": "9811122233",
+                "email": "kabir@example.com",
+                "slab_id": "4",
+                "zone": "Zone 1",
+                "food": "Regular",
+                "partner_name": "Meera Partner",
+                "partner_food": "Jain",
+                "payment_status": "Paid",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(couple_res.status_code, 200)
+        self.assertIn("2 Guests", couple_res.get_data(as_text=True))
+
+        dash_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("3 guests", dash_html)
+
+        # Filtered CSV export includes Couple Jain attendee and excludes Unclaimed (not Jain)
+        f_csv = self.client.get("/reports.csv?food=Jain&status=Paid")
+        self.assertEqual(f_csv.status_code, 200)
+        f_txt = f_csv.get_data(as_text=True)
+        self.assertIn("Kabir Couple", f_txt)
+        self.assertNotIn("Unclaimed Payment", f_txt)
+        f_csv.close()
+
+        # 3. Official Pass Receipt PNG renders cleanly
+        with db_mod.db_conn() as con:
+            kid = con.execute("SELECT id FROM registrations WHERE name = 'Kabir Couple'").fetchone()["id"]
+            # Insert a Pending entry matching Bank statement UTR & another with local proof for Batch OCR
+            pid = con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, ocr_reference, qr_token, created_at)
+                VALUES ('Bank Match Guest', 'bm@example.com', '9822233344', 2, 6555, 'Pending', '556677889900', 'qr-bm-1', '2026-12-12T04:00:00')
+                RETURNING id
+                """
+            ).fetchone()["id"]
+            fake_png = svc_mod.save_upload_bytes(
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+                b"\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82",
+                "png",
+                "image/png",
+            )
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, payment_file, qr_token, created_at)
+                VALUES ('Batch OCR Guest', 'bo@example.com', '9833344455', 2, 6555, 'Pending', ?, 'qr-bo-1', '2026-12-12T04:05:00')
+                """,
+                (fake_png,),
+            )
+
+        png_res = self.client.get(f"/registrations/{kid}/receipt.png")
+        self.assertEqual(png_res.status_code, 200)
+        self.assertTrue(png_res.data.startswith(b"\x89PNG"))
+        png_res.close()
+
+        # 4. Bank Statement CSV Matcher matches exact UTR + flags unclaimed bank credit
+        bank_csv = (
+            "Date,Narration,UTR,Credit,Debit\n"
+            "12-12-2026,UPI/556677889900/Bank Match,556677889900,6555,\n"
+            "12-12-2026,UPI/112233445566/Mystery Sender,112233445566,6255,\n"
+            "12-12-2026,NEFT/Vendor Charge,998877661122,,2000\n"
+        )
+        rec_res = self.client.post("/payments/reconcile", data={"_csrf": csrf, "csv_text": bank_csv})
+        self.assertEqual(rec_res.status_code, 200)
+        rec_html = rec_res.get_data(as_text=True)
+        self.assertIn("Bank Match Guest", rec_html)
+        self.assertIn("Mystery Sender", rec_html)
+        self.assertIn("Create Unclaimed", rec_html)
+
+        # 5. Batch OCR & Missing Confirmation Emails queue
+        batch_res = self.client.post(
+            "/payments/batch-ocr",
+            data={"_csrf": csrf},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(batch_res.status_code, 200)
+        self.assertTrue(batch_res.get_json()["ok"])
+
+        svc_mod.set_setting("google_source_slab_1_url", "https://script.google.com/macros/s/fake/exec")
+        svc_mod.set_setting("google_source_slab_1_token", "tok1")
+        with patch("udaan_hub.services.requests.post") as mock_post:
+            class _OkMail:
+                def raise_for_status(self): pass
+                def json(self): return {"ok": True}
+            mock_post.return_value = _OkMail()
+            miss_res = self.client.post(
+                "/payments/send-missing-emails",
+                data={"_csrf": csrf},
+                headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+            )
+            self.assertEqual(miss_res.status_code, 200)
+            self.assertGreaterEqual(miss_res.get_json()["sent"], 1)
+
+        # 6. Expense Budgets & Audit Trail + Viewer Role Permission Enforcement
+        b_res = self.client.post(
+            "/expenses/budgets",
+            data={"_csrf": csrf, "budget_0": "50000"},
+            follow_redirects=True,
+        )
+        self.assertEqual(b_res.status_code, 200)
+        self.assertIn("₹50,000", b_res.get_data(as_text=True))
+
+        team_res = self.client.post(
+            "/account",
+            data={"_csrf": csrf, "form_kind": "team_create", "team_username": "zonelead", "team_password": "Viewer@123", "team_role": "viewer"},
+            follow_redirects=True,
+        )
+        self.assertEqual(team_res.status_code, 200)
+        self.assertIn("zonelead", team_res.get_data(as_text=True))
+
+        act_html = self.client.get("/activity").get_data(as_text=True)
+        self.assertIn("Added team member", act_html)
+        self.assertIn("Bank statement reconciliation", act_html)
+
+        # Switch session to Viewer and verify read succeeds while mutations return 403
+        self.client.get("/logout")
+        v_csrf = self._get_csrf(self.client.get("/login").get_data(as_text=True))
+        v_login = self.client.post(
+            "/login",
+            data={"_csrf": v_csrf, "username": "zonelead", "password": "Viewer@123"},
+            follow_redirects=True,
+        )
+        self.assertEqual(v_login.status_code, 200)
+        v_token = self._get_csrf(v_login.get_data(as_text=True))
+        self.assertEqual(self.client.get("/registrations").status_code, 200)
+        forbidden = self.client.post(
+            f"/registrations/{pid}/payment/approve",
+            data={"_csrf": v_token},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(forbidden.status_code, 403)
+        del_forbidden = self.client.post(f"/registrations/{kid}/delete", data={"_csrf": v_token})
+        self.assertEqual(del_forbidden.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

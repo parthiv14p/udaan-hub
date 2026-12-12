@@ -1,9 +1,26 @@
 {% extends "base.html" %}
 {% block title %}Payment Review — UDAAN HUB{% endblock %}
 {% block heading %}Payment review{% endblock %}
+{% block subheading %}OCR screening, bank CSV reconciliation, duplicate protection, and confirmation emails{% endblock %}
+{% block header_actions %}
+  <div class="actions-row">
+    <a class="hero-cta-ghost" href="{{ url_for('main.reconcile_payments') }}">Bank CSV Match</a>
+    {% if unscanned_count > 0 %}
+      <button type="button" class="hero-cta-white" data-batch-ocr data-url="{{ url_for('main.batch_payment_ocr') }}">
+        Auto-Scan {{ unscanned_count }} Proof{{ '' if unscanned_count == 1 else 's' }}
+      </button>
+    {% endif %}
+  </div>
+{% endblock %}
 {% block content %}
-<div class="notice-banner">
+<div class="notice-banner" style="justify-content:space-between">
   <div><strong>Verify funds in your bank/UPI app before approving.</strong> Screenshots and OCR readings are advisory only and never auto-approve payments.</div>
+  {% if missing_emails_count > 0 %}
+    <form method="post" action="{{ url_for('main.send_missing_emails') }}" data-ajax data-confirm="Send confirmation emails to {{ missing_emails_count }} Paid participant(s) who have not received theirs yet?">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn small primary" style="white-space:nowrap">Send {{ missing_emails_count }} Missing Email{{ '' if missing_emails_count == 1 else 's' }}</button>
+    </form>
+  {% endif %}
 </div>
 
 <div class="chips" data-chips>
@@ -51,11 +68,12 @@
             <h3 class="card-title" style="font-size:18px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
               <span>{{ r.name }}</span>
               <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
+              {% if not r.phone %}<span class="pill warning">Unclaimed</span>{% endif %}
               {% if r.dup_phone %}<span class="pill danger" title="Duplicate phone detected across registrations">Dup Phone</span>{% endif %}
               {% if r.dup_utr %}<span class="pill danger" title="Duplicate UTR reference detected across registrations">Dup UTR</span>{% endif %}
             </h3>
             <p class="card-subtitle mono">
-              UDAAN-{{ '%04d'|format(r.id) }} · {{ r.slab_name }} · {{ r.phone }}{% if r.email %} · {{ r.email }}{% endif %}
+              UDAAN-{{ '%04d'|format(r.id) }} · {{ r.slab_name }} · {{ r.phone or 'No phone' }}{% if r.email %} · {{ r.email }}{% endif %}
             </p>
           </div>
           <div class="actions-row">
@@ -138,7 +156,14 @@
         {% endif %}
 
         <div class="actions-row" style="margin-top:14px">
-          <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
+          <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image">Pass Card</button>
+          {% if r.phone %}
+            {% if r.payment_status == 'Paid' %}
+              <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE ' ~ r.slab_name ~ ' payment (' ~ (r.amount|inr) ~ ') is CONFIRMED! Pass ID: UDAAN-' ~ '%04d'|format(r.id) ~ ' · Zone: ' ~ (r.zone|zone_label) ~ ' · Food: ' ~ (r.food|food_label) ~ '. See you in Jaisalmer!')|urlencode }}">WhatsApp Confirmed</a>
+            {% else %}
+              <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
+            {% endif %}
+          {% endif %}
           {% if r.id_file %}
             <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.id_file) }}" data-preview-title="{{ r.name }} — ID Proof" data-preview-kind="{{ 'pdf' if r.id_file.endswith('.pdf') else 'image' }}">View ID proof</button>
           {% elif r.id_file_url %}

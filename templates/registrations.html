@@ -15,6 +15,9 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
       Import CSV
     </a>
+    <a class="hero-cta-ghost" href="{{ url_for('main.registration_form', unclaimed=1) }}">
+      Unclaimed Entry
+    </a>
     <a class="hero-cta-white" href="{{ url_for('main.registration_form') }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       Add registration
@@ -57,6 +60,7 @@
     {% if zone_filter or food_filter or slab_filter %}
       <a class="btn small ghost" href="{{ url_for('main.registrations', q=q, group=group_by) }}">Clear filters</a>
     {% endif %}
+    <a class="btn small" data-export-filtered-csv href="{{ url_for('main.reports_csv', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}">Export Filtered CSV</a>
   </div>
 </div>
 
@@ -110,6 +114,8 @@
                     <strong>{{ r.name }}</strong>
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:2px">
                       <span class="sub-text mono" style="margin:0">UDAAN-{{ '%04d'|format(r.id) }}</span>
+                      {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
+                      {% if not r.phone %}<span class="pill warning" title="No contact info recorded yet">Unclaimed</span>{% endif %}
                       {% if r.dup_phone %}<span class="pill danger" title="Another registration uses this phone number">Dup Phone</span>{% endif %}
                       {% if r.dup_utr %}<span class="pill danger" title="Another registration shares this UTR reference">Dup UTR</span>{% endif %}
                     </div>
@@ -117,12 +123,14 @@
                 </div>
               </td>
               <td>
-                <span class="tnum">{{ r.phone }}</span>
+                <span class="tnum">{{ r.phone or 'No phone' }}</span>
                 <span class="sub-text">{{ r.email or 'No email' }}</span>
               </td>
               <td>
                 <span><strong>{{ r.slab_name }}</strong> · {{ r.zone_label }}</span>
-                <span class="sub-text">{{ r.food_label }}{% if r.home_club %} · {{ r.home_club }}{% endif %}</span>
+                <span class="sub-text">
+                  {{ r.food_label }}{% if r.partner_food %} + {{ r.partner_food }}{% endif %}{% if r.home_club %} · {{ r.home_club }}{% endif %}
+                </span>
               </td>
               <td class="tnum"><strong>{{ r.amount|inr }}</strong></td>
               <td><span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span></td>
@@ -138,16 +146,21 @@
                   {% elif r.id_file_url %}
                     <a class="btn small" href="{{ r.id_file_url }}" target="_blank" rel="noopener">Drive ID ↗</a>
                   {% endif %}
+                  <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image">Pass Card</button>
                 </div>
               </td>
               <td>
                 <div class="actions-row">
                   <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
-                  <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
-                  <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Delete {{ r.name }}'s registration?">
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <button class="btn small danger">Delete</button>
-                  </form>
+                  {% if r.phone %}
+                    <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
+                  {% endif %}
+                  {% if current_role == 'admin' %}
+                    <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Delete {{ r.name }}'s registration?">
+                      <input type="hidden" name="_csrf" value="{{ csrf }}">
+                      <button class="btn small danger">Delete</button>
+                    </form>
+                  {% endif %}
                 </div>
               </td>
             </tr>
@@ -169,9 +182,11 @@
             <input type="checkbox" value="{{ r.id }}" data-bulk-check aria-label="Select {{ r.name }}" style="margin-top:3px">
             <div style="min-width:0">
               <strong style="font-size:15px">{{ r.name }}</strong>
-              <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.phone }}</span>
-              {% if r.dup_phone or r.dup_utr %}
+              <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.phone or 'Unclaimed' }}</span>
+              {% if not r.phone or r.dup_phone or r.dup_utr or (r.guest_count and r.guest_count > 1) %}
                 <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">
+                  {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
+                  {% if not r.phone %}<span class="pill warning">Unclaimed</span>{% endif %}
                   {% if r.dup_phone %}<span class="pill danger">Dup Phone</span>{% endif %}
                   {% if r.dup_utr %}<span class="pill danger">Dup UTR</span>{% endif %}
                 </div>
@@ -184,16 +199,19 @@
           <div><small>Slab</small><strong>{{ r.slab_name }}</strong></div>
           <div><small>Amount</small><strong class="tnum">{{ r.amount|inr }}</strong></div>
           <div><small>Zone</small><strong>{{ r.zone_label }}</strong></div>
-          <div><small>Food</small><strong>{{ r.food_label }}</strong></div>
+          <div><small>Food</small><strong>{{ r.food_label }}{% if r.partner_food %} + {{ r.partner_food }}{% endif %}</strong></div>
         </div>
         <div class="actions-row">
           <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
+          <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image">Pass Card</button>
           {% if r.payment_file %}
             <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay proof</button>
           {% elif r.payment_file_url %}
             <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Drive Pay ↗</a>
           {% endif %}
-          <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
+          {% if r.phone %}
+            <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
+          {% endif %}
         </div>
       </article>
     {% else %}

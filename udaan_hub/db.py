@@ -176,7 +176,8 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY,
             username TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'admin'
         );
         CREATE TABLE IF NOT EXISTS slabs (
             id INTEGER PRIMARY KEY,
@@ -217,6 +218,9 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             ocr_reference TEXT,
             ocr_status TEXT,
             review_note TEXT,
+            guest_count INTEGER NOT NULL DEFAULT 1,
+            partner_name TEXT,
+            partner_food TEXT,
             FOREIGN KEY(slab_id) REFERENCES slabs(id)
         );
         CREATE TABLE IF NOT EXISTS announcements (
@@ -245,6 +249,14 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             receipt_file TEXT,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            actor TEXT NOT NULL DEFAULT 'admin',
+            action TEXT NOT NULL,
+            target TEXT NOT NULL DEFAULT '',
+            details TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS uploaded_files (
             filename TEXT PRIMARY KEY,
             content_type TEXT NOT NULL,
@@ -271,10 +283,19 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
         ("ocr_status", "TEXT"),
         ("review_note", "TEXT"),
         ("checked_in_at", "TEXT"),
+        ("guest_count", "INTEGER NOT NULL DEFAULT 1"),
+        ("partner_name", "TEXT"),
+        ("partner_food", "TEXT"),
     ]
     for col, definition in migrations:
         if col not in existing_cols:
             con.execute(f"ALTER TABLE registrations ADD COLUMN {col} {definition}")
+
+    existing_user_cols = {
+        row["name"] for row in con.execute("PRAGMA table_info(users)").fetchall()
+    }
+    if "role" not in existing_user_cols:
+        con.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'")
 
     existing_slab_cols = {
         row["name"] for row in con.execute("PRAGMA table_info(slabs)").fetchall()
@@ -298,7 +319,8 @@ def _init_postgres_schema(con: _PgConn) -> None:
         CREATE TABLE IF NOT EXISTS users (
             id SERIAL PRIMARY KEY,
             username TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'admin'
         )
         """,
         """
@@ -342,7 +364,10 @@ def _init_postgres_schema(con: _PgConn) -> None:
             ocr_amount INTEGER,
             ocr_reference TEXT,
             ocr_status TEXT,
-            review_note TEXT
+            review_note TEXT,
+            guest_count INTEGER NOT NULL DEFAULT 1,
+            partner_name TEXT,
+            partner_food TEXT
         )
         """,
         """
@@ -380,6 +405,16 @@ def _init_postgres_schema(con: _PgConn) -> None:
         )
         """,
         """
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id SERIAL PRIMARY KEY,
+            actor TEXT NOT NULL DEFAULT 'admin',
+            action TEXT NOT NULL,
+            target TEXT NOT NULL DEFAULT '',
+            details TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS uploaded_files (
             filename TEXT PRIMARY KEY,
             content_type TEXT NOT NULL,
@@ -390,6 +425,10 @@ def _init_postgres_schema(con: _PgConn) -> None:
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_badge TEXT",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_subject TEXT",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_body TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'admin'",
+        "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS guest_count INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS partner_name TEXT",
+        "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS partner_food TEXT",
         "CREATE INDEX IF NOT EXISTS idx_reg_payment_status ON registrations(payment_status)",
         "CREATE INDEX IF NOT EXISTS idx_reg_checked_in ON registrations(checked_in)",
     ]
@@ -437,7 +476,7 @@ def init_db() -> None:
             username = os.environ.get("UDAAN_ADMIN_USER", "admin")
             password = os.environ.get("UDAAN_ADMIN_PASSWORD", "Udaan@123")
             con.execute(
-                "INSERT INTO users(username, password_hash) VALUES(?, ?)",
+                "INSERT INTO users(username, password_hash, role) VALUES(?, ?, 'admin')",
                 (username, generate_password_hash(password)),
             )
 
@@ -508,3 +547,31 @@ def delete_setting(key: str) -> None:
     with db_conn() as con:
         con.execute("DELETE FROM app_settings WHERE key = ?", (key,))
     invalidate_settings_cache()
+
+
+def record_audit(
+    actor: str,
+    action: str,
+    target: str = "",
+    details: str = "",
+    con: Any = None,
+) -> None:
+    """Persist an audit trail event cleanly, reusing an open connection when provided."""
+    try:
+        from datetime import datetime
+
+        params = (
+            (actor or "system")[:80],
+            (action or "event")[:120],
+            (target or "")[:160],
+            (details or "")[:500],
+            datetime.now().isoformat(timespec="seconds"),
+        )
+        sql = "INSERT INTO audit_logs (actor, action, target, details, created_at) VALUES (?, ?, ?, ?, ?)"
+        if con is not None:
+            con.execute(sql, params)
+            return
+        with db_conn() as own_con:
+            own_con.execute(sql, params)
+    except Exception:
+        pass

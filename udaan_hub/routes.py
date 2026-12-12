@@ -36,9 +36,10 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 from .config import SLAB_SOURCES, STATIC_DIR, UPLOAD_DIR, get_server_host_port
-from .db import db_conn, delete_setting, get_setting, init_db, set_setting
+from .db import db_conn, delete_setting, get_setting, init_db, record_audit, set_setting
 from .realtime import broker, publish_event
 from .services import (
+    batch_run_payment_ocr,
     build_confirmation_email,
     build_group_breakdowns,
     export_backup_zip_bytes,
@@ -51,6 +52,8 @@ from .services import (
     import_registrations_csv,
     legacy_connection_info,
     normalize_phone_digits,
+    reconcile_bank_statement_csv,
+    render_pass_receipt_png,
     restore_backup_zip_file,
     run_payment_ocr,
     save_upload,
@@ -73,6 +76,30 @@ EXPENSE_CATEGORIES = (
     "Marketing & Media",
     "Miscellaneous",
 )
+
+ROLE_LABELS = {
+    "admin": "Admin (Full Access)",
+    "finance": "Finance & Payments",
+    "viewer": "Viewer (Zone / Catering Lead)",
+}
+
+
+def _actor_name() -> str:
+    return str(session.get("username") or "admin")
+
+
+def _load_expense_budgets() -> dict[str, int]:
+    try:
+        raw = json.loads(get_setting("expense_budgets", "{}") or "{}")
+        if isinstance(raw, dict):
+            return {
+                str(k): max(0, int(v))
+                for k, v in raw.items()
+                if str(k) in EXPENSE_CATEGORIES and str(v).isdigit() and int(v) > 0
+            }
+    except Exception:
+        pass
+    return {}
 
 
 def _attach_duplicate_flags(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -117,6 +144,23 @@ def login_required(fn):
         return fn(*args, **kwargs)
 
     return wrapper
+
+
+def role_required(*allowed_roles: str):
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            role = str(session.get("role") or "admin")
+            if role not in allowed_roles:
+                msg = "You do not have permission for this action."
+                if _is_json_request():
+                    return jsonify({"ok": False, "error": msg}), 403
+                return render_template("error.html", code=403, message=msg), 403
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
 
 
 @bp.before_app_request
@@ -166,6 +210,8 @@ def inject_globals():
         "csrf": csrf_token(),
         "now": datetime.now().strftime("%d %b %Y, %I:%M %p"),
         "badges": badges,
+        "current_user": session.get("username", "admin"),
+        "current_role": session.get("role", "admin"),
         "last_sync_at": get_setting("last_sync_at", ""),
         "last_sync_status": get_setting("last_sync_status", ""),
         "last_sync_message": get_setting("last_sync_message", ""),
@@ -250,7 +296,9 @@ def login():
             session.permanent = True
             session["user_id"] = user["id"]
             session["username"] = user["username"]
+            session["role"] = (user["role"] if "role" in user.keys() and user["role"] else "admin")
             session["csrf"] = secrets.token_urlsafe(24)
+            record_audit(user["username"], "Signed in", details=f"Role: {session['role']}")
             nxt = request.args.get("next", "")
             safe = nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt
             return redirect(nxt if safe else url_for("main.dashboard"))
@@ -270,12 +318,14 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
             """
             SELECT
                 COUNT(*) AS total,
+                COALESCE(SUM(COALESCE(guest_count, 1)), 0) AS headcount,
                 COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN 1 ELSE 0 END), 0) AS paid,
                 COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
                 COALESCE(SUM(CASE WHEN payment_status = 'Rejected' THEN 1 ELSE 0 END), 0) AS rejected,
                 COALESCE(SUM(CASE WHEN checked_in = 1 THEN 1 ELSE 0 END), 0) AS checked_in,
                 COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS revenue,
-                COALESCE(SUM(CASE WHEN payment_status != 'Rejected' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS expected_revenue
+                COALESCE(SUM(CASE WHEN payment_status != 'Rejected' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS expected_revenue,
+                COALESCE(SUM(CASE WHEN payment_status = 'Paid' AND (email_sent_at IS NULL OR email_sent_at = '') AND TRIM(COALESCE(email, '')) != '' THEN 1 ELSE 0 END), 0) AS missing_emails
             FROM registrations
             """
         ).fetchone()
@@ -306,7 +356,7 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
             """
         ).fetchall()
         all_for_groups = con.execute(
-            "SELECT zone, food, payment_status, checked_in FROM registrations"
+            "SELECT zone, food, payment_status, checked_in, guest_count, partner_food FROM registrations"
         ).fetchall()
         notices = con.execute(
             "SELECT * FROM announcements ORDER BY id DESC LIMIT 4"
@@ -354,10 +404,12 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
 
     return {
         "total": int(counts["total"] or 0),
+        "headcount": int(counts["headcount"] or counts["total"] or 0),
         "paid": int(counts["paid"] or 0),
         "pending": int(counts["pending"] or 0),
         "rejected": int(counts["rejected"] or 0),
         "checked_in": int(counts["checked_in"] or 0),
+        "missing_emails_count": int(counts["missing_emails"] or 0),
         "revenue": revenue_val,
         "expected_revenue": expected_rev_val,
         "expenses_total": expenses_total,
@@ -512,6 +564,7 @@ def registrations():
 
 @bp.route("/registrations/import", methods=["GET", "POST"])
 @login_required
+@role_required("admin", "finance")
 def import_registrations():
     with db_conn() as con:
         slabs = con.execute("SELECT * FROM slabs ORDER BY id").fetchall()
@@ -553,6 +606,7 @@ def import_registrations():
 @bp.route("/registrations/new", methods=["GET", "POST"])
 @bp.route("/registrations/<int:rid>/edit", methods=["GET", "POST"])
 @login_required
+@role_required("admin", "finance")
 def registration_form(rid: int | None = None):
     with db_conn() as con:
         row = con.execute("SELECT * FROM registrations WHERE id = ?", (rid,)).fetchone() if rid else None
@@ -561,6 +615,8 @@ def registration_form(rid: int | None = None):
         abort(404)
 
     if request.method == "POST":
+        is_unclaimed = request.form.get("is_unclaimed") == "on"
+        allow_closed = request.form.get("allow_closed") == "on" or is_unclaimed
         name = request.form.get("name", "").strip()
         email = request.form.get("email", "").strip()
         phone = request.form.get("phone", "").strip()
@@ -569,12 +625,21 @@ def registration_form(rid: int | None = None):
         zone = request.form.get("zone", "").strip()
         food = request.form.get("food", "").strip()
         payment_method = request.form.get("payment_method", "").strip()
+        ocr_reference = request.form.get("ocr_reference", "").strip()[:40]
+        override_amount = request.form.get("amount", type=int)
+        partner_name = request.form.get("partner_name", "").strip()
+        partner_food = request.form.get("partner_food", "").strip()
+        raw_gc = request.form.get("guest_count", type=int)
         room = request.form.get("room", "").strip() if "room" in request.form else (row["room"] or "" if row else "")
         transport = request.form.get("transport", "").strip() if "transport" in request.form else (row["transport"] or "" if row else "")
         notes = request.form.get("notes", "").strip()
-        payment_status = request.form.get("payment_status", "").strip() or (row["payment_status"] if row else "Pending")
+        default_status = "Paid" if is_unclaimed else (row["payment_status"] if row else "Pending")
+        payment_status = request.form.get("payment_status", "").strip() or default_status
         if payment_status not in {"Pending", "Paid", "Rejected"}:
             payment_status = "Pending"
+
+        if is_unclaimed and not name:
+            name = "Unclaimed Payment"
 
         draft = {
             "id": row["id"] if row else None,
@@ -582,10 +647,15 @@ def registration_form(rid: int | None = None):
             "email": email,
             "phone": phone,
             "slab_id": slab_id,
+            "amount": override_amount,
             "home_club": home_club,
             "zone": zone,
             "food": food,
             "payment_method": payment_method,
+            "ocr_reference": ocr_reference,
+            "partner_name": partner_name,
+            "partner_food": partner_food,
+            "guest_count": raw_gc or 1,
             "room": room,
             "transport": transport,
             "notes": notes,
@@ -596,39 +666,50 @@ def registration_form(rid: int | None = None):
             "id_file_url": row["id_file_url"] if row else None,
         }
 
-        if not name or not phone or not slab_id:
+        if not slab_id or (not is_unclaimed and (not name or not phone)):
             flash("Name, phone, and registration slab are required.", "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row))
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row), is_unclaimed=is_unclaimed, allow_closed=allow_closed)
 
         slab = next((s for s in slabs if s["id"] == slab_id), None)
         if not slab:
             abort(400)
-        if not row and not slab["is_open"]:
+        if not row and not slab["is_open"] and not allow_closed:
             flash("This registration slab is currently closed.", "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False)
-        if not row and slab["price"] is None:
-            flash("This slab price is still TBD. Set a price in Slab Management first.", "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False)
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False, is_unclaimed=is_unclaimed, allow_closed=allow_closed)
+        if not row and slab["price"] is None and (override_amount is None or override_amount < 0):
+            flash("This slab price is still TBD. Set a price in Slab Management first or enter Amount (INR).", "error")
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False, is_unclaimed=is_unclaimed, allow_closed=allow_closed)
+
+        guest_count = raw_gc if (raw_gc and raw_gc >= 1) else (2 if "couple" in str(slab["name"]).lower() else 1)
+        resolved_amount = (
+            override_amount
+            if override_amount is not None and override_amount >= 0
+            else (row["amount"] if (row and row["slab_id"] == slab_id and row["amount"] is not None) else slab["price"])
+        )
 
         try:
             payment_file = save_upload(request.files.get("payment_file"))
             id_file = save_upload(request.files.get("id_file"))
         except ValueError as exc:
             flash(str(exc), "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row))
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row), is_unclaimed=is_unclaimed, allow_closed=allow_closed)
 
         target_rid = rid
+        audit_entry: tuple[str, str, str] | None = None
         with db_conn() as con:
             if row:
-                new_amount = row["amount"]
-                if row["slab_id"] != slab_id or (new_amount is None and slab["price"] is not None):
-                    new_amount = slab["price"]
+                new_utr = ocr_reference or row["ocr_reference"]
+                new_ocr_status = row["ocr_status"]
+                if ocr_reference and not new_ocr_status:
+                    new_ocr_status = "Manual UTR recorded"
                 con.execute(
                     """
                     UPDATE registrations SET
                         name = ?, email = ?, phone = ?, slab_id = ?, amount = ?,
                         payment_status = ?, home_club = ?, zone = ?, food = ?,
                         payment_method = ?, room = ?, transport = ?, notes = ?,
+                        ocr_reference = ?, ocr_status = ?,
+                        guest_count = ?, partner_name = ?, partner_food = ?,
                         payment_file = COALESCE(?, payment_file),
                         id_file = COALESCE(?, id_file)
                     WHERE id = ?
@@ -638,7 +719,7 @@ def registration_form(rid: int | None = None):
                         email,
                         phone,
                         slab_id,
-                        new_amount,
+                        resolved_amount,
                         payment_status,
                         home_club,
                         zone,
@@ -647,21 +728,29 @@ def registration_form(rid: int | None = None):
                         room,
                         transport,
                         notes,
+                        new_utr,
+                        new_ocr_status,
+                        guest_count,
+                        partner_name or None,
+                        partner_food or None,
                         payment_file,
                         id_file,
                         rid,
                     ),
                 )
+                audit_entry = ("Updated registration", f"UDAAN-{rid:04d} · {name}", f"{slab['name']} · {payment_status}")
                 publish_event("registration_updated", f"Updated registration: {name}", scope="all", extra={"id": rid})
                 flash("Registration updated.", "success")
             else:
+                init_ocr_status = "Manual UTR recorded" if ocr_reference else None
                 inserted = con.execute(
                     """
                     INSERT INTO registrations (
                         name, email, phone, slab_id, amount, payment_status,
                         home_club, zone, food, payment_method, room, transport,
-                        notes, payment_file, id_file, qr_token, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        notes, ocr_reference, ocr_status, guest_count, partner_name,
+                        partner_food, payment_file, id_file, qr_token, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     RETURNING id
                     """,
                     (
@@ -669,7 +758,7 @@ def registration_form(rid: int | None = None):
                         email,
                         phone,
                         slab_id,
-                        slab["price"],
+                        resolved_amount,
                         payment_status,
                         home_club,
                         zone,
@@ -678,6 +767,11 @@ def registration_form(rid: int | None = None):
                         room,
                         transport,
                         notes,
+                        ocr_reference or None,
+                        init_ocr_status,
+                        guest_count,
+                        partner_name or None,
+                        partner_food or None,
                         payment_file,
                         id_file,
                         secrets.token_urlsafe(20),
@@ -685,6 +779,7 @@ def registration_form(rid: int | None = None):
                     ),
                 ).fetchone()
                 target_rid = int(inserted["id"])
+                audit_entry = ("Added registration", f"UDAAN-{target_rid:04d} · {name}", f"{slab['name']} · ₹{resolved_amount or 0} · {payment_status}")
                 publish_event(
                     "registration_created",
                     f"New registration: {name}",
@@ -692,6 +787,9 @@ def registration_form(rid: int | None = None):
                     extra={"id": target_rid},
                 )
                 flash("Registration saved.", "success")
+
+        if audit_entry:
+            record_audit(_actor_name(), audit_entry[0], audit_entry[1], audit_entry[2])
 
         # Auto-run server OCR when a new local payment screenshot is uploaded and Tesseract is present.
         if payment_file and target_rid and not payment_file.lower().endswith(".pdf"):
@@ -704,11 +802,60 @@ def registration_form(rid: int | None = None):
 
         return redirect(url_for("main.registrations"))
 
-    return render_template("registration_form.html", row=row, slabs=slabs, is_edit=bool(row))
+    prefill_unclaimed = request.args.get("unclaimed") == "1"
+    preset_row = dict(row) if row else None
+    if not preset_row and (prefill_unclaimed or request.args.get("slab_id") or request.args.get("amount") or request.args.get("utr")):
+        og_slab = next((s for s in slabs if "og" in str(s["name"]).lower()), slabs[0] if slabs else None)
+        req_slab_id = request.args.get("slab_id", type=int) or (int(og_slab["id"]) if prefill_unclaimed and og_slab else None)
+        preset_amt = request.args.get("amount", type=int)
+        preset_row = {
+            "name": "Unclaimed Payment" if prefill_unclaimed else "",
+            "phone": "",
+            "email": "",
+            "slab_id": req_slab_id,
+            "amount": preset_amt if preset_amt is not None else (og_slab["price"] if prefill_unclaimed and og_slab else None),
+            "payment_status": "Paid" if prefill_unclaimed else "Pending",
+            "payment_method": request.args.get("method", "UPI" if prefill_unclaimed else ""),
+            "ocr_reference": request.args.get("utr", ""),
+            "notes": request.args.get("notes", "Received without participant name yet — update when claimed." if prefill_unclaimed else ""),
+            "guest_count": 2 if (req_slab_id and any(int(s["id"]) == req_slab_id and "couple" in str(s["name"]).lower() for s in slabs)) else 1,
+        }
+
+    return render_template(
+        "registration_form.html",
+        row=preset_row,
+        slabs=slabs,
+        is_edit=bool(row),
+        is_unclaimed=prefill_unclaimed,
+        allow_closed=prefill_unclaimed,
+    )
+
+
+@bp.get("/registrations/<int:rid>/receipt.png")
+@login_required
+def registration_receipt_png(rid: int):
+    with db_conn() as con:
+        row = con.execute(
+            """
+            SELECT r.*, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.id = ?
+            """,
+            (rid,),
+        ).fetchone()
+    if not row:
+        abort(404)
+    _, port = get_server_host_port()
+    base = get_public_base_url(request.url_root, port).rstrip("/")
+    pass_url = f"{base}/checkin/{row['qr_token']}"
+    buf = render_pass_receipt_png(dict(row), pass_url=pass_url)
+    return send_file(buf, mimetype="image/png", as_attachment=False, download_name=f"UDAAN-{rid:04d}-pass.png")
 
 
 @bp.post("/registrations/<int:rid>/delete")
 @login_required
+@role_required("admin")
 def delete_registration(rid: int):
     deleted_name = ""
     with db_conn() as con:
@@ -726,6 +873,7 @@ def delete_registration(rid: int):
             con.execute("DELETE FROM registrations WHERE id = ?", (rid,))
 
     if deleted_name:
+        record_audit(_actor_name(), "Deleted registration", f"UDAAN-{rid:04d} · {deleted_name}")
         publish_event("registration_deleted", f"Deleted registration: {deleted_name}", scope="all", extra={"id": rid})
     if _is_json_request():
         return jsonify({"ok": True, "id": rid})
@@ -752,11 +900,108 @@ def payments():
             ).fetchall()
         }
     rows = _attach_duplicate_flags([dict(r) for r in raw_rows])
-    return render_template("payments.html", rows=rows, counts=counts)
+    unscanned_count = sum(
+        1
+        for r in rows
+        if r["payment_status"] != "Rejected"
+        and (r.get("payment_file") or r.get("payment_file_url"))
+        and not (r.get("ocr_status") or "").strip()
+    )
+    missing_emails_count = sum(
+        1
+        for r in rows
+        if r["payment_status"] == "Paid"
+        and (r.get("email") or "").strip()
+        and not (r.get("email_sent_at") or "").strip()
+    )
+    return render_template(
+        "payments.html",
+        rows=rows,
+        counts=counts,
+        unscanned_count=unscanned_count,
+        missing_emails_count=missing_emails_count,
+    )
+
+
+@bp.post("/payments/batch-ocr")
+@login_required
+@role_required("admin", "finance")
+def batch_payment_ocr():
+    result = batch_run_payment_ocr(limit=25)
+    if result.get("mode") == "server" and result.get("processed"):
+        record_audit(_actor_name(), "Batch OCR scan", details=result.get("message", ""))
+    return jsonify(result)
+
+
+@bp.post("/payments/send-missing-emails")
+@login_required
+@role_required("admin", "finance")
+def send_missing_emails():
+    with db_conn() as con:
+        targets = con.execute(
+            """
+            SELECT id, name FROM registrations
+            WHERE payment_status = 'Paid'
+              AND TRIM(COALESCE(email, '')) != ''
+              AND (email_sent_at IS NULL OR email_sent_at = '')
+            ORDER BY id
+            LIMIT 50
+            """
+        ).fetchall()
+    sent = 0
+    failed = 0
+    for t in targets:
+        rid = int(t["id"])
+        try:
+            send_payment_confirmation(rid)
+            sent_at = datetime.now().isoformat(timespec="seconds")
+            with db_conn() as con:
+                con.execute("UPDATE registrations SET email_sent_at = ? WHERE id = ?", (sent_at, rid))
+            sent += 1
+        except Exception:
+            failed += 1
+    msg = f"Sent {sent} missing confirmation email(s)." if sent else "No missing confirmation emails sent."
+    if failed:
+        msg += f" ({failed} failed — check Apps Script settings.)"
+    if sent:
+        record_audit(_actor_name(), "Sent missing confirmation emails", details=msg)
+        publish_event("email_sent", msg, scope="payments")
+    if _is_json_request():
+        return jsonify({"ok": failed == 0 or sent > 0, "sent": sent, "failed": failed, "message": msg})
+    flash(msg, "error" if failed and not sent else "success")
+    return redirect(url_for("main.payments"))
+
+
+@bp.route("/payments/reconcile", methods=["GET", "POST"])
+@login_required
+@role_required("admin", "finance")
+def reconcile_payments():
+    report = None
+    sample_used = False
+    if request.method == "POST":
+        csv_text = request.form.get("csv_text", "")
+        uploaded = request.files.get("statement_file")
+        if uploaded and getattr(uploaded, "filename", ""):
+            raw = uploaded.read()
+            try:
+                csv_text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                csv_text = raw.decode("latin-1", errors="replace")
+        try:
+            report = reconcile_bank_statement_csv(csv_text)
+            record_audit(
+                _actor_name(),
+                "Bank statement reconciliation",
+                details=f"{report['total_credits']} credit(s), {len(report['exact_matches'])} exact match(es)",
+            )
+        except Exception as exc:
+            flash(f"Could not parse bank statement: {exc}", "error")
+    return render_template("bank_reconcile.html", report=report, sample_used=sample_used)
 
 
 @bp.post("/registrations/bulk-approve")
 @login_required
+@role_required("admin", "finance")
 def bulk_approve_registrations():
     raw_ids = request.form.getlist("rids")
     if not raw_ids and request.is_json:
@@ -808,6 +1053,8 @@ def bulk_approve_registrations():
     if email_failures:
         msg += f" ({email_failures} email(s) failed — verify Apps Script settings.)"
     publish_event("bulk_approved", msg, scope="all")
+    if approved_count:
+        record_audit(_actor_name(), "Bulk approved payments", details=f"{approved_count} approved · {emailed_count} emailed")
     if _is_json_request():
         return jsonify({"ok": True, "approved": approved_count, "emailed": emailed_count, "message": msg})
     flash(msg, "success")
@@ -818,6 +1065,11 @@ def bulk_approve_registrations():
 @login_required
 def expenses():
     if request.method == "POST":
+        if str(session.get("role") or "admin") not in ("admin", "finance"):
+            msg = "You do not have permission to add or edit expenses."
+            if _is_json_request():
+                return jsonify({"ok": False, "error": msg}), 403
+            return render_template("error.html", code=403, message=msg), 403
         eid = request.form.get("eid", type=int)
         title = request.form.get("title", "").strip()
         category = request.form.get("category", "Venue").strip() or "Miscellaneous"
@@ -877,6 +1129,7 @@ def expenses():
                 msg = f"Added expense: {title} (₹{amount:,})."
 
         publish_event("expense", msg, scope="all")
+        record_audit(_actor_name(), "Updated expense" if eid else "Added expense", title, f"₹{amount:,} · {category} · {payment_status}")
         if _is_json_request():
             return jsonify({"ok": True, "message": msg})
         flash(msg, "success")
@@ -889,6 +1142,9 @@ def expenses():
         rows = con.execute("SELECT * FROM expenses ORDER BY expense_date DESC, id DESC").fetchall()
         rev_row = con.execute(
             "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS rev FROM registrations"
+        ).fetchone()
+        avg_slab = con.execute(
+            "SELECT price FROM slabs WHERE price IS NOT NULL ORDER BY CASE WHEN is_open = 1 THEN 0 ELSE 1 END, id LIMIT 1"
         ).fetchone()
         if edit_id:
             editing_row = con.execute("SELECT * FROM expenses WHERE id = ?", (edit_id,)).fetchone()
@@ -913,12 +1169,29 @@ def expenses():
         reverse=True,
     )
 
+    budgets = _load_expense_budgets()
+    budget_rows = []
+    for c in EXPENSE_CATEGORIES:
+        spent = cat_map.get(c, 0)
+        limit = budgets.get(c, 0)
+        if spent > 0 or limit > 0:
+            pct = round((spent / limit) * 100, 1) if limit > 0 else 0.0
+            budget_rows.append({"category": c, "spent": spent, "limit": limit, "pct": pct})
+    total_budget = sum(budgets.values())
+    avg_ticket = int(avg_slab["price"] or 6555) if avg_slab and avg_slab["price"] else 6555
+    break_even_needed = ((abs(net_balance) + avg_ticket - 1) // avg_ticket) if net_balance < 0 else 0
+
     return render_template(
         "expenses.html",
         rows=filtered_expenses,
         all_count=len(all_expenses),
         categories=EXPENSE_CATEGORIES,
         category_summary=category_summary,
+        budgets=budgets,
+        budget_rows=budget_rows,
+        total_budget=total_budget,
+        break_even_needed=break_even_needed,
+        avg_ticket=avg_ticket,
         cat_filter=cat_filter,
         editing_row=dict(editing_row) if editing_row else None,
         total_exp=total_exp,
@@ -930,8 +1203,25 @@ def expenses():
     )
 
 
+@bp.post("/expenses/budgets")
+@login_required
+@role_required("admin", "finance")
+def save_expense_budgets():
+    new_budgets: dict[str, int] = {}
+    for idx, c in enumerate(EXPENSE_CATEGORIES):
+        raw = request.form.get(f"budget_{idx}", "").strip().replace(",", "")
+        if raw.isdigit() and int(raw) > 0:
+            new_budgets[c] = int(raw)
+    set_setting("expense_budgets", json.dumps(new_budgets))
+    record_audit(_actor_name(), "Updated expense budgets", details=f"{len(new_budgets)} category budget(s) set")
+    publish_event("expense", "Expense category budgets updated", scope="all")
+    flash("Category budgets saved.", "success")
+    return redirect(url_for("main.expenses"))
+
+
 @bp.post("/expenses/<int:eid>/toggle")
 @login_required
+@role_required("admin", "finance")
 def toggle_expense_status(eid: int):
     with db_conn() as con:
         row = con.execute("SELECT id, title, payment_status FROM expenses WHERE id = ?", (eid,)).fetchone()
@@ -949,6 +1239,7 @@ def toggle_expense_status(eid: int):
 
 @bp.post("/expenses/<int:eid>/delete")
 @login_required
+@role_required("admin")
 def delete_expense(eid: int):
     with db_conn() as con:
         row = con.execute("SELECT title FROM expenses WHERE id = ?", (eid,)).fetchone()
@@ -956,6 +1247,7 @@ def delete_expense(eid: int):
             abort(404)
         con.execute("DELETE FROM expenses WHERE id = ?", (eid,))
     msg = f"Deleted expense: {row['title']}."
+    record_audit(_actor_name(), "Deleted expense", row["title"])
     publish_event("expense", msg, scope="all")
     if _is_json_request():
         return jsonify({"ok": True, "id": eid, "message": msg})
@@ -1010,6 +1302,7 @@ def payment_ocr(rid: int):
 
 @bp.post("/registrations/<int:rid>/upload-proof")
 @login_required
+@role_required("admin", "finance")
 def payment_upload_proof(rid: int):
     with db_conn() as con:
         row = con.execute("SELECT id FROM registrations WHERE id = ?", (rid,)).fetchone()
@@ -1044,6 +1337,7 @@ def payment_upload_proof(rid: int):
 
 @bp.post("/registrations/<int:rid>/review-note")
 @login_required
+@role_required("admin", "finance")
 def payment_review_note(rid: int):
     note = request.form.get("review_note", "").strip()[:1000]
     with db_conn() as con:
@@ -1057,6 +1351,7 @@ def payment_review_note(rid: int):
 
 @bp.post("/registrations/<int:rid>/payment/<action>")
 @login_required
+@role_required("admin", "finance")
 def payment_action(rid: int, action: str):
     statuses = {"approve": "Paid", "reject": "Rejected", "pending": "Pending"}
     if action not in statuses:
@@ -1091,6 +1386,7 @@ def payment_action(rid: int, action: str):
         scope="all",
         extra={"id": rid, "payment_status": new_status},
     )
+    record_audit(_actor_name(), f"Payment marked {new_status}", f"UDAAN-{rid:04d} · {name}")
     if _is_json_request():
         return jsonify(
             {
@@ -1141,6 +1437,9 @@ def uploaded_file(filename: str):
 @login_required
 def slabs():
     if request.method == "POST":
+        if str(session.get("role") or "admin") != "admin":
+            flash("Only Admin accounts can modify slab pricing & confirmation templates.", "error")
+            return redirect(url_for("main.slabs"))
         sid = request.form.get("slab_id", type=int)
         price_raw = request.form.get("price", "").strip()
         is_open = 1 if request.form.get("is_open") == "on" else 0
@@ -1167,6 +1466,7 @@ def slabs():
                         "UPDATE registrations SET amount = ? WHERE slab_id = ? AND payment_status = 'Pending' AND amount IS NULL",
                         (new_price, sid),
                     )
+            record_audit(_actor_name(), "Updated slab settings", f"Slab #{sid}")
             publish_event("slab_updated", "Slab pricing & email settings updated", scope="all")
             flash("Slab pricing & confirmation email template saved.", "success")
         return redirect(url_for("main.slabs"))
@@ -1404,6 +1704,9 @@ def delete_announcement(aid: int):
 @login_required
 def google_sync():
     if request.method == "POST":
+        if str(session.get("role") or "admin") != "admin":
+            flash("Only Admin accounts can modify Google Form sync URLs.", "error")
+            return redirect(url_for("main.google_sync"))
         if request.form.get("assign_legacy") == "yes":
             legacy_url = get_setting("google_script_url").strip()
             legacy_token = get_setting("google_script_token").strip()
@@ -1481,10 +1784,13 @@ def google_sync():
 
 @bp.post("/google-sync/run")
 @login_required
+@role_required("admin", "finance")
 def google_sync_run():
     try:
         imported, skipped = sync_google_sheets(notify=True)
         msg = f"Sync complete: {imported} new imported, {skipped} already present or incomplete."
+        if imported:
+            record_audit(_actor_name(), "Synced Google Forms", details=msg)
         if _is_json_request():
             return jsonify({"ok": True, "imported": imported, "skipped": skipped, "message": msg})
         flash(msg, "success")
@@ -1528,17 +1834,47 @@ def google_webhook():
 @bp.get("/reports.csv")
 @login_required
 def reports_csv():
+    q = request.args.get("q", "").strip().lower()
+    status_filter = request.args.get("status", "").strip().lower()
+    zone_filter = request.args.get("zone", "").strip().lower()
+    food_filter = request.args.get("food", "").strip().lower()
+    slab_filter = request.args.get("slab", "").strip().lower()
+
     with db_conn() as con:
         rows = con.execute(
             """
             SELECT r.id, r.name, r.email, r.phone, s.name AS slab, r.amount,
-                   r.payment_status, r.home_club, r.zone, r.food,
+                   r.payment_status, r.home_club, r.zone, r.food, r.guest_count,
+                   r.partner_name, r.partner_food, r.ocr_reference,
                    r.room, r.transport, r.checked_in, r.checked_in_at, r.created_at
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
             ORDER BY r.id
             """
         ).fetchall()
+
+    filtered = []
+    for row in rows:
+        z_lbl = format_zone_label(row["zone"]).lower()
+        f_lbl = format_food_label(row["food"]).lower()
+        p_f_lbl = format_food_label(row["partner_food"]).lower() if row["partner_food"] else ""
+        s_lbl = str(row["slab"] or "").lower()
+        st_lbl = str(row["payment_status"] or "").lower()
+        if q and not any(
+            q in str(row[k] or "").lower()
+            for k in ("name", "email", "phone", "home_club", "partner_name")
+        ) and q not in f"udaan-{row['id']:04d}":
+            continue
+        if status_filter and st_lbl != status_filter:
+            continue
+        if zone_filter and z_lbl != zone_filter:
+            continue
+        if food_filter and f_lbl != food_filter and p_f_lbl != food_filter:
+            continue
+        if slab_filter and s_lbl != slab_filter:
+            continue
+        filtered.append(row)
+
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(
@@ -1548,11 +1884,15 @@ def reports_csv():
             "Email",
             "Phone",
             "Slab",
+            "Guests",
             "Amount INR",
             "Payment Status",
+            "UTR Reference",
             "Home Club",
             "Zone",
             "Food",
+            "Partner Name",
+            "Partner Food",
             "Room",
             "Transport",
             "Checked In",
@@ -1560,18 +1900,22 @@ def reports_csv():
             "Created At",
         ]
     )
-    for row in rows:
+    for row in filtered:
         vals = [
             f"UDAAN-{row['id']:04d}",
             row["name"],
             row["email"],
             row["phone"],
             row["slab"],
+            row["guest_count"] or 1,
             row["amount"],
             row["payment_status"],
+            row["ocr_reference"] or "",
             row["home_club"],
-            row["zone"],
-            row["food"],
+            format_zone_label(row["zone"]),
+            format_food_label(row["food"]),
+            row["partner_name"] or "",
+            row["partner_food"] or "",
             row["room"],
             row["transport"],
             row["checked_in"],
@@ -1582,7 +1926,8 @@ def reports_csv():
             ["'" + v if isinstance(v, str) and re.match(r"[=@\t]|[+-](?![\d ]+$)", v) else v for v in vals]
         )
     mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
-    return send_file(mem, mimetype="text/csv", as_attachment=True, download_name="udaan-hub-report.csv")
+    fname = "udaan-hub-filtered.csv" if any((q, status_filter, zone_filter, food_filter, slab_filter)) else "udaan-hub-report.csv"
+    return send_file(mem, mimetype="text/csv", as_attachment=True, download_name=fname)
 
 
 @bp.get("/backup.zip")
@@ -1594,6 +1939,7 @@ def backup():
 
 @bp.post("/restore-backup")
 @login_required
+@role_required("admin")
 def restore_backup():
     f = request.files.get("backup_file")
     if not f or not f.filename or not f.filename.lower().endswith(".zip"):
@@ -1602,6 +1948,7 @@ def restore_backup():
 
     try:
         restore_backup_zip_file(f)
+        record_audit(_actor_name(), "Restored backup archive", getattr(f, "filename", "backup.zip"))
         publish_event("backup_restored", "Database and uploads restored from backup", scope="all")
         flash("Backup restored successfully! Data is now live across all connected devices.", "success")
     except Exception as exc:
@@ -1612,19 +1959,104 @@ def restore_backup():
 @bp.route("/account", methods=["GET", "POST"])
 @login_required
 def account():
+    is_admin = str(session.get("role") or "admin") == "admin"
     if request.method == "POST":
         form_kind = request.form.get("form_kind", "password")
         if form_kind == "public_url":
+            if not is_admin:
+                flash("Only Admin accounts can change the public URL.", "error")
+                return redirect(url_for("main.account"))
             custom_url = request.form.get("public_base_url", "").strip().rstrip("/")
             if custom_url and not re.match(r"^https?://", custom_url, re.I):
                 flash("Public URL must start with https:// or http://", "error")
             else:
                 set_setting("public_base_url", custom_url)
+                record_audit(_actor_name(), "Updated public base URL", custom_url or "auto")
                 publish_event("settings", "Public URL updated", scope="account")
                 flash("Remote / QR base URL saved.", "success")
             return redirect(url_for("main.account"))
 
+        if form_kind == "team_create":
+            if not is_admin:
+                flash("Only Admin accounts can add team members.", "error")
+                return redirect(url_for("main.account"))
+            uname = request.form.get("team_username", "").strip().lower()
+            pw = request.form.get("team_password", "")
+            role = request.form.get("team_role", "finance").strip()
+            if role not in ROLE_LABELS:
+                role = "finance"
+            if not uname or not re.fullmatch(r"[a-z0-9_.-]{3,30}", uname):
+                flash("Username must be 3–30 characters (letters, numbers, _, ., -).", "error")
+            elif len(pw) < 6:
+                flash("Team password must be at least 6 characters.", "error")
+            else:
+                added_user = False
+                with db_conn() as con:
+                    exists = con.execute("SELECT 1 FROM users WHERE username = ?", (uname,)).fetchone()
+                    if exists:
+                        flash(f"Username '{uname}' already exists.", "error")
+                    else:
+                        con.execute(
+                            "INSERT INTO users(username, password_hash, role) VALUES(?, ?, ?)",
+                            (uname, generate_password_hash(pw), role),
+                        )
+                        added_user = True
+                if added_user:
+                    record_audit(_actor_name(), "Added team member", uname, ROLE_LABELS[role])
+                    flash(f"Added {uname} ({ROLE_LABELS[role]}).", "success")
+            return redirect(url_for("main.account"))
+
+        if form_kind == "team_role":
+            if not is_admin:
+                flash("Only Admin accounts can change team roles.", "error")
+                return redirect(url_for("main.account"))
+            uid = request.form.get("uid", type=int)
+            new_role = request.form.get("team_role", "finance").strip()
+            if new_role in ROLE_LABELS and uid:
+                changed_target = None
+                with db_conn() as con:
+                    target_u = con.execute("SELECT id, username, role FROM users WHERE id = ?", (uid,)).fetchone()
+                    if target_u:
+                        if target_u["role"] == "admin" and new_role != "admin":
+                            admin_cnt = con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+                            if admin_cnt <= 1:
+                                flash("At least one Admin account is required.", "error")
+                                return redirect(url_for("main.account"))
+                        con.execute("UPDATE users SET role = ? WHERE id = ?", (new_role, uid))
+                        if uid == session.get("user_id"):
+                            session["role"] = new_role
+                        changed_target = target_u["username"]
+                if changed_target:
+                    record_audit(_actor_name(), "Changed team role", changed_target, ROLE_LABELS[new_role])
+                    flash(f"Updated {changed_target} role to {ROLE_LABELS[new_role]}.", "success")
+            return redirect(url_for("main.account"))
+
+        if form_kind == "team_delete":
+            if not is_admin:
+                flash("Only Admin accounts can remove team members.", "error")
+                return redirect(url_for("main.account"))
+            uid = request.form.get("uid", type=int)
+            if uid == session.get("user_id"):
+                flash("You cannot delete your own active account.", "error")
+            elif uid:
+                removed_user = None
+                with db_conn() as con:
+                    target_u = con.execute("SELECT username, role FROM users WHERE id = ?", (uid,)).fetchone()
+                    if target_u:
+                        if target_u["role"] == "admin":
+                            admin_cnt = con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+                            if admin_cnt <= 1:
+                                flash("Cannot remove the only Admin account.", "error")
+                                return redirect(url_for("main.account"))
+                        con.execute("DELETE FROM users WHERE id = ?", (uid,))
+                        removed_user = target_u["username"]
+                if removed_user:
+                    record_audit(_actor_name(), "Removed team member", removed_user)
+                    flash(f"Removed team account '{removed_user}'.", "success")
+            return redirect(url_for("main.account"))
+
         new_pw = request.form.get("new", "")
+        pw_changed = False
         with db_conn() as con:
             u = con.execute("SELECT * FROM users WHERE id = ?", (session["user_id"],)).fetchone()
             if not u or not check_password_hash(u["password_hash"], request.form.get("old", "")):
@@ -1636,15 +2068,38 @@ def account():
                     "UPDATE users SET password_hash = ? WHERE id = ?",
                     (generate_password_hash(new_pw), u["id"]),
                 )
-                flash("Password changed.", "success")
+                pw_changed = True
+        if pw_changed:
+            record_audit(_actor_name(), "Changed account password")
+            flash("Password changed.", "success")
         return redirect(url_for("main.account"))
 
     _, port = get_server_host_port()
+    team_users = []
+    if is_admin:
+        with db_conn() as con:
+            team_users = [
+                dict(u)
+                for u in con.execute("SELECT id, username, role FROM users ORDER BY id").fetchall()
+            ]
     return render_template(
         "account.html",
         custom_public_url=get_setting("public_base_url", ""),
         server_port=port,
+        team_users=team_users,
+        role_labels=ROLE_LABELS,
     )
+
+
+@bp.get("/activity")
+@login_required
+def activity():
+    with db_conn() as con:
+        logs = [
+            dict(r)
+            for r in con.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 120").fetchall()
+        ]
+    return render_template("activity.html", logs=logs)
 
 
 @bp.get("/api/pairing-qr")

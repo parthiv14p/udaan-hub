@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}Bank Statement Matcher — UDAAN HUB{% endblock %}
+{% block heading %}Bank Statement &amp; UPI Matcher{% endblock %}
+{% block subheading %}Cross-check official bank CSV credits (UTR + INR) against pending registrations with zero manual error{% endblock %}
+{% block header_actions %}
+  <div class="actions-row">
+    <a class="hero-cta-ghost" href="{{ url_for('main.payments') }}">Back to Payment Review</a>
+    <a class="hero-cta-white" href="{{ url_for('main.registration_form', unclaimed=1) }}">+ Unclaimed Entry</a>
+  </div>
+{% endblock %}
+
+{% block content %}
+<div class="expense-layout">
+  <div class="card">
+    <div class="card-header" style="margin-bottom:10px">
+      <div>
+        <h2 class="card-title">Upload Bank CSV</h2>
+        <p class="card-subtitle">Supports HDFC, ICICI, SBI, Axis, Kotak, PhonePe &amp; Paytm CSV/TSV exports</p>
+      </div>
+    </div>
+    <form method="post" enctype="multipart/form-data" style="display:grid;gap:12px">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <div class="field">
+        <label for="stmt-file">Bank Statement File (.csv / .tsv)</label>
+        <input id="stmt-file" type="file" name="statement_file" accept=".csv,.tsv,.txt">
+      </div>
+      <div class="field">
+        <label for="stmt-text">Or Paste Statement Rows Directly</label>
+        <textarea id="stmt-text" name="csv_text" rows="7" placeholder="Date,Narration,UTR,Credit&#10;12-12-2026,UPI/671009445980/OG Gang,671009445980,6255"></textarea>
+      </div>
+      <button class="btn primary block">Match Credits Against Registrations</button>
+    </form>
+  </div>
+
+  <div style="display:grid;gap:16px">
+    {% if report %}
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Reconciliation Summary</h3>
+            <p class="card-subtitle tnum">{{ report.total_credits }} bank credit(s) parsed from statement</p>
+          </div>
+          {% if report.exact_matches %}
+            <form method="post" action="{{ url_for('main.bulk_approve_registrations') }}" data-ajax>
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              {% for m in report.exact_matches %}
+                <input type="hidden" name="rids" value="{{ m.reg.id }}">
+              {% endfor %}
+              <button class="btn small success">Approve All {{ report.exact_matches|length }} Verified Matches</button>
+            </form>
+          {% endif %}
+        </div>
+
+        <div class="dist-legend-grid" style="margin-top:0">
+          <span class="dist-pill tnum"><span class="swatch" style="background:#10b981"></span> Exact Match: <strong>{{ report.exact_matches|length }}</strong></span>
+          <span class="dist-pill tnum"><span class="swatch" style="background:#ef4444"></span> Amount Mismatch: <strong>{{ report.amount_mismatches|length }}</strong></span>
+          <span class="dist-pill tnum"><span class="swatch" style="background:#f59e0b"></span> Unclaimed Credits: <strong>{{ report.unmatched_credits|length }}</strong></span>
+          <span class="dist-pill tnum"><span class="swatch" style="background:#2563eb"></span> Already Paid: <strong>{{ report.already_paid|length }}</strong></span>
+        </div>
+      </div>
+
+      {% if report.exact_matches %}
+        <div class="card table-card">
+          <div class="card-header" style="padding:14px 18px;margin:0;border-bottom:1px solid var(--border)">
+            <h3 class="card-title">Exact Bank Matches Ready to Approve ({{ report.exact_matches|length }})</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Participant</th><th>Slab</th><th>Bank UTR</th><th>Amount</th><th>Action</th></tr>
+              </thead>
+              <tbody>
+                {% for m in report.exact_matches %}
+                  <tr>
+                    <td>
+                      <strong>{{ m.reg.name }}</strong>
+                      <span class="sub-text mono">UDAAN-{{ '%04d'|format(m.reg.id) }} · {{ m.reg.phone or 'Unclaimed' }}</span>
+                    </td>
+                    <td>{{ m.reg.slab_name }}</td>
+                    <td class="mono">{{ m.utr }}</td>
+                    <td class="tnum" style="color:var(--success)"><strong>₹{{ "{:,}".format(m.amount) }}</strong></td>
+                    <td>
+                      <form method="post" action="{{ url_for('main.payment_action', rid=m.reg.id, action='approve') }}" data-ajax>
+                        <input type="hidden" name="_csrf" value="{{ csrf }}">
+                        <button class="btn small success">Approve</button>
+                      </form>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {% endif %}
+
+      {% if report.amount_mismatches %}
+        <div class="card">
+          <h3 class="card-title" style="color:var(--danger);margin-bottom:10px">Amount Mismatch Warnings ({{ report.amount_mismatches|length }})</h3>
+          {% for m in report.amount_mismatches %}
+            <div style="padding:10px 0;border-top:1px solid var(--border);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div>
+                <strong>{{ m.reg.name }}</strong> <span class="mono">(UDAAN-{{ '%04d'|format(m.reg.id) }})</span>
+                <span class="sub-text">Bank received <strong>₹{{ "{:,}".format(m.amount) }}</strong> on UTR <span class="mono">{{ m.utr }}</span>, expected <strong>{{ m.reg.amount|inr }}</strong></span>
+              </div>
+              <a class="btn small" href="{{ url_for('main.payments', selected=m.reg.id) }}">Inspect</a>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {% if report.unmatched_credits %}
+        <div class="card table-card">
+          <div class="card-header" style="padding:14px 18px;margin:0;border-bottom:1px solid var(--border)">
+            <div>
+              <h3 class="card-title">Unmatched Bank Credits ({{ report.unmatched_credits|length }})</h3>
+              <p class="card-subtitle">Credits with no matching registration UTR — click to create an Unclaimed entry immediately</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Date</th><th>UTR</th><th>Narration</th><th>Credit</th><th>Quick Action</th></tr></thead>
+              <tbody>
+                {% for u in report.unmatched_credits %}
+                  <tr>
+                    <td class="mono" style="font-size:12px">{{ u.date or '—' }}</td>
+                    <td class="mono">{{ u.utr }}</td>
+                    <td style="font-size:12.5px;color:var(--ink-secondary)">{{ u.narration }}</td>
+                    <td class="tnum"><strong>₹{{ "{:,}".format(u.amount) }}</strong></td>
+                    <td>
+                      <a class="btn small primary" href="{{ url_for('main.registration_form', unclaimed=1, slab_id=u.suggested_slab.id if u.suggested_slab else '', amount=u.amount, utr=u.utr) }}">
+                        Create Unclaimed{% if u.suggested_slab %} ({{ u.suggested_slab.name }}){% endif %}
+                      </a>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {% endif %}
+    {% else %}
+      <div class="card empty-state">
+        Upload or paste your bank statement CSV on the left to automatically match 12-digit UTRs &amp; rupee amounts against pending registrations.
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
