@@ -14,6 +14,7 @@
 {% endblock %}
 
 {% block content %}
+{% set can_money = current_role in ('admin', 'finance') %}
 <!-- Overlapping 4 Financial Summary Cards -->
 <section class="kpi-grid">
   <div class="kpi-card">
@@ -63,9 +64,10 @@
   </div>
 </section>
 
-<div class="expense-layout">
-  <!-- Left Card: Add / Edit Expense Form -->
-  <div class="card">
+<div class="expense-layout" {% if not can_money %}style="grid-template-columns:1fr"{% endif %}>
+  {% if can_money %}
+    <!-- Left Card: Add / Edit Expense Form -->
+    <div class="card">
     <div class="card-header" style="margin-bottom:12px">
       <div>
         <h2 class="card-title">{{ 'Edit Expense' if editing_row else 'Add Expense' }}</h2>
@@ -143,6 +145,7 @@
       <button class="btn primary block">{{ 'Save Changes' if editing_row else 'Add Expense' }}</button>
     </form>
   </div>
+  {% endif %}
 
   <!-- Right Column: Category Budgets + Breakdown + Searchable Expense Ledger -->
   <div style="display:grid;gap:16px">
@@ -158,21 +161,23 @@
           {% if cat_filter %}
             <a class="btn small ghost" href="{{ url_for('main.expenses') }}">Show all</a>
           {% endif %}
-          <details style="display:inline-block">
-            <summary class="btn small" style="list-style:none;cursor:pointer">Set Budgets</summary>
-            <div style="margin-top:10px;padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);min-width:280px">
-              <form method="post" action="{{ url_for('main.save_expense_budgets') }}" style="display:grid;gap:8px">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                {% for c in categories %}
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-                    <label for="bd-{{ loop.index0 }}" style="font-size:12px;font-weight:600;color:var(--ink-secondary)">{{ c }}</label>
-                    <input id="bd-{{ loop.index0 }}" type="number" min="0" name="budget_{{ loop.index0 }}" value="{{ budgets.get(c, '') }}" placeholder="0" class="input" style="max-width:110px;padding:5px 8px;font-size:12px">
-                  </div>
-                {% endfor %}
-                <button class="btn small primary">Save Budgets</button>
-              </form>
-            </div>
-          </details>
+          {% if can_money %}
+            <details style="display:inline-block">
+              <summary class="btn small" style="list-style:none;cursor:pointer">Set Budgets</summary>
+              <div style="margin-top:10px;padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);min-width:280px">
+                <form method="post" action="{{ url_for('main.save_expense_budgets') }}" style="display:grid;gap:8px">
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  {% for c in categories %}
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                      <label for="bd-{{ loop.index0 }}" style="font-size:12px;font-weight:600;color:var(--ink-secondary)">{{ c }}</label>
+                      <input id="bd-{{ loop.index0 }}" type="number" min="0" name="budget_{{ loop.index0 }}" value="{{ budgets.get(c, '') }}" placeholder="0" class="input" style="max-width:110px;padding:5px 8px;font-size:12px">
+                    </div>
+                  {% endfor %}
+                  <button class="btn small primary">Save Budgets</button>
+                </form>
+              </div>
+            </details>
+          {% endif %}
         </div>
       </div>
       {% if category_summary %}
@@ -238,19 +243,27 @@
                 <td class="mono" style="font-size:12px">{{ e.expense_date or e.created_at[:10] }}</td>
                 <td class="tnum"><strong>₹{{ "{:,}".format(e.amount) }}</strong></td>
                 <td>
-                  <form method="post" action="{{ url_for('main.toggle_expense_status', eid=e.id) }}" data-ajax>
-                    <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <button class="pill {{ 'paid' if e.payment_status == 'Paid' else 'pending' }}" style="border:0;cursor:pointer" title="Click to toggle Paid / Pending">
-                      {{ e.payment_status }}
-                    </button>
-                  </form>
+                  {% if can_money %}
+                    <form method="post" action="{{ url_for('main.toggle_expense_status', eid=e.id) }}" data-ajax>
+                      <input type="hidden" name="_csrf" value="{{ csrf }}">
+                      <button class="pill {{ 'paid' if e.payment_status == 'Paid' else 'pending' }}" style="border:0;cursor:pointer" title="Click to toggle Paid / Pending">
+                        {{ e.payment_status }}
+                      </button>
+                    </form>
+                  {% else %}
+                    <span class="pill {{ 'paid' if e.payment_status == 'Paid' else 'pending' }}">{{ e.payment_status }}</span>
+                  {% endif %}
                 </td>
                 <td>
                   <div class="actions-row">
                     {% if e.receipt_file %}
                       <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=e.receipt_file) }}" data-preview-title="{{ e.title }} — Receipt" data-preview-kind="{{ 'pdf' if e.receipt_file.endswith('.pdf') else 'image' }}">Receipt</button>
                     {% endif %}
-                    <a class="btn small" href="{{ url_for('main.expenses', edit=e.id) }}">Edit</a>
+                    {% if can_money %}
+                      <a class="btn small" href="{{ url_for('main.expenses', edit=e.id) }}">Edit</a>
+                    {% elif not e.receipt_file %}
+                      <span class="sub-text">Read-only</span>
+                    {% endif %}
                     {% if current_role == 'admin' %}
                       <form method="post" action="{{ url_for('main.delete_expense', eid=e.id) }}" data-ajax data-confirm="Delete expense '{{ e.title }}'?">
                         <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -261,7 +274,7 @@
                 </td>
               </tr>
             {% else %}
-              <tr><td colspan="6" class="empty-state">No expenses logged yet. Add your first expense on the left.</td></tr>
+              <tr><td colspan="6" class="empty-state">No expenses logged yet.{% if can_money %} Add your first expense on the left.{% endif %}</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -280,11 +293,16 @@
             <div style="display:flex;align-items:center;justify-content:space-between">
               <strong class="tnum" style="font-size:16px">₹{{ "{:,}".format(e.amount) }}</strong>
               <div class="actions-row">
-                <form method="post" action="{{ url_for('main.toggle_expense_status', eid=e.id) }}" data-ajax>
-                  <input type="hidden" name="_csrf" value="{{ csrf }}">
-                  <button class="btn small">{{ 'Mark Pending' if e.payment_status == 'Paid' else 'Mark Paid' }}</button>
-                </form>
-                <a class="btn small" href="{{ url_for('main.expenses', edit=e.id) }}">Edit</a>
+                {% if e.receipt_file %}
+                  <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=e.receipt_file) }}" data-preview-title="{{ e.title }} — Receipt" data-preview-kind="{{ 'pdf' if e.receipt_file.endswith('.pdf') else 'image' }}">Receipt</button>
+                {% endif %}
+                {% if can_money %}
+                  <form method="post" action="{{ url_for('main.toggle_expense_status', eid=e.id) }}" data-ajax>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <button class="btn small">{{ 'Mark Pending' if e.payment_status == 'Paid' else 'Mark Paid' }}</button>
+                  </form>
+                  <a class="btn small" href="{{ url_for('main.expenses', edit=e.id) }}">Edit</a>
+                {% endif %}
               </div>
             </div>
           </article>

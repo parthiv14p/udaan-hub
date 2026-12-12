@@ -83,8 +83,8 @@ EXPENSE_CATEGORIES = (
 
 ROLE_LABELS = {
     "admin": "Admin (Full Access)",
-    "finance": "Finance & Payments",
-    "viewer": "Viewer (Zone / Catering Lead)",
+    "finance": "Financer (Add / Update Money Only)",
+    "viewer": "Viewer (Read-Only · Cannot Edit)",
 }
 
 
@@ -295,7 +295,10 @@ def inject_globals():
         except Exception:
             pass
 
-    need_network_meta = request.endpoint in ("main.account", "main.google_sync", "main.passes", "main.desk")
+    need_network_meta = (
+        str(session.get("role") or "admin") == "admin"
+        and request.endpoint in ("main.account", "main.google_sync", "main.passes", "main.desk")
+    )
     return {
         "csrf": csrf_token(),
         "now": datetime.now().strftime("%d %b %Y, %I:%M %p"),
@@ -690,7 +693,7 @@ def registrations():
 
 @bp.route("/registrations/import", methods=["GET", "POST"])
 @login_required
-@role_required("admin", "finance")
+@role_required("admin")
 def import_registrations():
     with db_conn() as con:
         slabs = con.execute("SELECT * FROM slabs ORDER BY id").fetchall()
@@ -732,7 +735,7 @@ def import_registrations():
 @bp.route("/registrations/new", methods=["GET", "POST"])
 @bp.route("/registrations/<int:rid>/edit", methods=["GET", "POST"])
 @login_required
-@role_required("admin", "finance")
+@role_required("admin")
 def registration_form(rid: int | None = None):
     with db_conn() as con:
         row = con.execute("SELECT * FROM registrations WHERE id = ?", (rid,)).fetchone() if rid else None
@@ -1007,6 +1010,102 @@ def delete_registration(rid: int):
     return redirect(url_for("main.registrations"))
 
 
+@bp.post("/payments/unclaimed")
+@login_required
+@role_required("admin", "finance")
+def create_unclaimed_payment():
+    slab_id = request.form.get("slab_id", type=int)
+    amount = request.form.get("amount", type=int)
+    payment_method = request.form.get("payment_method", "UPI").strip() or "UPI"
+    ocr_reference = request.form.get("ocr_reference", "").strip()[:40]
+    notes = request.form.get("notes", "").strip()[:300] or "Unclaimed payment logged by Finance — update name when claimed."
+
+    with db_conn() as con:
+        slab = con.execute("SELECT * FROM slabs WHERE id = ?", (slab_id,)).fetchone() if slab_id else con.execute("SELECT * FROM slabs ORDER BY id LIMIT 1").fetchone()
+    if not slab:
+        abort(400)
+    resolved_amount = amount if (amount is not None and amount >= 0) else slab["price"]
+    if resolved_amount is None:
+        msg = "Enter a valid INR amount for this payment."
+        if _is_json_request():
+            return jsonify({"ok": False, "error": msg}), 400
+        flash(msg, "error")
+        return redirect(url_for("main.payments"))
+
+    with db_conn() as con:
+        inserted = con.execute(
+            """
+            INSERT INTO registrations (
+                name, email, phone, slab_id, amount, payment_status,
+                payment_method, ocr_reference, ocr_status, notes,
+                guest_count, qr_token, created_at
+            ) VALUES (?, '', '', ?, ?, 'Paid', ?, ?, ?, ?, ?, ?, ?)
+            RETURNING id
+            """,
+            (
+                "Unclaimed Payment",
+                slab["id"],
+                resolved_amount,
+                payment_method,
+                ocr_reference or None,
+                "Manual UTR recorded" if ocr_reference else None,
+                notes,
+                2 if "couple" in str(slab["name"]).lower() else 1,
+                secrets.token_urlsafe(20),
+                datetime.now().isoformat(timespec="seconds"),
+            ),
+        ).fetchone()
+        new_id = int(inserted["id"])
+
+    msg = f"Logged Unclaimed Payment (UDAAN-{new_id:04d} · ₹{int(resolved_amount):,} · {slab['name']})."
+    record_audit(_actor_name(), "Logged unclaimed money", f"UDAAN-{new_id:04d}", msg)
+    publish_event("payment_updated", msg, scope="all", extra={"id": new_id})
+    if _is_json_request():
+        return jsonify({"ok": True, "id": new_id, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.payments", selected=new_id))
+
+
+@bp.post("/registrations/<int:rid>/payment/update")
+@login_required
+@role_required("admin", "finance")
+def payment_money_update(rid: int):
+    amount = request.form.get("amount", type=int)
+    payment_method = request.form.get("payment_method", "").strip()[:80]
+    ocr_reference = request.form.get("ocr_reference", "").strip()[:40]
+    payment_status = request.form.get("payment_status", "").strip()
+    if payment_status and payment_status not in {"Pending", "Paid", "Rejected"}:
+        payment_status = ""
+
+    with db_conn() as con:
+        row = con.execute("SELECT * FROM registrations WHERE id = ?", (rid,)).fetchone()
+        if not row:
+            abort(404)
+        final_amt = amount if (amount is not None and amount >= 0) else row["amount"]
+        final_status = payment_status or row["payment_status"]
+        final_utr = ocr_reference if "ocr_reference" in request.form else row["ocr_reference"]
+        final_method = payment_method if "payment_method" in request.form else row["payment_method"]
+        new_ocr_status = row["ocr_status"]
+        if ocr_reference and not new_ocr_status:
+            new_ocr_status = "Manual UTR recorded"
+        con.execute(
+            """
+            UPDATE registrations
+            SET amount = ?, payment_method = ?, ocr_reference = ?, ocr_status = ?, payment_status = ?
+            WHERE id = ?
+            """,
+            (final_amt, final_method, final_utr or None, new_ocr_status, final_status, rid),
+        )
+
+    msg = f"Updated money details for {row['name']} ({final_status}, ₹{int(final_amt or 0):,})."
+    record_audit(_actor_name(), "Updated payment amount/UTR", f"UDAAN-{rid:04d} · {row['name']}", msg)
+    publish_event("payment_updated", msg, scope="all", extra={"id": rid})
+    if _is_json_request():
+        return jsonify({"ok": True, "id": rid, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.payments", selected=rid))
+
+
 @bp.get("/payments")
 @login_required
 def payments():
@@ -1019,6 +1118,7 @@ def payments():
             ORDER BY CASE r.payment_status WHEN 'Pending' THEN 0 WHEN 'Rejected' THEN 1 ELSE 2 END, r.id DESC
             """
         ).fetchall()
+        slabs = con.execute("SELECT id, name, price, is_open FROM slabs ORDER BY id").fetchall()
         counts = {
             row["payment_status"]: row["n"]
             for row in con.execute(
@@ -1043,6 +1143,7 @@ def payments():
     return render_template(
         "payments.html",
         rows=rows,
+        slabs=slabs,
         counts=counts,
         unscanned_count=unscanned_count,
         missing_emails_count=missing_emails_count,
@@ -1261,7 +1362,7 @@ def expenses():
         flash(msg, "success")
         return redirect(url_for("main.expenses"))
 
-    edit_id = request.args.get("edit", type=int)
+    edit_id = request.args.get("edit", type=int) if str(session.get("role") or "admin") in ("admin", "finance") else None
     cat_filter = request.args.get("category", "").strip()
     editing_row = None
     with db_conn() as con:
@@ -1410,6 +1511,7 @@ def expenses_csv():
 
 @bp.post("/registrations/<int:rid>/ocr")
 @login_required
+@role_required("admin", "finance")
 def payment_ocr(rid: int):
     ocr_text = request.form.get("ocr_text")
     if ocr_text is None and request.is_json:
@@ -1530,6 +1632,7 @@ def payment_action(rid: int, action: str):
 
 @bp.post("/registrations/<int:rid>/send-confirmation")
 @login_required
+@role_required("admin", "finance")
 def resend_confirmation(rid: int):
     try:
         send_payment_confirmation(rid)
@@ -1561,6 +1664,7 @@ def uploaded_file(filename: str):
 
 @bp.route("/slabs", methods=["GET", "POST"])
 @login_required
+@role_required("admin")
 def slabs():
     if request.method == "POST":
         if str(session.get("role") or "admin") != "admin":
@@ -1612,6 +1716,7 @@ def slabs():
 
 @bp.get("/slabs/<int:sid>/email-preview")
 @login_required
+@role_required("admin")
 def slab_email_preview(sid: int):
     with db_conn() as con:
         slab = con.execute("SELECT * FROM slabs WHERE id = ?", (sid,)).fetchone()
@@ -1637,6 +1742,7 @@ def slab_email_preview(sid: int):
 
 @bp.route("/operations", methods=["GET", "POST"])
 @login_required
+@role_required("admin")
 def operations():
     if request.method == "POST":
         rid = request.form.get("rid", type=int)
@@ -1667,6 +1773,7 @@ def operations():
 
 @bp.get("/desk")
 @login_required
+@role_required("admin")
 def desk():
     with db_conn() as con:
         rows = con.execute(
@@ -1702,6 +1809,7 @@ def _set_checkin_state(token: str, checked_in: int) -> dict[str, Any]:
 
 @bp.post("/checkin/<token>")
 @login_required
+@role_required("admin")
 def checkin(token: str):
     try:
         info = _set_checkin_state(token, 1)
@@ -1720,6 +1828,7 @@ def checkin(token: str):
 
 @bp.post("/checkout/<token>")
 @login_required
+@role_required("admin")
 def checkout(token: str):
     try:
         info = _set_checkin_state(token, 0)
@@ -1736,6 +1845,7 @@ def checkout(token: str):
 
 @bp.get("/checkin/<token>")
 @login_required
+@role_required("admin")
 def checkin_landing(token: str):
     with db_conn() as con:
         row = con.execute(
@@ -1779,6 +1889,7 @@ def qr_code(rid: int):
 
 @bp.get("/passes")
 @login_required
+@role_required("admin")
 def passes():
     with db_conn() as con:
         rows = con.execute(
@@ -1795,6 +1906,7 @@ def passes():
 
 @bp.route("/announcements", methods=["GET", "POST"])
 @login_required
+@role_required("admin")
 def announcements():
     if request.method == "POST":
         title = request.form.get("title", "").strip()
@@ -1818,6 +1930,7 @@ def announcements():
 
 @bp.post("/announcements/<int:aid>/delete")
 @login_required
+@role_required("admin")
 def delete_announcement(aid: int):
     with db_conn() as con:
         con.execute("DELETE FROM announcements WHERE id = ?", (aid,))
@@ -1828,6 +1941,7 @@ def delete_announcement(aid: int):
 
 @bp.route("/google-sync", methods=["GET", "POST"])
 @login_required
+@role_required("admin")
 def google_sync():
     if request.method == "POST":
         if str(session.get("role") or "admin") != "admin":
@@ -1910,7 +2024,7 @@ def google_sync():
 
 @bp.post("/google-sync/run")
 @login_required
-@role_required("admin", "finance")
+@role_required("admin")
 def google_sync_run():
     try:
         imported, skipped = sync_google_sheets(notify=True)
@@ -2058,6 +2172,7 @@ def reports_csv():
 
 @bp.get("/backup.zip")
 @login_required
+@role_required("admin")
 def backup():
     mem = export_backup_zip_bytes()
     return send_file(mem, as_attachment=True, download_name=f"udaan-backup-{datetime.now():%Y%m%d-%H%M}.zip")
@@ -2349,6 +2464,7 @@ def account():
 
 @bp.get("/activity")
 @login_required
+@role_required("admin")
 def activity():
     with db_conn() as con:
         logs = [
@@ -2360,6 +2476,7 @@ def activity():
 
 @bp.get("/api/pairing-qr")
 @login_required
+@role_required("admin")
 def pairing_qr():
     _, port = get_server_host_port()
     mode = request.args.get("mode", "auto")
@@ -2376,6 +2493,7 @@ def pairing_qr():
 
 @bp.post("/api/tunnel/start")
 @login_required
+@role_required("admin")
 def api_tunnel_start():
     _, port = get_server_host_port()
     provider = request.form.get("provider", "auto")
@@ -2401,6 +2519,7 @@ def api_tunnel_start():
 
 @bp.post("/api/tunnel/install-start")
 @login_required
+@role_required("admin")
 def api_tunnel_install_start():
     _, port = get_server_host_port()
     try:
@@ -2427,6 +2546,7 @@ def api_tunnel_install_start():
 
 @bp.post("/api/tunnel/stop")
 @login_required
+@role_required("admin")
 def api_tunnel_stop():
     st = tunnel_manager.stop()
     if _is_json_request():

@@ -1,19 +1,22 @@
 {% extends "base.html" %}
 {% block title %}iOS, Remote & Backup — UDAAN HUB{% endblock %}
-{% block heading %}iOS App, Remote Access & Backup{% endblock %}
+{% block heading %}{{ 'iOS App, Remote Access & Backup' if current_role == 'admin' else 'Account & Role Permissions' }}{% endblock %}
 {% block subheading %}Signed in as {{ current_user }} ({{ current_role|upper }}) · Sync across iPhone &amp; Desktop{% endblock %}
 {% block header_actions %}
-  <div class="actions-row">
-    <a class="hero-cta-ghost" href="{{ url_for('main.activity') }}">Activity Audit Log</a>
-    <a class="hero-cta-white" href="{{ url_for('main.backup') }}">Download Backup (.zip)</a>
-  </div>
+  {% if current_role == 'admin' %}
+    <div class="actions-row">
+      <a class="hero-cta-ghost" href="{{ url_for('main.activity') }}">Activity Audit Log</a>
+      <a class="hero-cta-white" href="{{ url_for('main.backup') }}">Download Backup (.zip)</a>
+    </div>
+  {% endif %}
 {% endblock %}
 {% block content %}
-{% if using_default_pw %}
+{% if using_default_pw and current_role == 'admin' %}
   <div class="flash error" style="margin-bottom:16px">
     <strong>Security Action Required:</strong> You are still signed in with the starter password (<span class="mono">Udaan@123</span>). Update your password below and lock your team list so nobody else can log in.
   </div>
 {% endif %}
+{% if current_role == 'admin' %}
 <div class="grid-2" style="margin-bottom:16px">
   <div class="card">
     <div class="card-header">
@@ -123,40 +126,71 @@
     </form>
   </div>
 </div>
+{% endif %}
 
 <div class="grid-equal">
-  <div class="card" style="display:grid;gap:14px;align-content:start">
-    <div class="card-header" style="margin-bottom:0">
-      <div>
-        <h3 class="card-title">Backups, migration & data exports</h3>
-        <p class="card-subtitle">Download full backups or restore a ZIP backup to migrate between Windows & Cloud.</p>
+  {% if current_role == 'admin' %}
+    <div class="card" style="display:grid;gap:14px;align-content:start">
+      <div class="card-header" style="margin-bottom:0">
+        <div>
+          <h3 class="card-title">Backups, migration & data exports</h3>
+          <p class="card-subtitle">Download full backups or restore a ZIP backup to migrate between Windows & Cloud.</p>
+        </div>
+      </div>
+      <div class="actions-row">
+        <a class="btn primary" href="{{ url_for('main.backup') }}">Download Full Backup (.zip)</a>
+        <a class="btn" href="{{ url_for('main.reports_csv') }}">Download Report (.csv)</a>
+      </div>
+      <form method="post" action="{{ url_for('main.restore_backup') }}" enctype="multipart/form-data" data-confirm="Restore this backup ZIP? Existing records on this server will be replaced with the backup contents." style="padding-top:12px;border-top:1px solid var(--border);display:grid;gap:10px">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <div class="field">
+          <label for="backup-file">Restore from Backup (.zip)</label>
+          <input id="backup-file" type="file" name="backup_file" accept=".zip" required>
+        </div>
+        <div>
+          <button class="btn small">Restore backup</button>
+        </div>
+      </form>
+      <p class="sub-text" style="margin:0">
+        <strong>Windows Tray Mode:</strong> Closing the Desktop window minimizes UDAAN HUB to the taskbar tray so iOS & HTTPS tunnel stay alive.
+      </p>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;border-top:1px solid var(--border);flex-wrap:wrap">
+        <div>
+          <strong style="font-size:12.5px">Keep-Alive Health Ping URL (For Free Cloud Hosts)</strong>
+          <span class="sub-text mono">{{ public_url }}/health</span>
+        </div>
+        <button type="button" class="btn small" data-copy-text="{{ public_url }}/health">Copy /health URL</button>
       </div>
     </div>
-    <div class="actions-row">
-      <a class="btn primary" href="{{ url_for('main.backup') }}">Download Full Backup (.zip)</a>
-      <a class="btn" href="{{ url_for('main.reports_csv') }}">Download Report (.csv)</a>
+  {% else %}
+    <div class="card" style="display:grid;gap:12px;align-content:start">
+      <div class="card-header" style="margin-bottom:0">
+        <div>
+          <h3 class="card-title">Your Role &amp; Access Permissions</h3>
+          <p class="card-subtitle">{{ role_labels.get(current_role, current_role|title) }}</p>
+        </div>
+        <span class="pill {{ 'pending' if current_role == 'finance' else 'neutral' }}">{{ 'Financer' if current_role == 'finance' else 'Viewer (Read-Only)' }}</span>
+      </div>
+      {% if current_role == 'finance' %}
+        <div class="flash success" style="margin:0">
+          <strong>Allowed (Money Only):</strong> Approve / reject payments, update payment amount / mode / UTR, log unclaimed money, run OCR &amp; Bank CSV Match, send payment confirmation emails, and add/update expenses &amp; category budgets.
+        </div>
+        <div class="flash info" style="margin:0">
+          <strong>Restricted to Admin:</strong> Editing participant names, phones, zones, or food preferences, deleting records, changing slab pricing/emails, Google Sync, backups/restore, and BoD user management.
+        </div>
+      {% else %}
+        <div class="flash info" style="margin:0">
+          <strong>Allowed (Read-Only):</strong> View live Dashboard analytics, browse Registrations &amp; export CSV, view Payment proofs &amp; Pass Cards, and inspect Expenses &amp; export CSV.
+        </div>
+        <div class="flash warn" style="margin:0">
+          <strong>Read-Only Account:</strong> You cannot add, edit, approve, reject, or delete any participant or financial record. Contact Parthiv (Creator &amp; Developer) or Admin for role changes.
+        </div>
+      {% endif %}
+      <p class="sub-text" style="margin:0">
+        <strong>iPhone Quick App:</strong> In Safari on your iPhone, tap <strong>Share (↑) → Add to Home Screen</strong> to keep UDAAN HUB as an icon.
+      </p>
     </div>
-    <form method="post" action="{{ url_for('main.restore_backup') }}" enctype="multipart/form-data" data-confirm="Restore this backup ZIP? Existing records on this server will be replaced with the backup contents." style="padding-top:12px;border-top:1px solid var(--border);display:grid;gap:10px">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <div class="field">
-        <label for="backup-file">Restore from Backup (.zip)</label>
-        <input id="backup-file" type="file" name="backup_file" accept=".zip" required>
-      </div>
-      <div>
-        <button class="btn small">Restore backup</button>
-      </div>
-    </form>
-    <p class="sub-text" style="margin:0">
-      <strong>Windows Tray Mode:</strong> Closing the Desktop window minimizes UDAAN HUB to the taskbar tray so iOS & HTTPS tunnel stay alive.
-    </p>
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;border-top:1px solid var(--border);flex-wrap:wrap">
-      <div>
-        <strong style="font-size:12.5px">Keep-Alive Health Ping URL (For Free Cloud Hosts)</strong>
-        <span class="sub-text mono">{{ public_url }}/health</span>
-      </div>
-      <button type="button" class="btn small" data-copy-text="{{ public_url }}/health">Copy /health URL</button>
-    </div>
-  </div>
+  {% endif %}
 
   <div class="card">
     <div class="card-header">

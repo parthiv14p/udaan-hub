@@ -5,7 +5,11 @@
 {% block header_actions %}
   <div class="actions-row">
     <a class="hero-cta-ghost" href="{{ url_for('main.payments') }}">Back to Payment Review</a>
-    <a class="hero-cta-white" href="{{ url_for('main.registration_form', unclaimed=1) }}">+ Unclaimed Entry</a>
+    {% if current_role == 'admin' %}
+      <a class="hero-cta-white" href="{{ url_for('main.registration_form', unclaimed=1) }}">+ Unclaimed Entry</a>
+    {% else %}
+      <a class="hero-cta-white" href="{{ url_for('main.payments') }}">Log Unclaimed Money</a>
+    {% endif %}
   </div>
 {% endblock %}
 
@@ -127,9 +131,21 @@
                     <td style="font-size:12.5px;color:var(--ink-secondary)">{{ u.narration }}</td>
                     <td class="tnum"><strong>₹{{ "{:,}".format(u.amount) }}</strong></td>
                     <td>
-                      <a class="btn small primary" href="{{ url_for('main.registration_form', unclaimed=1, slab_id=u.suggested_slab.id if u.suggested_slab else '', amount=u.amount, utr=u.utr) }}">
-                        Create Unclaimed{% if u.suggested_slab %} ({{ u.suggested_slab.name }}){% endif %}
-                      </a>
+                      {% if current_role == 'admin' %}
+                        <a class="btn small primary" href="{{ url_for('main.registration_form', unclaimed=1, slab_id=u.suggested_slab.id if u.suggested_slab else '', amount=u.amount, utr=u.utr) }}">
+                          Create Unclaimed{% if u.suggested_slab %} ({{ u.suggested_slab.name }}){% endif %}
+                        </a>
+                      {% else %}
+                        <form method="post" action="{{ url_for('main.create_unclaimed_payment') }}">
+                          <input type="hidden" name="_csrf" value="{{ csrf }}">
+                          <input type="hidden" name="slab_id" value="{{ u.suggested_slab.id if u.suggested_slab else '' }}">
+                          <input type="hidden" name="amount" value="{{ u.amount }}">
+                          <input type="hidden" name="ocr_reference" value="{{ u.utr }}">
+                          <input type="hidden" name="payment_method" value="UPI">
+                          <input type="hidden" name="notes" value="{{ u.narration }}">
+                          <button class="btn small primary">Create Unclaimed{% if u.suggested_slab %} ({{ u.suggested_slab.name }}){% endif %}</button>
+                        </form>
+                      {% endif %}
                     </td>
                   </tr>
                 {% endfor %}

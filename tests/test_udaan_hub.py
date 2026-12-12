@@ -1231,6 +1231,236 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(locked_res.status_code, 429)
         self.assertIn("Too many failed attempts", locked_res.get_data(as_text=True))
 
+    def test_strict_role_permissions_admin_finance_viewer(self) -> None:
+        admin_csrf = self._login()
+
+        # Admin seeds a registration + creates Finance (finuser) and Viewer (viewuser) BoD accounts
+        reg_res = self.client.post(
+            "/registrations/new",
+            data={
+                "_csrf": admin_csrf,
+                "name": "Role Check Guest",
+                "phone": "9876500099",
+                "email": "rolecheck@example.com",
+                "slab_id": "2",
+                "home_club": "RC Udaipur",
+                "zone": "Zone 1",
+                "food": "Regular",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(reg_res.status_code, 200)
+        with db_mod.db_conn() as con:
+            rid = int(
+                con.execute("SELECT id FROM registrations WHERE phone = '9876500099'").fetchone()["id"]
+            )
+            og_slab_id = int(con.execute("SELECT id FROM slabs ORDER BY id LIMIT 1").fetchone()["id"])
+
+        bulk_res = self.client.post(
+            "/account",
+            data={
+                "_csrf": admin_csrf,
+                "form_kind": "team_bulk_create",
+                "roster_text": "finuser,Finance@123,finance\nviewuser,Viewer@123,viewer",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(bulk_res.status_code, 200)
+
+        # ── 1. FINANCER: ONLY add / update money ─────────────────────────────
+        fin_c = self.app.test_client()
+        f_login_csrf = self._get_csrf(fin_c.get("/login").get_data(as_text=True))
+        f_home = fin_c.post(
+            "/login",
+            data={"_csrf": f_login_csrf, "username": "finuser", "password": "Finance@123"},
+            follow_redirects=True,
+        )
+        self.assertEqual(f_home.status_code, 200)
+        f_csrf = self._get_csrf(f_home.get_data(as_text=True))
+
+        # Allowed money reads & UI check
+        pay_html = fin_c.get("/payments").get_data(as_text=True)
+        self.assertIn("Update Money", pay_html)
+        self.assertIn("Log Unclaimed", pay_html)
+        self.assertNotIn("Edit details", pay_html)
+
+        reg_list_html = fin_c.get("/registrations").get_data(as_text=True)
+        self.assertIn("Update Money", reg_list_html)
+        self.assertNotIn("Delete", reg_list_html)
+
+        fin_acc_html = fin_c.get("/account").get_data(as_text=True)
+        self.assertIn("Financer", fin_acc_html)
+        self.assertNotIn("BoD Members", fin_acc_html)
+        self.assertNotIn("Download Full Backup", fin_acc_html)
+
+        self.assertEqual(fin_c.get("/payments/reconcile").status_code, 200)
+        self.assertNotIn("/registrations/new", fin_c.get("/payments/reconcile").get_data(as_text=True))
+
+        # Allowed money updates
+        upd_res = fin_c.post(
+            f"/registrations/{rid}/payment/update",
+            data={
+                "_csrf": f_csrf,
+                "amount": "6999",
+                "payment_method": "NEFT",
+                "ocr_reference": "FINUTR99887766",
+                "payment_status": "Paid",
+            },
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(upd_res.status_code, 200)
+        self.assertTrue(upd_res.get_json()["ok"])
+        with db_mod.db_conn() as con:
+            r_row = con.execute("SELECT * FROM registrations WHERE id = ?", (rid,)).fetchone()
+            self.assertEqual(r_row["name"], "Role Check Guest")
+            self.assertEqual(r_row["phone"], "9876500099")
+            self.assertEqual(int(r_row["amount"]), 6999)
+            self.assertEqual(r_row["payment_method"], "NEFT")
+            self.assertEqual(r_row["ocr_reference"], "FINUTR99887766")
+            self.assertEqual(r_row["payment_status"], "Paid")
+
+        unc_res = fin_c.post(
+            "/payments/unclaimed",
+            data={
+                "_csrf": f_csrf,
+                "slab_id": str(og_slab_id),
+                "amount": "6255",
+                "payment_method": "UPI",
+                "ocr_reference": "OGFIN123456",
+                "notes": "Logged by finuser",
+            },
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(unc_res.status_code, 200)
+        self.assertTrue(unc_res.get_json()["ok"])
+
+        exp_add = fin_c.post(
+            "/expenses",
+            data={
+                "_csrf": f_csrf,
+                "title": "Stage Lights Advance",
+                "category": "Decor & Stage",
+                "vendor": "Raja Lights",
+                "amount": "12000",
+                "payment_status": "Pending",
+                "payment_method": "UPI",
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(exp_add.status_code, 302)
+        with db_mod.db_conn() as con:
+            eid = int(
+                con.execute("SELECT id FROM expenses WHERE title = 'Stage Lights Advance'").fetchone()["id"]
+            )
+        tog_res = fin_c.post(
+            f"/expenses/{eid}/toggle",
+            data={"_csrf": f_csrf},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(tog_res.status_code, 200)
+        self.assertEqual(tog_res.get_json()["payment_status"], "Paid")
+        self.assertEqual(
+            fin_c.post("/expenses/budgets", data={"_csrf": f_csrf, "budget_0": "40000"}).status_code,
+            302,
+        )
+
+        # Financer MUST be blocked (403) from non-money / admin routes
+        fin_blocked_gets = [
+            "/registrations/new",
+            f"/registrations/{rid}/edit",
+            "/registrations/import",
+            "/slabs",
+            "/google-sync",
+            "/backup.zip",
+            "/activity",
+            "/operations",
+            "/desk",
+            "/passes",
+            "/announcements",
+        ]
+        for path in fin_blocked_gets:
+            self.assertEqual(fin_c.get(path).status_code, 403, f"Expected 403 GET {path} for finance")
+
+        fin_blocked_posts = [
+            ("/registrations/new", {"_csrf": f_csrf, "name": "Hacked", "phone": "9999988888", "slab_id": "2"}),
+            (f"/registrations/{rid}/edit", {"_csrf": f_csrf, "name": "Changed", "phone": "9876500099", "slab_id": "2"}),
+            (f"/registrations/{rid}/delete", {"_csrf": f_csrf}),
+            ("/registrations/import", {"_csrf": f_csrf}),
+            ("/slabs", {"_csrf": f_csrf}),
+            ("/google-sync", {"_csrf": f_csrf}),
+            ("/google-sync/run", {"_csrf": f_csrf}),
+            ("/restore-backup", {"_csrf": f_csrf}),
+            (f"/expenses/{eid}/delete", {"_csrf": f_csrf}),
+        ]
+        for path, payload in fin_blocked_posts:
+            res = fin_c.post(path, data=payload)
+            self.assertEqual(res.status_code, 403, f"Expected 403 POST {path} for finance")
+
+        # ── 2. VIEWER: STRICTLY READ-ONLY (view only, zero edit/update) ──────
+        view_c = self.app.test_client()
+        v_login_csrf = self._get_csrf(view_c.get("/login").get_data(as_text=True))
+        v_home = view_c.post(
+            "/login",
+            data={"_csrf": v_login_csrf, "username": "viewuser", "password": "Viewer@123"},
+            follow_redirects=True,
+        )
+        self.assertEqual(v_home.status_code, 200)
+        v_csrf = self._get_csrf(v_home.get_data(as_text=True))
+
+        self.assertEqual(view_c.get("/").status_code, 200)
+        v_reg_html = view_c.get("/registrations").get_data(as_text=True)
+        self.assertNotIn("Bulk Approve", v_reg_html)
+        self.assertNotIn("Update Money", v_reg_html)
+
+        v_pay_html = view_c.get("/payments").get_data(as_text=True)
+        self.assertIn("Read-Only View", v_pay_html)
+        self.assertNotIn("Approve payment", v_pay_html)
+        self.assertNotIn("Update Money", v_pay_html)
+        self.assertNotIn("Log Money Received", v_pay_html)
+        self.assertNotIn("Save note", v_pay_html)
+
+        v_exp_html = view_c.get("/expenses").get_data(as_text=True)
+        self.assertIn("Stage Lights Advance", v_exp_html)
+        self.assertNotIn("Add Expense", v_exp_html)
+        self.assertNotIn("Set Budgets", v_exp_html)
+
+        self.assertEqual(view_c.get("/reports.csv").status_code, 200)
+        self.assertEqual(view_c.get("/expenses.csv").status_code, 200)
+        v_acc_html = view_c.get("/account").get_data(as_text=True)
+        self.assertIn("Read-Only Account", v_acc_html)
+        self.assertNotIn("BoD Members", v_acc_html)
+
+        # Viewer MUST get 403 on ALL admin routes + ALL money mutations
+        for path in ("/payments/reconcile", "/slabs", "/google-sync", "/backup.zip", "/activity", "/registrations/new"):
+            self.assertEqual(view_c.get(path).status_code, 403, f"Expected 403 GET {path} for viewer")
+
+        view_blocked_posts = [
+            ("/expenses", {"_csrf": v_csrf, "title": "Rogue", "amount": "500"}),
+            ("/expenses/budgets", {"_csrf": v_csrf, "budget_0": "99999"}),
+            (f"/expenses/{eid}/toggle", {"_csrf": v_csrf}),
+            (f"/expenses/{eid}/delete", {"_csrf": v_csrf}),
+            ("/payments/unclaimed", {"_csrf": v_csrf, "slab_id": str(og_slab_id), "amount": "500"}),
+            (f"/registrations/{rid}/payment/update", {"_csrf": v_csrf, "amount": "100", "payment_status": "Pending"}),
+            (f"/registrations/{rid}/payment/approve", {"_csrf": v_csrf}),
+            (f"/registrations/{rid}/payment/reject", {"_csrf": v_csrf}),
+            (f"/registrations/{rid}/review-note", {"_csrf": v_csrf, "review_note": "no"}),
+            ("/registrations/bulk-approve", {"_csrf": v_csrf, "rids": str(rid)}),
+            ("/payments/batch-ocr", {"_csrf": v_csrf}),
+        ]
+        for path, payload in view_blocked_posts:
+            res = view_c.post(path, data=payload)
+            self.assertEqual(res.status_code, 403, f"Expected 403 POST {path} for viewer")
+
+        # ── 3. ADMIN retains full access ─────────────────────────────────────
+        self.assertEqual(self.client.get("/slabs").status_code, 200)
+        self.assertEqual(self.client.get("/activity").status_code, 200)
+        del_exp = self.client.post(
+            f"/expenses/{eid}/delete",
+            data={"_csrf": admin_csrf},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(del_exp.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

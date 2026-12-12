@@ -4,24 +4,28 @@
 {% block subheading %}Search, segment by slab, zone, or food, and manage participant details{% endblock %}
 {% block header_actions %}
   <div class="actions-row">
-    <form method="post" action="{{ url_for('main.google_sync_run') }}" data-ajax>
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="hero-cta-ghost">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-        Sync Forms
-      </button>
-    </form>
-    <a class="hero-cta-ghost" href="{{ url_for('main.import_registrations') }}">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-      Import CSV
-    </a>
-    <a class="hero-cta-ghost" href="{{ url_for('main.registration_form', unclaimed=1) }}">
-      Unclaimed Entry
-    </a>
-    <a class="hero-cta-white" href="{{ url_for('main.registration_form') }}">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      Add registration
-    </a>
+    {% if current_role == 'admin' %}
+      <form method="post" action="{{ url_for('main.google_sync_run') }}" data-ajax>
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="hero-cta-ghost">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          Sync Forms
+        </button>
+      </form>
+      <a class="hero-cta-ghost" href="{{ url_for('main.import_registrations') }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        Import CSV
+      </a>
+      <a class="hero-cta-ghost" href="{{ url_for('main.registration_form', unclaimed=1) }}">
+        Unclaimed Entry
+      </a>
+      <a class="hero-cta-white" href="{{ url_for('main.registration_form') }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Add registration
+      </a>
+    {% elif current_role == 'finance' %}
+      <a class="hero-cta-white" href="{{ url_for('main.payments') }}">Manage Payments &amp; Money</a>
+    {% endif %}
   </div>
 {% endblock %}
 {% block content %}
@@ -71,18 +75,20 @@
   <button type="button" class="chip" data-value="Rejected" aria-pressed="false">Rejected</button>
 </div>
 
-<form id="bulk-approve-form" class="bulk-bar" method="post" action="{{ url_for('main.bulk_approve_registrations') }}" data-ajax data-bulk-bar hidden>
-  <input type="hidden" name="_csrf" value="{{ csrf }}">
-  <div data-bulk-inputs hidden></div>
-  <div class="actions-row">
-    <strong class="tnum"><span data-bulk-count>0</span> selected</strong>
-    <span class="sub-text" style="margin:0">Approve selected registrations &amp; mark Paid</span>
-  </div>
-  <div class="actions-row">
-    <button type="button" class="btn small" data-bulk-clear>Clear</button>
-    <button class="btn small primary">Approve selected</button>
-  </div>
-</form>
+{% if current_role in ('admin', 'finance') %}
+  <form id="bulk-approve-form" class="bulk-bar" method="post" action="{{ url_for('main.bulk_approve_registrations') }}" data-ajax data-bulk-bar hidden>
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div data-bulk-inputs hidden></div>
+    <div class="actions-row">
+      <strong class="tnum"><span data-bulk-count>0</span> selected</strong>
+      <span class="sub-text" style="margin:0">Approve selected registrations &amp; mark Paid</span>
+    </div>
+    <div class="actions-row">
+      <button type="button" class="btn small" data-bulk-clear>Clear</button>
+      <button class="btn small primary">Approve selected</button>
+    </div>
+  </form>
+{% endif %}
 
 {% macro render_desktop_table(items) %}
   <div class="card table-card desktop-table-wrap">
@@ -90,7 +96,9 @@
       <table>
         <thead>
           <tr>
-            <th style="width:36px"><input type="checkbox" id="bulk-select-all" aria-label="Select all visible registrations"></th>
+            {% if current_role in ('admin', 'finance') %}
+              <th style="width:36px"><input type="checkbox" id="bulk-select-all" aria-label="Select all visible registrations"></th>
+            {% endif %}
             <th>Participant</th>
             <th>Contact</th>
             <th>Slab · Zone · Food</th>
@@ -104,9 +112,11 @@
           {% for r in items %}
             <tr data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
               {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
-              <td>
-                <input type="checkbox" value="{{ r.id }}" data-bulk-check aria-label="Select {{ r.name }}">
-              </td>
+              {% if current_role in ('admin', 'finance') %}
+                <td>
+                  <input type="checkbox" value="{{ r.id }}" data-bulk-check aria-label="Select {{ r.name }}">
+                </td>
+              {% endif %}
               <td>
                 <div class="person-cell">
                   <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ initials or 'U' }}</span>
@@ -151,7 +161,11 @@
               </td>
               <td>
                 <div class="actions-row">
-                  <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
+                  {% if current_role == 'admin' %}
+                    <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
+                  {% elif current_role == 'finance' %}
+                    <a class="btn small" href="{{ url_for('main.payments', selected=r.id) }}">Update Money</a>
+                  {% endif %}
                   {% if r.phone %}
                     <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
                   {% endif %}
@@ -179,7 +193,9 @@
       <article class="m-card" data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
         <div class="m-card-head">
           <div style="display:flex;align-items:flex-start;gap:10px;min-width:0">
-            <input type="checkbox" value="{{ r.id }}" data-bulk-check aria-label="Select {{ r.name }}" style="margin-top:3px">
+            {% if current_role in ('admin', 'finance') %}
+              <input type="checkbox" value="{{ r.id }}" data-bulk-check aria-label="Select {{ r.name }}" style="margin-top:3px">
+            {% endif %}
             <div style="min-width:0">
               <strong style="font-size:15px">{{ r.name }}</strong>
               <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.phone or 'Unclaimed' }}</span>
@@ -202,7 +218,11 @@
           <div><small>Food</small><strong>{{ r.food_label }}{% if r.partner_food %} + {{ r.partner_food }}{% endif %}</strong></div>
         </div>
         <div class="actions-row">
-          <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
+          {% if current_role == 'admin' %}
+            <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit</a>
+          {% elif current_role == 'finance' %}
+            <a class="btn small" href="{{ url_for('main.payments', selected=r.id) }}">Update Money</a>
+          {% endif %}
           <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image">Pass Card</button>
           {% if r.payment_file %}
             <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay proof</button>

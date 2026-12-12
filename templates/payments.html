@@ -3,25 +3,78 @@
 {% block heading %}Payment review{% endblock %}
 {% block subheading %}OCR screening, bank CSV reconciliation, duplicate protection, and confirmation emails{% endblock %}
 {% block header_actions %}
-  <div class="actions-row">
-    <a class="hero-cta-ghost" href="{{ url_for('main.reconcile_payments') }}">Bank CSV Match</a>
-    {% if unscanned_count > 0 %}
-      <button type="button" class="hero-cta-white" data-batch-ocr data-url="{{ url_for('main.batch_payment_ocr') }}">
-        Auto-Scan {{ unscanned_count }} Proof{{ '' if unscanned_count == 1 else 's' }}
-      </button>
-    {% endif %}
-  </div>
+  {% if current_role in ('admin', 'finance') %}
+    <div class="actions-row">
+      <a class="hero-cta-ghost" href="{{ url_for('main.reconcile_payments') }}">Bank CSV Match</a>
+      {% if unscanned_count > 0 %}
+        <button type="button" class="hero-cta-white" data-batch-ocr data-url="{{ url_for('main.batch_payment_ocr') }}">
+          Auto-Scan {{ unscanned_count }} Proof{{ '' if unscanned_count == 1 else 's' }}
+        </button>
+      {% endif %}
+    </div>
+  {% endif %}
 {% endblock %}
 {% block content %}
+{% set can_money = current_role in ('admin', 'finance') %}
+{% set sel_raw = request.args.get('selected', '') %}
+{% set sel_id = (sel_raw|int) if sel_raw.isdigit() else 0 %}
+{% set sel_ns = namespace(found=false) %}
+{% for item in rows %}{% if sel_id and item.id == sel_id %}{% set sel_ns.found = true %}{% endif %}{% endfor %}
+
 <div class="notice-banner" style="justify-content:space-between">
-  <div><strong>Verify funds in your bank/UPI app before approving.</strong> Screenshots and OCR readings are advisory only and never auto-approve payments.</div>
-  {% if missing_emails_count > 0 %}
-    <form method="post" action="{{ url_for('main.send_missing_emails') }}" data-ajax data-confirm="Send confirmation emails to {{ missing_emails_count }} Paid participant(s) who have not received theirs yet?">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn small primary" style="white-space:nowrap">Send {{ missing_emails_count }} Missing Email{{ '' if missing_emails_count == 1 else 's' }}</button>
-    </form>
+  {% if can_money %}
+    <div><strong>Verify funds in your bank/UPI app before approving.</strong> Screenshots and OCR readings are advisory only and never auto-approve payments.</div>
+    <div class="actions-row">
+      {% if missing_emails_count > 0 %}
+        <form method="post" action="{{ url_for('main.send_missing_emails') }}" data-ajax data-confirm="Send confirmation emails to {{ missing_emails_count }} Paid participant(s) who have not received theirs yet?">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <button class="btn small primary" style="white-space:nowrap">Send {{ missing_emails_count }} Missing Email{{ '' if missing_emails_count == 1 else 's' }}</button>
+        </form>
+      {% endif %}
+    </div>
+  {% else %}
+    <div><strong>Read-Only View ({{ current_role|title }}):</strong> You can inspect payment statuses, proofs, and pass cards, but cannot add, approve, or modify money.</div>
   {% endif %}
 </div>
+
+{% if can_money %}
+  <details class="card" style="margin-bottom:14px;padding:12px 16px">
+    <summary style="cursor:pointer;font-weight:700;font-size:13.5px;display:flex;align-items:center;justify-content:space-between">
+      <span>+ Log Unclaimed / Anonymous Money Received (Finance Entry)</span>
+      <span class="sub-text" style="margin:0">Records Paid entry into any slab (even closed) without editing participant details</span>
+    </summary>
+    <form method="post" action="{{ url_for('main.create_unclaimed_payment') }}" style="margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <div class="field">
+        <label for="unc-slab">Slab</label>
+        <select id="unc-slab" name="slab_id" required>
+          {% for s in slabs %}
+            <option value="{{ s.id }}">{{ s.name }} ({{ s.price|inr }}){{ ' [Closed]' if not s.is_open else '' }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="unc-amt">Amount Received (INR) *</label>
+        <input id="unc-amt" type="number" name="amount" min="0" required placeholder="6255">
+      </div>
+      <div class="field">
+        <label for="unc-mode">Payment Mode</label>
+        <input id="unc-mode" name="payment_method" value="UPI" placeholder="UPI, Bank, Cash">
+      </div>
+      <div class="field">
+        <label for="unc-utr">UTR / Ref (Optional)</label>
+        <input id="unc-utr" name="ocr_reference" placeholder="e.g. 671009445980">
+      </div>
+      <div class="field">
+        <label for="unc-note">Sender Hint / Notes</label>
+        <input id="unc-note" name="notes" placeholder="Received via UPI without name">
+      </div>
+      <div>
+        <button class="btn primary block">Log Money Received</button>
+      </div>
+    </form>
+  </details>
+{% endif %}
 
 <div class="chips" data-chips>
   <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
@@ -35,7 +88,8 @@
     {% for r in rows %}
       {% set ocr_low = (r.ocr_status or '')|lower %}
       {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
-      <button type="button" class="queue-item {{ 'selected' if loop.first else '' }}" data-filter-item data-status="{{ r.payment_status }}" data-target="p{{ r.id }}">
+      {% set is_sel = (r.id == sel_id) if sel_ns.found else loop.first %}
+      <button type="button" class="queue-item {{ 'selected' if is_sel else '' }}" data-filter-item data-status="{{ r.payment_status }}" data-target="p{{ r.id }}">
         <div class="person-cell">
           <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ initials or 'U' }}</span>
           <div style="min-width:0">
@@ -62,7 +116,8 @@
 
   <div>
     {% for r in rows %}
-      <article class="card payment-pane" id="p{{ r.id }}" {% if not loop.first %}hidden{% endif %}>
+      {% set is_sel = (r.id == sel_id) if sel_ns.found else loop.first %}
+      <article class="card payment-pane" id="p{{ r.id }}" {% if not is_sel %}hidden{% endif %}>
         <div class="card-header">
           <div>
             <h3 class="card-title" style="font-size:18px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
@@ -85,7 +140,9 @@
               Next
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
-            <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit details</a>
+            {% if current_role == 'admin' %}
+              <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id) }}">Edit details</a>
+            {% endif %}
           </div>
         </div>
 
@@ -133,12 +190,14 @@
           <div class="proof-preview-wrap">
             <div style="flex:1;min-width:220px">
               <strong>Google Drive Payment Screenshot</strong>
-              <span class="sub-text">Click <strong>Run OCR</strong> to auto-fetch from Drive, or upload a screenshot copy directly.</span>
-              <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:220px">
-                <button class="btn small">Upload &amp; Run OCR</button>
-              </form>
+              <span class="sub-text">{{ 'Click Run OCR to auto-fetch from Drive, or upload a screenshot copy directly.' if can_money else 'Linked via Google Drive.' }}</span>
+              {% if can_money %}
+                <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:220px">
+                  <button class="btn small">Upload &amp; Run OCR</button>
+                </form>
+              {% endif %}
             </div>
             <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Open Drive proof ↗</a>
           </div>
@@ -146,11 +205,13 @@
           <div class="proof-preview-wrap">
             <div style="flex:1;min-width:220px">
               <span class="card-subtitle">No payment screenshot attached yet.</span>
-              <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:220px">
-                <button class="btn small">Upload &amp; Run OCR</button>
-              </form>
+              {% if can_money %}
+                <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:220px">
+                  <button class="btn small">Upload &amp; Run OCR</button>
+                </form>
+              {% endif %}
             </div>
           </div>
         {% endif %}
@@ -169,49 +230,82 @@
           {% elif r.id_file_url %}
             <a class="btn small" href="{{ r.id_file_url }}" target="_blank" rel="noopener">Drive ID proof ↗</a>
           {% endif %}
-          {% if r.payment_file or r.payment_file_url %}
-            <form method="post" action="{{ url_for('main.payment_ocr', rid=r.id) }}" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}">
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <button class="btn small">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
-                Run OCR
-              </button>
-            </form>
-          {% endif %}
-          {% if r.payment_status != 'Paid' %}
-            <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='approve') }}" data-ajax data-confirm="Have you verified the transaction in your account? Approve payment for {{ r.name }}?">
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <button class="btn small success">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
-                Approve payment
-              </button>
-            </form>
-          {% endif %}
-          {% if r.payment_status != 'Rejected' %}
-            <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='reject') }}" data-ajax data-confirm="Reject payment for {{ r.name }}?">
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <button class="btn small danger">Reject</button>
-            </form>
-          {% endif %}
-          {% if r.payment_status != 'Pending' %}
-            <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='pending') }}" data-ajax>
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <button class="btn small">Reset to Pending</button>
-            </form>
-          {% endif %}
-          {% if r.payment_status == 'Paid' and not r.email_sent_at %}
-            <form method="post" action="{{ url_for('main.resend_confirmation', rid=r.id) }}" data-ajax>
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <button class="btn small primary">Send confirmation email</button>
-            </form>
+          {% if can_money %}
+            {% if r.payment_file or r.payment_file_url %}
+              <form method="post" action="{{ url_for('main.payment_ocr', rid=r.id) }}" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button class="btn small">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+                  Run OCR
+                </button>
+              </form>
+            {% endif %}
+            {% if r.payment_status != 'Paid' %}
+              <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='approve') }}" data-ajax data-confirm="Have you verified the transaction in your account? Approve payment for {{ r.name }}?">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button class="btn small success">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+                  Approve payment
+                </button>
+              </form>
+            {% endif %}
+            {% if r.payment_status != 'Rejected' %}
+              <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='reject') }}" data-ajax data-confirm="Reject payment for {{ r.name }}?">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button class="btn small danger">Reject</button>
+              </form>
+            {% endif %}
+            {% if r.payment_status != 'Pending' %}
+              <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='pending') }}" data-ajax>
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button class="btn small">Reset to Pending</button>
+              </form>
+            {% endif %}
+            {% if r.payment_status == 'Paid' and not r.email_sent_at %}
+              <form method="post" action="{{ url_for('main.resend_confirmation', rid=r.id) }}" data-ajax>
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button class="btn small primary">Send confirmation email</button>
+              </form>
+            {% endif %}
           {% endif %}
         </div>
 
-        <form class="note-form" method="post" action="{{ url_for('main.payment_review_note', rid=r.id) }}" data-ajax>
-          <input type="hidden" name="_csrf" value="{{ csrf }}">
-          <input class="input" name="review_note" value="{{ r.review_note or '' }}" placeholder="Internal admin review note (optional)…">
-          <button class="btn small">Save note</button>
-        </form>
+        {% if can_money %}
+          <form method="post" action="{{ url_for('main.payment_money_update', rid=r.id) }}" style="margin-top:14px;padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;align-items:end">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <div class="field">
+              <label for="m-amt-{{ r.id }}">Amount (INR)</label>
+              <input id="m-amt-{{ r.id }}" type="number" name="amount" min="0" value="{{ r.amount if r.amount is not none else '' }}" placeholder="Amount">
+            </div>
+            <div class="field">
+              <label for="m-mode-{{ r.id }}">Payment Mode</label>
+              <input id="m-mode-{{ r.id }}" name="payment_method" value="{{ r.payment_method or '' }}" placeholder="UPI, Bank, Cash">
+            </div>
+            <div class="field">
+              <label for="m-utr-{{ r.id }}">UTR / Ref</label>
+              <input id="m-utr-{{ r.id }}" name="ocr_reference" value="{{ r.ocr_reference or '' }}" placeholder="UTR number">
+            </div>
+            <div class="field">
+              <label for="m-st-{{ r.id }}">Status</label>
+              <select id="m-st-{{ r.id }}" name="payment_status">
+                <option value="Pending" {% if r.payment_status == 'Pending' %}selected{% endif %}>Pending</option>
+                <option value="Paid" {% if r.payment_status == 'Paid' %}selected{% endif %}>Paid</option>
+                <option value="Rejected" {% if r.payment_status == 'Rejected' %}selected{% endif %}>Rejected</option>
+              </select>
+            </div>
+            <div>
+              <button class="btn small primary block">Update Money</button>
+            </div>
+          </form>
+
+          <form class="note-form" method="post" action="{{ url_for('main.payment_review_note', rid=r.id) }}" data-ajax>
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input class="input" name="review_note" value="{{ r.review_note or '' }}" placeholder="Internal finance / admin review note (optional)…">
+            <button class="btn small">Save note</button>
+          </form>
+        {% elif r.review_note %}
+          <p class="sub-text" style="margin-top:12px"><strong>Review Note:</strong> {{ r.review_note }}</p>
+        {% endif %}
 
         {% if r.payment_status == 'Paid' and r.email_sent_at %}
           <p class="sub-text" style="margin-top:10px;color:var(--success)">✓ Confirmation email sent at {{ r.email_sent_at }}</p>
