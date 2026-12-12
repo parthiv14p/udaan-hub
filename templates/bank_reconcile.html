@@ -68,7 +68,7 @@
           <div class="card-header" style="padding:14px 18px;margin:0;border-bottom:1px solid var(--border)">
             <h3 class="card-title">Exact Bank Matches Ready to Approve ({{ report.exact_matches|length }})</h3>
           </div>
-          <div class="table-wrap">
+          <div class="table-wrap desktop-table-wrap">
             <table>
               <thead>
                 <tr><th>Participant</th><th>Slab</th><th>Bank UTR</th><th>Amount</th><th>Action</th></tr>
@@ -93,6 +93,24 @@
                 {% endfor %}
               </tbody>
             </table>
+          </div>
+          <div class="mobile-cards" style="padding:12px">
+            {% for m in report.exact_matches %}
+              <div class="m-card" style="padding:12px;box-shadow:none">
+                <div class="m-card-head">
+                  <div>
+                    <strong>{{ m.reg.name }}</strong>
+                    <span class="sub-text mono">UDAAN-{{ '%04d'|format(m.reg.id) }} · {{ m.reg.slab_name }}</span>
+                  </div>
+                  <strong class="tnum" style="color:var(--success)">₹{{ "{:,}".format(m.amount) }}</strong>
+                </div>
+                <span class="sub-text mono">UTR: {{ m.utr }}</span>
+                <form method="post" action="{{ url_for('main.payment_action', rid=m.reg.id, action='approve') }}" data-ajax>
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <button class="btn small success block">Approve Match</button>
+                </form>
+              </div>
+            {% endfor %}
           </div>
         </div>
       {% endif %}
@@ -120,7 +138,7 @@
               <p class="card-subtitle">Credits with no matching registration UTR — click to create an Unclaimed entry immediately</p>
             </div>
           </div>
-          <div class="table-wrap">
+          <div class="table-wrap desktop-table-wrap">
             <table>
               <thead><tr><th>Date</th><th>UTR</th><th>Narration</th><th>Credit</th><th>Quick Action</th></tr></thead>
               <tbody>
@@ -151,6 +169,34 @@
                 {% endfor %}
               </tbody>
             </table>
+          </div>
+          <div class="mobile-cards" style="padding:12px">
+            {% for u in report.unmatched_credits %}
+              <div class="m-card" style="padding:12px;box-shadow:none">
+                <div class="m-card-head">
+                  <div>
+                    <strong class="mono">{{ u.utr }}</strong>
+                    <span class="sub-text">{{ u.date or '—' }} · {{ u.narration }}</span>
+                  </div>
+                  <strong class="tnum">₹{{ "{:,}".format(u.amount) }}</strong>
+                </div>
+                {% if current_role == 'admin' %}
+                  <a class="btn small primary block" href="{{ url_for('main.registration_form', unclaimed=1, slab_id=u.suggested_slab.id if u.suggested_slab else '', amount=u.amount, utr=u.utr) }}">
+                    Create Unclaimed{% if u.suggested_slab %} ({{ u.suggested_slab.name }}){% endif %}
+                  </a>
+                {% else %}
+                  <form method="post" action="{{ url_for('main.create_unclaimed_payment') }}">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="slab_id" value="{{ u.suggested_slab.id if u.suggested_slab else '' }}">
+                    <input type="hidden" name="amount" value="{{ u.amount }}">
+                    <input type="hidden" name="ocr_reference" value="{{ u.utr }}">
+                    <input type="hidden" name="payment_method" value="UPI">
+                    <input type="hidden" name="notes" value="{{ u.narration }}">
+                    <button class="btn small primary block">Create Unclaimed{% if u.suggested_slab %} ({{ u.suggested_slab.name }}){% endif %}</button>
+                  </form>
+                {% endif %}
+              </div>
+            {% endfor %}
           </div>
         </div>
       {% endif %}

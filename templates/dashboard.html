@@ -289,7 +289,9 @@
             </div>
             <div style="display:flex;align-items:center;justify-content:space-between;font-size:12.5px">
               <strong class="tnum">₹{{ "{:,}".format(e.amount) }}</strong>
-              <a class="btn small ghost" href="{{ url_for('main.expenses', edit=e.id) }}">Edit</a>
+              {% if current_role in ('admin', 'finance') %}
+                <a class="btn small ghost" href="{{ url_for('main.expenses', edit=e.id) }}">Edit</a>
+              {% endif %}
             </div>
           </div>
         {% endfor %}

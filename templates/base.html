@@ -10,20 +10,23 @@
   <meta name="apple-mobile-web-app-title" content="UDAAN HUB">
   <meta name="csrf-token" content="{{ csrf }}">
   <link rel="manifest" href="{{ url_for('main.webmanifest') }}">
-  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/udaan-180.png') }}">
-  <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/udaan-192.png') }}">
+  <link rel="shortcut icon" href="{{ url_for('static', filename='icons/udaan.ico') }}?v=14">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/udaan-180.png') }}?v=14">
+  <link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='icons/udaan-192.png') }}?v=14">
   <title>{% block title %}UDAAN HUB{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"></noscript>
   <script>
     if (localStorage.getItem("udaan-theme") === "dark") {
       document.documentElement.setAttribute("data-theme", "dark");
     }
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=14">
 </head>
 <body data-authenticated="{{ '1' if session.get('user_id') else '0' }}">
+  <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
 {% if session.get('user_id') %}
   <div class="app-shell">
     <!-- Option 3 Executive Sapphire Gradient Hero + Top Navigation -->
@@ -32,7 +35,7 @@
         <div class="topbar-inner">
           <div class="topbar-left">
             <a class="brand-link" href="{{ url_for('main.dashboard') }}">
-              <img class="brand-logo" src="{{ url_for('static', filename='udaan-logo.png') }}" alt="UDAAN HUB">
+              <img class="brand-logo" src="{{ url_for('static', filename='udaan-logo.png') }}?v=14" alt="UDAAN HUB">
               <span class="brand-title">UDAAN</span>
             </a>
 
@@ -69,12 +72,14 @@
               <span id="live-status-text">Live</span>
             </span>
             <div class="sapphire-icons">
-              <a class="icon-btn" href="{{ url_for('main.reports_csv') }}" title="Export Registrations CSV" aria-label="Export Registrations CSV">
+              <a class="icon-btn mobile-hide-xs" href="{{ url_for('main.reports_csv') }}" title="Export Registrations CSV" aria-label="Export Registrations CSV">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               </a>
-              <a class="icon-btn" href="{{ url_for('main.account') }}" title="iOS App, Remote & Backup" aria-label="iOS App, Remote & Backup">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-              </a>
+              {% if current_role == 'admin' %}
+                <a class="icon-btn" href="{{ url_for('main.account') }}" title="BoD Access, iOS &amp; Backup" aria-label="BoD Access, iOS &amp; Backup">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                </a>
+              {% endif %}
               <button type="button" id="theme-toggle" class="icon-btn" title="Toggle theme" aria-label="Toggle theme">
                 <svg data-icon-moon viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
                 <svg data-icon-sun hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
@@ -168,11 +173,11 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             Import CSV
           </a>
+          <a class="sheet-link" href="{{ url_for('main.account') }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            BoD Access &amp; Backup
+          </a>
         {% endif %}
-        <a class="sheet-link" href="{{ url_for('main.account') }}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-          {{ 'iOS & Backup' if current_role == 'admin' else 'Account & Password' }}
-        </a>
         <a class="sheet-link" href="{{ url_for('main.reports_csv') }}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Registrations CSV
@@ -206,7 +211,6 @@
 {% endif %}
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <script src="https://cdn.jsdelivr.net/npm/apexcharts@4.5.0/dist/apexcharts.min.js" defer></script>
-  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=14" defer></script>
 </body>
 </html>

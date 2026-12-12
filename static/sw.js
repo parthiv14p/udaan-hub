@@ -1,11 +1,12 @@
-const CACHE_NAME = "udaan-hub-static-v13";
+const CACHE_NAME = "udaan-hub-static-v14";
 const STATIC_ASSETS = [
-  "/static/css/app.css",
-  "/static/js/app.js",
-  "/static/udaan-logo.png",
-  "/static/icons/udaan-180.png",
-  "/static/icons/udaan-192.png",
-  "/static/icons/udaan-512.png"
+  "/static/css/app.css?v=14",
+  "/static/js/app.js?v=14",
+  "/static/udaan-logo.png?v=14",
+  "/static/udaan-banner.png?v=14",
+  "/static/icons/udaan-180.png?v=14",
+  "/static/icons/udaan-192.png?v=14",
+  "/static/icons/udaan-512.png?v=14"
 ];
 
 self.addEventListener("install", (event) => {

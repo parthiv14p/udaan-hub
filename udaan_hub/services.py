@@ -25,7 +25,7 @@ from typing import Any
 import requests
 from werkzeug.utils import secure_filename
 
-from .config import ALLOWED_EXTENSIONS, ROOT, SLAB_SOURCES, UPLOAD_DIR
+from .config import ALLOWED_EXTENSIONS, ROOT, SLAB_SOURCES, STATIC_DIR, UPLOAD_DIR
 from .db import (
     DEFAULT_SLAB_EMAILS,
     db_conn,
@@ -1317,6 +1317,21 @@ def render_pass_receipt_png(row: dict[str, Any], pass_url: str = "") -> io.Bytes
     st_w = int(draw.textlength(status_txt, font=f_badge)) + 40
     draw.rounded_rectangle([(996 - st_w, 34), (996, 78)], radius=22, fill=pill_bg)
     draw.text((996 - st_w + 20, 46), status_txt, fill=pill_fg, font=f_badge)
+
+    banner_path = STATIC_DIR / "udaan-banner.png"
+    if banner_path.is_file():
+        try:
+            draw.rounded_rectangle([(824, 88), (996, 162)], radius=14, fill="#06070c", outline="#f5c451", width=1)
+            b_img = Image.open(banner_path).convert("RGB")
+            b_w = 156
+            b_h = max(20, int(round(b_w * b_img.height / max(1, b_img.width))))
+            if b_h > 64:
+                b_h = 64
+                b_w = int(round(b_h * b_img.width / max(1, b_img.height)))
+            b_res = b_img.resize((b_w, b_h), Image.Resampling.LANCZOS)
+            img.paste(b_res, (824 + (172 - b_w) // 2, 88 + (74 - b_h) // 2))
+        except Exception:
+            pass
 
     # White Card Surface
     draw.rounded_rectangle([(40, 198), (1000, 540)], radius=22, fill="#ffffff", outline="#dbe5f2", width=2)

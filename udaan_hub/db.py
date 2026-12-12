@@ -14,7 +14,7 @@ from .config import DB_PATH
 
 _PG_POOL_LOCK = threading.Lock()
 _PG_POOL_URL = ""
-_PG_POOL: queue.LifoQueue[tuple[Any, float]] = queue.LifoQueue(maxsize=8)
+_PG_POOL: queue.LifoQueue[tuple[Any, float]] = queue.LifoQueue(maxsize=16)
 
 _SETTINGS_LOCK = threading.Lock()
 _SETTINGS_CACHE: dict[str, Any] = {"db_key": "", "loaded_at": 0.0, "data": {}}
@@ -102,7 +102,7 @@ def _acquire_pg_conn(db_url: str) -> Any:
             if getattr(raw, "closed", False) or getattr(raw, "broken", False):
                 raw.close()
                 continue
-            if now - last_used > 20.0:
+            if now - last_used > 45.0:
                 raw.execute("SELECT 1").fetchone()
                 raw.commit()
             return raw
@@ -133,13 +133,66 @@ def _release_pg_conn(db_url: str, raw: Any) -> None:
         pass
 
 
+def release_request_pg_conn() -> None:
+    """Return any request-scoped PostgreSQL connection to the pool at request teardown."""
+    try:
+        from flask import g, has_request_context
+
+        if not has_request_context():
+            return
+        raw = getattr(g, "_udaan_pg_raw", None)
+        db_url = getattr(g, "_udaan_pg_url", "")
+        g._udaan_pg_raw = None
+        g._udaan_pg_url = ""
+        g._udaan_pg_depth = 0
+        if raw is not None:
+            _release_pg_conn(db_url or get_database_url(), raw)
+    except Exception:
+        pass
+
+
 @contextmanager
 def db_conn() -> Iterator[Any]:
-    """Yield a thread-safe SQLite or pooled PostgreSQL connection with automatic commit/close."""
+    """Yield a thread-safe SQLite or request-reused pooled PostgreSQL connection."""
     db_url = get_database_url()
     if db_url:
+        try:
+            from flask import g, has_request_context
+            in_req = has_request_context()
+        except Exception:
+            g = None  # type: ignore[assignment]
+            in_req = False
+
+        if in_req and g is not None:
+            raw = getattr(g, "_udaan_pg_raw", None)
+            if raw is None or getattr(g, "_udaan_pg_url", "") != db_url or getattr(raw, "closed", False) or getattr(raw, "broken", False):
+                if raw is not None:
+                    _release_pg_conn(getattr(g, "_udaan_pg_url", db_url), raw)
+                raw = _acquire_pg_conn(db_url)
+                g._udaan_pg_raw = raw
+                g._udaan_pg_url = db_url
+                g._udaan_pg_depth = 0
+            depth = int(getattr(g, "_udaan_pg_depth", 0) or 0)
+            g._udaan_pg_depth = depth + 1
+            con: Any = _PgConn(raw)
+            try:
+                yield con
+                if depth == 0:
+                    con.commit()
+            except Exception:
+                try:
+                    con.rollback()
+                except Exception:
+                    pass
+                g._udaan_pg_raw = None
+                _release_pg_conn(db_url, raw)
+                raise
+            finally:
+                g._udaan_pg_depth = max(0, int(getattr(g, "_udaan_pg_depth", 1) or 1) - 1)
+            return
+
         raw = _acquire_pg_conn(db_url)
-        con: Any = _PgConn(raw)
+        con = _PgConn(raw)
         try:
             yield con
             con.commit()
@@ -329,8 +382,11 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             con.execute(f"ALTER TABLE slabs ADD COLUMN {col} {definition}")
 
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_reg_source_key ON registrations(source_key)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_reg_slab_id ON registrations(slab_id)")
     con.execute("CREATE INDEX IF NOT EXISTS idx_reg_payment_status ON registrations(payment_status)")
     con.execute("CREATE INDEX IF NOT EXISTS idx_reg_checked_in ON registrations(checked_in)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_expenses_status ON expenses(payment_status)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_expenses_category ON expenses(category)")
 
 
 def _init_postgres_schema(con: _PgConn) -> None:
@@ -467,8 +523,11 @@ def _init_postgres_schema(con: _PgConn) -> None:
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS guest_count INTEGER NOT NULL DEFAULT 1",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS partner_name TEXT",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS partner_food TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_reg_slab_id ON registrations(slab_id)",
         "CREATE INDEX IF NOT EXISTS idx_reg_payment_status ON registrations(payment_status)",
         "CREATE INDEX IF NOT EXISTS idx_reg_checked_in ON registrations(checked_in)",
+        "CREATE INDEX IF NOT EXISTS idx_expenses_status ON expenses(payment_status)",
+        "CREATE INDEX IF NOT EXISTS idx_expenses_category ON expenses(category)",
     ]
     for stmt in statements:
         con.execute(stmt)

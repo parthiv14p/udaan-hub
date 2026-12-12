@@ -71,6 +71,7 @@ def create_app() -> Flask:
     application.config["SESSION_COOKIE_HTTPONLY"] = True
     application.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=14)
     application.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
+    application.config["SEND_FILE_MAX_AGE_DEFAULT"] = timedelta(days=7)
 
     application.register_blueprint(bp)
 

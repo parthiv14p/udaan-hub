@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import hashlib
 import io
 import json
+import os
 import queue
 import re
 import secrets
@@ -40,7 +42,17 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 from .config import SLAB_SOURCES, STATIC_DIR, UPLOAD_DIR, get_server_host_port
-from .db import db_conn, delete_setting, get_setting, init_db, record_audit, set_setting
+from .db import (
+    DB_PATH,
+    db_conn,
+    delete_setting,
+    get_database_url,
+    get_setting,
+    init_db,
+    record_audit,
+    release_request_pg_conn,
+    set_setting,
+)
 from .realtime import broker, publish_event
 from .services import (
     batch_run_payment_ocr,
@@ -245,6 +257,22 @@ def _clear_login_failures(ip: str, username: str) -> None:
         _LOGIN_FAILS.pop(f"{ip}|{username.lower()}", None)
 
 
+_SESSION_CACHE_LOCK = threading.Lock()
+_SESSION_CACHE: dict[tuple[str, int], tuple[str, int, int, float]] = {}
+_SESSION_CACHE_TTL_SEC = 4.0
+_BADGES_CACHE_LOCK = threading.Lock()
+_BADGES_CACHE: dict[str, Any] = {"key": None, "badges": {"pending": 0, "total": 0, "checked_in": 0}}
+
+
+def _invalidate_user_cache(uid: int | None = None) -> None:
+    with _SESSION_CACHE_LOCK:
+        if uid is None:
+            _SESSION_CACHE.clear()
+        else:
+            for k in [k for k in _SESSION_CACHE if k[1] == int(uid)]:
+                _SESSION_CACHE.pop(k, None)
+
+
 @bp.before_app_request
 def enforce_active_session():
     uid = session.get("user_id")
@@ -252,22 +280,94 @@ def enforce_active_session():
         return
     if request.path.startswith("/static/") or request.path in ("/health", "/login", "/logout", "/service-worker.js", "/manifest.webmanifest"):
         return
-    with db_conn() as con:
-        u = con.execute(
-            "SELECT id, role, is_active, session_version FROM users WHERE id = ?",
-            (uid,),
-        ).fetchone()
+    uid_int = int(uid)
+    db_key = get_database_url() or str(DB_PATH)
+    use_cache = not current_app.config.get("TESTING", False)
+    u_row: tuple[str, int, int] | None = None
+    if use_cache:
+        now = time.monotonic()
+        with _SESSION_CACHE_LOCK:
+            cached = _SESSION_CACHE.get((db_key, uid_int))
+            if cached and (now - cached[3]) < _SESSION_CACHE_TTL_SEC:
+                u_row = (cached[0], cached[1], cached[2])
+    if u_row is None:
+        with db_conn() as con:
+            u = con.execute(
+                "SELECT id, role, is_active, session_version FROM users WHERE id = ?",
+                (uid_int,),
+            ).fetchone()
+        if u:
+            u_row = (
+                str(u["role"] or "admin"),
+                int(u["is_active"] if u["is_active"] is not None else 1),
+                int(u["session_version"] or 1),
+            )
+            if use_cache:
+                with _SESSION_CACHE_LOCK:
+                    _SESSION_CACHE[(db_key, uid_int)] = (*u_row, time.monotonic())
     if (
-        not u
-        or not int(u["is_active"] if u["is_active"] is not None else 1)
-        or int(session.get("sv") or 1) != int(u["session_version"] or 1)
+        not u_row
+        or not u_row[1]
+        or int(session.get("sv") or 1) != u_row[2]
     ):
+        _invalidate_user_cache(uid_int)
         session.clear()
         if _is_json_request():
             return jsonify({"ok": False, "error": "Session expired or access paused. Sign in again."}), 401
         flash("Your session expired or access was updated. Contact Parthiv (Creator & Developer of this software) or Admin if needed.", "error")
         return redirect(url_for("main.login"))
-    session["role"] = (u["role"] if u["role"] else "admin")
+    session["role"] = u_row[0]
+
+
+@bp.teardown_app_request
+def teardown_request_db(_exc: BaseException | None = None) -> None:
+    release_request_pg_conn()
+
+
+@bp.after_app_request
+def optimize_http_response(response: Response) -> Response:
+    if request.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=604800")
+    elif request.path.startswith("/uploads/") or request.path.startswith("/qr/"):
+        response.headers.setdefault("Cache-Control", "private, max-age=3600")
+
+    if (
+        response.direct_passthrough
+        or response.status_code != 200
+        or response.mimetype == "text/event-stream"
+        or "Content-Encoding" in response.headers
+    ):
+        return response
+
+    accept_enc = request.headers.get("Accept-Encoding", "").lower()
+    if "gzip" not in accept_enc:
+        return response
+
+    mime = (response.mimetype or "").lower()
+    compressible = mime.startswith("text/") or mime in (
+        "application/json",
+        "application/javascript",
+        "application/manifest+json",
+        "image/svg+xml",
+    )
+    if not compressible:
+        return response
+
+    raw = response.get_data()
+    if len(raw) < 512:
+        return response
+
+    compressed = gzip.compress(raw, compresslevel=5)
+    if len(compressed) >= len(raw):
+        return response
+
+    response.set_data(compressed)
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Content-Length"] = str(len(compressed))
+    vary = response.headers.get("Vary", "")
+    if "accept-encoding" not in vary.lower():
+        response.headers["Vary"] = f"{vary}, Accept-Encoding".strip(", ")
+    return response
 
 
 @bp.app_context_processor
@@ -275,25 +375,40 @@ def inject_globals():
     _, port = get_server_host_port()
     badges = {"pending": 0, "total": 0, "checked_in": 0}
     if session.get("user_id"):
-        try:
-            with db_conn() as con:
-                row = con.execute(
-                    """
-                    SELECT
-                        COUNT(*) AS total,
-                        COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
-                        COALESCE(SUM(CASE WHEN checked_in = 1 THEN 1 ELSE 0 END), 0) AS checked_in
-                    FROM registrations
-                    """
-                ).fetchone()
-                if row:
-                    badges = {
-                        "total": int(row["total"] or 0),
-                        "pending": int(row["pending"] or 0),
-                        "checked_in": int(row["checked_in"] or 0),
-                    }
-        except Exception:
-            pass
+        db_key = get_database_url() or str(DB_PATH)
+        cache_key = f"{db_key}|{broker.version}"
+        use_cache = not current_app.config.get("TESTING", False)
+        hit = None
+        if use_cache:
+            with _BADGES_CACHE_LOCK:
+                if _BADGES_CACHE["key"] == cache_key:
+                    hit = dict(_BADGES_CACHE["badges"])
+        if hit is not None:
+            badges = hit
+        else:
+            try:
+                with db_conn() as con:
+                    row = con.execute(
+                        """
+                        SELECT
+                            COUNT(*) AS total,
+                            COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
+                            COALESCE(SUM(CASE WHEN checked_in = 1 THEN 1 ELSE 0 END), 0) AS checked_in
+                        FROM registrations
+                        """
+                    ).fetchone()
+                    if row:
+                        badges = {
+                            "total": int(row["total"] or 0),
+                            "pending": int(row["pending"] or 0),
+                            "checked_in": int(row["checked_in"] or 0),
+                        }
+                        if use_cache:
+                            with _BADGES_CACHE_LOCK:
+                                _BADGES_CACHE["key"] = cache_key
+                                _BADGES_CACHE["badges"] = dict(badges)
+            except Exception:
+                pass
 
     need_network_meta = (
         str(session.get("role") or "admin") == "admin"
@@ -2199,6 +2314,7 @@ def restore_backup():
 
 @bp.route("/account", methods=["GET", "POST"])
 @login_required
+@role_required("admin")
 def account():
     is_admin = str(session.get("role") or "admin") == "admin"
     if request.method == "POST":
@@ -2284,6 +2400,7 @@ def account():
                         )
                         created_cnt += 1
             record_audit(_actor_name(), "Updated BoD roster", details=f"{created_cnt} added, {updated_cnt} updated, {skipped_cnt} skipped")
+            _invalidate_user_cache()
             flash(f"BoD roster saved: {created_cnt} added, {updated_cnt} updated ({skipped_cnt} skipped).", "success")
             return redirect(url_for("main.account"))
 
@@ -2324,6 +2441,7 @@ def account():
                                 session["sv"] = int(session.get("sv") or 1) + 1
                         changed_target = target_u["username"]
                 if changed_target:
+                    _invalidate_user_cache(uid)
                     record_audit(_actor_name(), "Updated team member", changed_target, f"Role: {new_role} · Devices: {new_max_dev}")
                     flash(f"Updated settings for '{changed_target}'.", "success")
             return redirect(url_for("main.account"))
@@ -2394,6 +2512,7 @@ def account():
                         con.execute("DELETE FROM users WHERE id = ?", (uid,))
                         removed_user = target_u["username"]
                 if removed_user:
+                    _invalidate_user_cache(uid)
                     record_audit(_actor_name(), "Removed team member", removed_user)
                     flash(f"Removed team account '{removed_user}'.", "success")
             return redirect(url_for("main.account"))
@@ -2414,6 +2533,7 @@ def account():
                 session["sv"] = int(u["session_version"] or 1) + 1
                 pw_changed = True
         if pw_changed:
+            _invalidate_user_cache(session.get("user_id"))
             record_audit(_actor_name(), "Changed account password")
             flash("Password changed.", "success")
         return redirect(url_for("main.account"))
@@ -2558,8 +2678,31 @@ def api_tunnel_stop():
 @bp.get("/api/state")
 @login_required
 def api_state():
+    if request.args.get("light") == "1":
+        with db_conn() as con:
+            row = con.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending
+                FROM registrations
+                """
+            ).fetchone()
+        return jsonify(
+            {
+                "ok": True,
+                "version": broker.version,
+                "total": int(row["total"] or 0) if row else 0,
+                "pending": int(row["pending"] or 0) if row else 0,
+                "last_sync_at": get_setting("last_sync_at", ""),
+                "last_sync_status": get_setting("last_sync_status", ""),
+                "last_sync_message": get_setting("last_sync_message", ""),
+            }
+        )
+
     data = _fetch_dashboard_payload()
     _, port = get_server_host_port()
+    is_admin = str(session.get("role") or "admin") == "admin"
     data.update(
         {
             "ok": True,
@@ -2567,9 +2710,9 @@ def api_state():
             "last_sync_at": get_setting("last_sync_at", ""),
             "last_sync_status": get_setting("last_sync_status", ""),
             "last_sync_message": get_setting("last_sync_message", ""),
-            "tunnel": tunnel_manager.state(),
-            "lan_urls": get_lan_urls(port),
-            "public_url": get_public_base_url(request.url_root, port),
+            "tunnel": tunnel_manager.state() if is_admin else {},
+            "lan_urls": get_lan_urls(port) if is_admin else [],
+            "public_url": get_public_base_url(request.url_root, port) if is_admin else "",
         }
     )
     return jsonify(data)

@@ -41,16 +41,16 @@
 </div>
 
 <!-- Compact Inline Filters & Grouping Bar (Shopify / Notion clean style) -->
-<div class="card" style="padding:12px 16px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-  <div class="actions-row" style="gap:6px">
-    <span style="font-size:12px;font-weight:650;color:var(--muted);margin-right:4px">Group:</span>
+<div class="card filter-panel" style="padding:12px 14px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+  <div class="actions-row chip-scroll" style="gap:6px">
+    <span style="font-size:12px;font-weight:650;color:var(--muted);margin-right:2px;flex-shrink:0">Group:</span>
     <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}" aria-pressed="{{ 'true' if not group_by else 'false' }}">All ({{ rows|length }})</a>
     <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='slab') }}" aria-pressed="{{ 'true' if group_by == 'slab' else 'false' }}">Slabs</a>
     <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='zone') }}" aria-pressed="{{ 'true' if group_by == 'zone' else 'false' }}">Zones ({{ zones_summary|length }})</a>
     <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='food') }}" aria-pressed="{{ 'true' if group_by == 'food' else 'false' }}">Food ({{ foods_summary|length }})</a>
   </div>
 
-  <div class="actions-row" style="gap:6px">
+  <div class="actions-row chip-scroll" style="gap:6px">
     {% for z in zones_summary %}
       <a class="pill {{ 'paid' if zone_filter|lower == z.label|lower else 'neutral' }}" href="{{ url_for('main.registrations', q=q, zone='' if zone_filter|lower == z.label|lower else z.label, food=food_filter, slab=slab_filter, group=group_by) }}">
         {{ z.label }}: {{ z.total }}
@@ -62,9 +62,9 @@
       </a>
     {% endfor %}
     {% if zone_filter or food_filter or slab_filter %}
-      <a class="btn small ghost" href="{{ url_for('main.registrations', q=q, group=group_by) }}">Clear filters</a>
+      <a class="btn small ghost" href="{{ url_for('main.registrations', q=q, group=group_by) }}">Clear</a>
     {% endif %}
-    <a class="btn small" data-export-filtered-csv href="{{ url_for('main.reports_csv', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}">Export Filtered CSV</a>
+    <a class="btn small" data-export-filtered-csv href="{{ url_for('main.reports_csv', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}">Export CSV</a>
   </div>
 </div>
 

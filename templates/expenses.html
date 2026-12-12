@@ -164,7 +164,7 @@
           {% if can_money %}
             <details style="display:inline-block">
               <summary class="btn small" style="list-style:none;cursor:pointer">Set Budgets</summary>
-              <div style="margin-top:10px;padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);min-width:280px">
+              <div style="margin-top:10px;padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);min-width:0;width:min(320px,calc(100vw - 56px))">
                 <form method="post" action="{{ url_for('main.save_expense_budgets') }}" style="display:grid;gap:8px">
                   <input type="hidden" name="_csrf" value="{{ csrf }}">
                   {% for c in categories %}
@@ -212,7 +212,7 @@
 
     <div class="card table-card">
       <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <input class="input" data-live-search placeholder="Filter expenses by item, vendor, category…" style="max-width:340px">
+        <input class="input" data-live-search placeholder="Filter expenses by item, vendor, category…" style="flex:1 1 200px;max-width:340px">
         <div class="chips" data-chips style="margin:0">
           <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
           <button type="button" class="chip" data-value="Paid" aria-pressed="false">Paid</button>

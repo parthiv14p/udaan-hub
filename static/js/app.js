@@ -177,7 +177,7 @@
   });
 
   // ---------- Payment Review Split Selection ----------
-  function selectPaymentPane(paneId) {
+  function selectPaymentPane(paneId, scrollOnMobile = false) {
     if (!paneId) return;
     document.querySelectorAll(".payment-pane").forEach((pane) => {
       pane.hidden = pane.id !== paneId;
@@ -186,21 +186,27 @@
       btn.classList.toggle("selected", btn.dataset.target === paneId);
     });
     sessionStorage.setItem("udaan-selected-pane", paneId);
+    if (scrollOnMobile && window.innerWidth <= 860) {
+      const targetEl = document.getElementById(paneId);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
   }
 
   document.addEventListener("click", (e) => {
     const qBtn = e.target.closest(".queue-item[data-target]");
     if (!qBtn) return;
-    selectPaymentPane(qBtn.dataset.target);
+    selectPaymentPane(qBtn.dataset.target, true);
   });
 
   function restorePaymentPane() {
     const saved = sessionStorage.getItem("udaan-selected-pane");
     const first = document.querySelector(".queue-item:not([hidden])");
     if (saved && document.getElementById(saved)) {
-      selectPaymentPane(saved);
+      selectPaymentPane(saved, false);
     } else if (first) {
-      selectPaymentPane(first.dataset.target);
+      selectPaymentPane(first.dataset.target, false);
     }
   }
 
@@ -653,7 +659,25 @@
     });
   }
 
-  function initApexDashboardCharts(attempt = 0) {
+  let apexPromise = null;
+  function ensureApexCharts() {
+    if (typeof window.ApexCharts !== "undefined") return Promise.resolve(window.ApexCharts);
+    if (!apexPromise) {
+      apexPromise = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "https://cdn.jsdelivr.net/npm/apexcharts@4.5.0/dist/apexcharts.min.js";
+        s.onload = () => (window.ApexCharts ? resolve(window.ApexCharts) : reject(new Error("ApexCharts load failed")));
+        s.onerror = () => {
+          apexPromise = null;
+          reject(new Error("ApexCharts network error"));
+        };
+        document.head.appendChild(s);
+      });
+    }
+    return apexPromise;
+  }
+
+  function initApexDashboardCharts() {
     const payload = parseChartPayload();
     if (!payload) {
       destroyApexCharts();
@@ -661,7 +685,14 @@
     }
     applyLedgerTab(activeLedgerTab);
     if (typeof window.ApexCharts === "undefined") {
-      if (attempt < 15) setTimeout(() => initApexDashboardCharts(attempt + 1), 150);
+      ensureApexCharts()
+        .then(() => {
+          if (parseChartPayload()) {
+            applyAnalyticsTab(activeAnalyticsTab);
+            applyDistTab(activeDistTab);
+          }
+        })
+        .catch(() => {});
       return;
     }
     applyAnalyticsTab(activeAnalyticsTab);
@@ -761,7 +792,7 @@
 
   async function refreshLiveBadges(checkCatchup = false) {
     try {
-      const res = await fetch("/api/state", { headers: { Accept: "application/json" } });
+      const res = await fetch("/api/state?light=1", { headers: { Accept: "application/json" } });
       if (!res.ok) return;
       const data = await res.json();
       if (lastKnownVersion !== null && checkCatchup && data.version !== lastKnownVersion) {
@@ -1063,6 +1094,7 @@
         showToast(data.error || data.message || "Action could not be completed.", "error");
         await softRefreshView();
       } else {
+        navPrefetchCache.clear();
         showToast(data.message || "Saved.", data.category === "error" ? "error" : "success");
         await refreshLiveBadges();
         await softRefreshView();
@@ -1101,6 +1133,7 @@
         try {
           const data = JSON.parse(evt.data);
           if (typeof data.version === "number") lastKnownVersion = data.version;
+          navPrefetchCache.clear();
           const fromSelf = Date.now() - lastLocalActionAt < 1400;
           if (!fromSelf && data.message) {
             showToast(data.message, "info");
@@ -1308,7 +1341,14 @@
     return await res.text();
   }
 
+  function setNavProgress(active) {
+    const bar = document.getElementById("nav-progress");
+    if (!bar) return;
+    bar.classList.toggle("active", Boolean(active));
+  }
+
   async function softNavigate(url, pushHistory = true) {
+    setNavProgress(true);
     try {
       const html = await fetchPageHtml(url, true);
       if (!html) return;
@@ -1357,11 +1397,12 @@
     } catch (err) {
       if (err && err.name === "AbortError") return;
       window.location.href = url;
+    } finally {
+      setNavProgress(false);
     }
   }
 
-  document.addEventListener("pointerenter", (e) => {
-    const link = e.target.closest?.(".top-nav-link, .tab-item, .dist-pill, .kpi-card");
+  function prefetchHref(link) {
     if (!link || !isFastNavEligible(link)) return;
     const href = link.href;
     if (href === window.location.href) return;
@@ -1373,7 +1414,17 @@
         if (html) navPrefetchCache.set(href, { ts: Date.now(), html });
       })
       .catch(() => {});
+  }
+
+  document.addEventListener("pointerenter", (e) => {
+    const link = e.target.closest?.(".top-nav-link, .tab-item, .dist-pill, .kpi-card, .sheet-link");
+    prefetchHref(link);
   }, true);
+
+  document.addEventListener("touchstart", (e) => {
+    const link = e.target.closest?.("a[href]");
+    prefetchHref(link);
+  }, { passive: true, capture: true });
 
   document.addEventListener("click", (e) => {
     const batchBtn = e.target.closest("[data-batch-ocr]");

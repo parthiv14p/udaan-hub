@@ -93,6 +93,8 @@ class UdaanHubTestCase(unittest.TestCase):
 
         for asset in (
             "/static/udaan-logo.png",
+            "/static/udaan-banner.png",
+            "/static/icons/udaan.ico",
             "/static/icons/udaan-180.png",
             "/static/icons/udaan-192.png",
             "/static/icons/udaan-512.png",
@@ -102,6 +104,14 @@ class UdaanHubTestCase(unittest.TestCase):
             r = self.client.get(asset)
             self.assertEqual(r.status_code, 200, f"Asset missing: {asset}")
             r.close()
+
+        # Verify Gzip compression works on HTML pages and Login displays the official banner
+        import gzip as _gzip
+        gz_res = self.client.get("/login", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(gz_res.status_code, 200)
+        self.assertEqual(gz_res.headers.get("Content-Encoding"), "gzip")
+        login_html = _gzip.decompress(gz_res.get_data()).decode("utf-8")
+        self.assertIn("udaan-banner.png", login_html)
 
     def test_all_pages_render_authenticated(self) -> None:
         self._login()
@@ -1287,11 +1297,15 @@ class UdaanHubTestCase(unittest.TestCase):
         reg_list_html = fin_c.get("/registrations").get_data(as_text=True)
         self.assertIn("Update Money", reg_list_html)
         self.assertNotIn("Delete", reg_list_html)
+        self.assertNotIn('href="/account"', reg_list_html)
 
-        fin_acc_html = fin_c.get("/account").get_data(as_text=True)
-        self.assertIn("Financer", fin_acc_html)
-        self.assertNotIn("BoD Members", fin_acc_html)
-        self.assertNotIn("Download Full Backup", fin_acc_html)
+        # Giving-Access / Account page must ONLY open for Admin
+        self.assertEqual(fin_c.get("/account").status_code, 403)
+        self.assertEqual(fin_c.post("/account", data={"_csrf": f_csrf}).status_code, 403)
+
+        light_state = fin_c.get("/api/state?light=1")
+        self.assertEqual(light_state.status_code, 200)
+        self.assertEqual(light_state.get_json()["total"], 1)
 
         self.assertEqual(fin_c.get("/payments/reconcile").status_code, 200)
         self.assertNotIn("/registrations/new", fin_c.get("/payments/reconcile").get_data(as_text=True))
@@ -1426,12 +1440,12 @@ class UdaanHubTestCase(unittest.TestCase):
 
         self.assertEqual(view_c.get("/reports.csv").status_code, 200)
         self.assertEqual(view_c.get("/expenses.csv").status_code, 200)
-        v_acc_html = view_c.get("/account").get_data(as_text=True)
-        self.assertIn("Read-Only Account", v_acc_html)
-        self.assertNotIn("BoD Members", v_acc_html)
+        self.assertNotIn('href="/account"', v_reg_html)
+        self.assertEqual(view_c.get("/account").status_code, 403)
+        self.assertEqual(view_c.post("/account", data={"_csrf": v_csrf}).status_code, 403)
 
         # Viewer MUST get 403 on ALL admin routes + ALL money mutations
-        for path in ("/payments/reconcile", "/slabs", "/google-sync", "/backup.zip", "/activity", "/registrations/new"):
+        for path in ("/payments/reconcile", "/slabs", "/google-sync", "/backup.zip", "/activity", "/registrations/new", "/account"):
             self.assertEqual(view_c.get(path).status_code, 403, f"Expected 403 GET {path} for viewer")
 
         view_blocked_posts = [
@@ -1452,6 +1466,8 @@ class UdaanHubTestCase(unittest.TestCase):
             self.assertEqual(res.status_code, 403, f"Expected 403 POST {path} for viewer")
 
         # ── 3. ADMIN retains full access ─────────────────────────────────────
+        self.assertEqual(self.client.get("/account").status_code, 200)
+        self.assertIn('href="/account"', self.client.get("/").get_data(as_text=True))
         self.assertEqual(self.client.get("/slabs").status_code, 200)
         self.assertEqual(self.client.get("/activity").status_code, 200)
         del_exp = self.client.post(

@@ -39,11 +39,11 @@
 
 {% if can_money %}
   <details class="card" style="margin-bottom:14px;padding:12px 16px">
-    <summary style="cursor:pointer;font-weight:700;font-size:13.5px;display:flex;align-items:center;justify-content:space-between">
+    <summary class="unclaimed-summary">
       <span>+ Log Unclaimed / Anonymous Money Received (Finance Entry)</span>
       <span class="sub-text" style="margin:0">Records Paid entry into any slab (even closed) without editing participant details</span>
     </summary>
-    <form method="post" action="{{ url_for('main.create_unclaimed_payment') }}" style="margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end">
+    <form method="post" action="{{ url_for('main.create_unclaimed_payment') }}" style="margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;align-items:end">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
       <div class="field">
         <label for="unc-slab">Slab</label>
@@ -188,13 +188,13 @@
           </div>
         {% elif r.payment_file_url %}
           <div class="proof-preview-wrap">
-            <div style="flex:1;min-width:220px">
+            <div style="flex:1;min-width:0">
               <strong>Google Drive Payment Screenshot</strong>
               <span class="sub-text">{{ 'Click Run OCR to auto-fetch from Drive, or upload a screenshot copy directly.' if can_money else 'Linked via Google Drive.' }}</span>
               {% if can_money %}
                 <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
                   <input type="hidden" name="_csrf" value="{{ csrf }}">
-                  <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:220px">
+                  <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:100%">
                   <button class="btn small">Upload &amp; Run OCR</button>
                 </form>
               {% endif %}
@@ -203,12 +203,12 @@
           </div>
         {% else %}
           <div class="proof-preview-wrap">
-            <div style="flex:1;min-width:220px">
+            <div style="flex:1;min-width:0">
               <span class="card-subtitle">No payment screenshot attached yet.</span>
               {% if can_money %}
                 <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
                   <input type="hidden" name="_csrf" value="{{ csrf }}">
-                  <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:220px">
+                  <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:100%">
                   <button class="btn small">Upload &amp; Run OCR</button>
                 </form>
               {% endif %}
@@ -271,7 +271,7 @@
         </div>
 
         {% if can_money %}
-          <form method="post" action="{{ url_for('main.payment_money_update', rid=r.id) }}" style="margin-top:14px;padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;align-items:end">
+          <form method="post" action="{{ url_for('main.payment_money_update', rid=r.id) }}" class="money-update-grid">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
             <div class="field">
               <label for="m-amt-{{ r.id }}">Amount (INR)</label>
@@ -293,7 +293,7 @@
                 <option value="Rejected" {% if r.payment_status == 'Rejected' %}selected{% endif %}>Rejected</option>
               </select>
             </div>
-            <div>
+            <div class="money-update-submit">
               <button class="btn small primary block">Update Money</button>
             </div>
           </form>

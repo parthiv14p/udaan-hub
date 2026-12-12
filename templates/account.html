@@ -33,11 +33,11 @@
       <div style="background:#fff;padding:10px;border-radius:14px;border:1px solid var(--border);flex-shrink:0">
         <img src="{{ url_for('main.pairing_qr') }}?v={{ realtime_version }}" alt="iOS Pairing QR" style="width:156px;height:156px;display:block">
       </div>
-      <div style="min-width:220px;flex:1;display:grid;gap:10px">
+      <div style="min-width:0;flex:1 1 200px;display:grid;gap:10px">
         <div>
           <strong style="font-size:13px">Active Share / iOS URL:</strong>
           <div style="display:flex;align-items:center;gap:8px;margin-top:4px;flex-wrap:wrap">
-            <div class="mono" style="flex:1;min-width:180px;padding:8px 10px;border-radius:9px;background:var(--surface-muted);border:1px solid var(--border);font-size:12.5px;word-break:break-all">
+            <div class="mono" style="flex:1 1 160px;min-width:0;padding:8px 10px;border-radius:9px;background:var(--surface-muted);border:1px solid var(--border);font-size:12.5px;word-break:break-all">
               {{ public_url }}
             </div>
             <button type="button" class="btn small" data-copy-text="{{ public_url }}">Copy URL</button>
@@ -226,22 +226,23 @@
       </div>
       <div class="actions-row">
         <button type="button" class="btn small" data-copy-text="{{ public_url }}/login">Copy BoD Login Link</button>
-        <details style="display:inline-block">
-          <summary class="btn small primary" style="list-style:none;cursor:pointer">Bulk Add BoD List</summary>
-          <div style="margin-top:10px;padding:14px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);min-width:320px;max-width:440px">
-            <form method="post" style="display:grid;gap:10px">
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <input type="hidden" name="form_kind" value="team_bulk_create">
-              <div class="field">
-                <label for="roster-text">One per line: username,password,role</label>
-                <textarea id="roster-text" name="roster_text" rows="5" placeholder="parthiv,parthiv@123,admin&#10;user1,pass123,finance&#10;user2,pass456,viewer"></textarea>
-              </div>
-              <button class="btn small primary">Save BoD List</button>
-            </form>
-          </div>
-        </details>
       </div>
     </div>
+
+    <details style="margin-bottom:14px;padding:10px 14px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border)">
+      <summary style="cursor:pointer;font-weight:700;font-size:13px">+ Bulk Add BoD List (Paste multiple users at once)</summary>
+      <form method="post" style="display:grid;gap:10px;margin-top:10px">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="form_kind" value="team_bulk_create">
+        <div class="field">
+          <label for="roster-text">One per line: username,password,role</label>
+          <textarea id="roster-text" name="roster_text" rows="4" placeholder="parthiv,parthiv@123,admin&#10;user1,pass123,finance&#10;user2,pass456,viewer"></textarea>
+        </div>
+        <div>
+          <button class="btn small primary">Save BoD List</button>
+        </div>
+      </form>
+    </details>
 
     <div class="grid-2" style="margin-bottom:16px">
       <form method="post" style="display:grid;gap:10px;align-content:start">
@@ -274,7 +275,7 @@
         <div style="background:#fff;padding:8px;border-radius:12px;border:1px solid var(--border);flex-shrink:0">
           <img src="{{ url_for('main.pairing_qr', target='login') }}?v={{ realtime_version }}" alt="BoD Login QR" style="width:128px;height:128px;display:block">
         </div>
-        <div style="flex:1;min-width:190px;display:grid;gap:6px">
+        <div style="flex:1 1 180px;min-width:0;display:grid;gap:6px">
           <strong style="font-size:13.5px">How BoD members download on iPhone:</strong>
           <span class="sub-text" style="margin:0">
             1. Click <strong>Copy iPhone Invite</strong> next to their name and send on WhatsApp with their password.<br>
@@ -285,7 +286,7 @@
       </div>
     </div>
 
-    <div class="table-wrap" style="border:1px solid var(--border);border-radius:12px">
+    <div class="table-wrap desktop-table-wrap" style="border:1px solid var(--border);border-radius:12px">
       <table>
         <thead>
           <tr>
@@ -311,7 +312,7 @@
                   <input type="hidden" name="_csrf" value="{{ csrf }}">
                   <input type="hidden" name="form_kind" value="team_update">
                   <input type="hidden" name="uid" value="{{ u.id }}">
-                  <select name="team_role" class="input" style="padding:4px 8px;font-size:12px;max-width:180px">
+                  <select name="team_role" class="input" style="padding:4px 8px;font-size:12px;max-width:195px">
                     {% for rkey, rlabel in role_labels.items() %}
                       <option value="{{ rkey }}" {% if u.role == rkey %}selected{% endif %}>{{ rlabel }}</option>
                     {% endfor %}
@@ -341,6 +342,60 @@
           {% endfor %}
         </tbody>
       </table>
+    </div>
+
+    <div class="mobile-cards" style="margin-top:8px">
+      {% for u in team_users %}
+        {% set invite_msg = "UDAAN HUB iPhone App\n1. Open in Safari: " ~ public_url ~ "/login\n2. Tap Share -> Add to Home Screen\n3. Open the UDAAN HUB icon and sign in:\nUsername: " ~ u.username ~ "\nRole: " ~ role_labels.get(u.role, u.role) ~ "\n(Built by Parthiv — ask Parthiv/Admin for your private password.)" %}
+        <article class="m-card">
+          <div class="m-card-head">
+            <div>
+              <strong>{{ u.username }}</strong>
+              {% if u.id == session.get('user_id') %}<span class="pill paid" style="margin-left:4px">You</span>{% endif %}
+              <span class="sub-text">{{ role_labels.get(u.role, u.role) }}</span>
+            </div>
+            <span class="pill {{ 'paid' if u.is_active else 'danger' }}">{{ 'Active' if u.is_active else 'Paused' }}</span>
+          </div>
+          <form method="post" style="display:grid;gap:8px">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="form_kind" value="team_update">
+            <input type="hidden" name="uid" value="{{ u.id }}">
+            <div class="form-grid" style="gap:8px">
+              <div class="field">
+                <label>Role</label>
+                <select name="team_role">
+                  {% for rkey, rlabel in role_labels.items() %}
+                    <option value="{{ rkey }}" {% if u.role == rkey %}selected{% endif %}>{{ rlabel }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="field">
+                <label>Status</label>
+                <select name="is_active">
+                  <option value="1" {% if u.is_active %}selected{% endif %}>Active</option>
+                  <option value="0" {% if not u.is_active %}selected{% endif %}>Paused</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label>Reset password (optional)</label>
+              <input type="password" name="reset_password" placeholder="Leave blank to keep current">
+            </div>
+            <div class="actions-row">
+              <button class="btn small primary">Save</button>
+              <button type="button" class="btn small" data-copy-text="{{ invite_msg }}">Copy Invite</button>
+            </div>
+          </form>
+          {% if u.id != session.get('user_id') %}
+            <form method="post" data-confirm="Remove BoD member '{{ u.username }}'?">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <input type="hidden" name="form_kind" value="team_delete">
+              <input type="hidden" name="uid" value="{{ u.id }}">
+              <button class="btn small danger block">Remove {{ u.username }}</button>
+            </form>
+          {% endif %}
+        </article>
+      {% endfor %}
     </div>
   </div>
 {% endif %}
