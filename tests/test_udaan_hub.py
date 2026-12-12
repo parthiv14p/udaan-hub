@@ -2080,6 +2080,51 @@ class UdaanHubTestCase(unittest.TestCase):
             self.assertIn(topic, mock_post.call_args.args[0])
             self.assertEqual(mock_post.call_args.kwargs["headers"]["Title"], "BoD Sign-In")
 
+    def test_member_bridge_api_lookup_and_sponsors(self) -> None:
+        csrf = self._login()
+        with db_mod.db_conn() as con:
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, home_club, guest_count, partner_name, partner_food, qr_token, created_at)
+                VALUES
+                    ('Rohan Bridge', 'rb@example.com', '+91 98290 44556', 4, 12500, 'Paid', '1', 'Regular', 'RC Udaipur', 2, 'Priya Bridge', 'Jain', 'tok-br-1', '2026-12-12T00:00:00'),
+                    ('Rejected Bridge', 'rj@example.com', '9829077889', 2, 6555, 'Rejected', '2', 'Jain', 'RC Jaipur', 1, NULL, NULL, 'tok-br-2', '2026-12-12T00:01:00')
+                """
+            )
+            con.execute(
+                "INSERT INTO sponsorships (sponsor_name, tier, amount, payment_status, created_at) VALUES ('Marwar Palace', 'Title Sponsor', 50000, 'Received', '2026-12-12T00:00:00')"
+            )
+
+        # Unconfigured or wrong bridge token -> 403 fail closed
+        self.assertEqual(self.client.get("/api/bridge/member-lookup?phone=9829044556").status_code, 403)
+
+        with patch.dict("os.environ", {"HUB_BRIDGE_TOKEN": "bridge-secret-123"}):
+            self.assertEqual(self.client.get("/api/bridge/member-lookup?phone=9829044556").status_code, 403)
+            self.assertEqual(
+                self.client.get("/api/bridge/member-lookup?phone=9829044556", headers={"X-Bridge-Token": "wrong"}).status_code,
+                403,
+            )
+
+            ok = self.client.get(
+                "/api/bridge/member-lookup?phone=9829044556",
+                headers={"Authorization": "Bearer bridge-secret-123"},
+            )
+            self.assertEqual(ok.status_code, 200)
+            data = ok.get_json()
+            self.assertTrue(data["found"])
+            self.assertEqual(data["member"]["name"], "Rohan Bridge")
+            self.assertEqual(data["member"]["partner_name"], "Priya Bridge")
+            self.assertEqual(data["member"]["zone"], "Zone 1")
+
+            rej = self.client.get(
+                "/api/bridge/member-lookup?phone=9829077889",
+                headers={"X-Bridge-Token": "bridge-secret-123"},
+            ).get_json()
+            self.assertFalse(rej["found"])
+
+            sp = self.client.get("/api/bridge/sponsors", headers={"X-Bridge-Token": "bridge-secret-123"}).get_json()
+            self.assertEqual(sp["sponsors"][0]["name"], "Marwar Palace")
+
 
 if __name__ == "__main__":
     unittest.main()

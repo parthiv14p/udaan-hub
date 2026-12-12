@@ -3667,6 +3667,88 @@ def api_registrations():
     return jsonify({"ok": True, "version": broker.version, "rows": [dict(r) for r in rows]})
 
 
+def _verify_bridge_request() -> bool:
+    configured = os.environ.get("HUB_BRIDGE_TOKEN", "").strip() or get_setting("hub_bridge_token", "").strip()
+    if not configured:
+        return False
+    auth_hdr = request.headers.get("Authorization", "").strip()
+    bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+    sent = request.headers.get("X-Bridge-Token", "").strip() or bearer
+    return bool(sent) and secrets.compare_digest(sent, configured)
+
+
+@bp.get("/api/bridge/member-lookup")
+def bridge_member_lookup():
+    if not _verify_bridge_request():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 403
+    raw_phone = request.args.get("phone", "").strip()
+    digits = normalize_phone_digits(raw_phone)
+    last10 = digits[-10:] if len(digits) >= 10 else digits
+    if len(last10) < 7:
+        return jsonify({"ok": False, "error": "Enter a valid phone number."}), 400
+
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.name, r.phone, r.payment_status, r.zone, r.food, r.home_club,
+                   r.guest_count, r.partner_name, r.partner_food, r.qr_token, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY CASE r.payment_status WHEN 'Paid' THEN 0 ELSE 1 END, r.id DESC
+            """
+        ).fetchall()
+
+    match = None
+    for row in rows:
+        r_digits = normalize_phone_digits(row["phone"] or "")
+        r_last10 = r_digits[-10:] if len(r_digits) >= 10 else r_digits
+        if r_last10 == last10:
+            match = row
+            break
+
+    if not match:
+        return jsonify({"ok": True, "found": False})
+
+    return jsonify(
+        {
+            "ok": True,
+            "found": True,
+            "member": {
+                "reg_id": int(match["id"]),
+                "pass_code": f"UDAAN-{int(match['id']):04d}",
+                "name": match["name"],
+                "phone": last10,
+                "slab_name": match["slab_name"],
+                "zone": format_zone_label(match["zone"]),
+                "food": format_food_label(match["food"]),
+                "home_club": match["home_club"] or "",
+                "payment_status": match["payment_status"],
+                "guest_count": int(match["guest_count"] or 1),
+                "partner_name": match["partner_name"] or "",
+                "partner_food": format_food_label(match["partner_food"]) if match["partner_food"] else "",
+                "qr_token": match["qr_token"],
+            },
+        }
+    )
+
+
+@bp.get("/api/bridge/sponsors")
+def bridge_sponsors():
+    if not _verify_bridge_request():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 403
+    with db_conn() as con:
+        rows = con.execute(
+            "SELECT sponsor_name, tier FROM sponsorships ORDER BY id DESC"
+        ).fetchall()
+    return jsonify(
+        {
+            "ok": True,
+            "sponsors": [{"name": r["sponsor_name"], "tier": r["tier"]} for r in rows],
+        }
+    )
+
+
 @bp.get("/api/admin/notifications")
 @login_required
 @role_required("admin")
