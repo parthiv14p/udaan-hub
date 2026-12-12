@@ -58,6 +58,9 @@
               <a class="top-nav-link {{ 'active' if request.endpoint == 'main.expenses' else '' }}" href="{{ url_for('main.expenses') }}">
                 Expenses
               </a>
+              <a class="top-nav-link {{ 'active' if request.endpoint == 'main.sponsorships' else '' }}" href="{{ url_for('main.sponsorships') }}">
+                Sponsors
+              </a>
               {% if current_role == 'admin' %}
                 <a class="top-nav-link {{ 'active' if request.endpoint == 'main.google_sync' else '' }}" href="{{ url_for('main.google_sync') }}">
                   Google Sync
@@ -133,7 +136,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
       Expenses
     </a>
-    <button type="button" id="open-more-sheet" class="tab-item {{ 'active' if request.endpoint in ('main.slabs', 'main.google_sync', 'main.account') else '' }}">
+    <button type="button" id="open-more-sheet" class="tab-item {{ 'active' if request.endpoint in ('main.slabs', 'main.google_sync', 'main.account', 'main.sponsorships', 'main.activity', 'main.reconcile_payments') else '' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
       More
     </button>
@@ -150,6 +153,10 @@
         <button type="button" id="close-more-sheet" class="btn small">Done</button>
       </div>
       <div class="sheet-grid">
+        <a class="sheet-link" href="{{ url_for('main.sponsorships') }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          Sponsorships
+        </a>
         {% if current_role in ('admin', 'finance') %}
           <a class="sheet-link" href="{{ url_for('main.reconcile_payments') }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
@@ -211,6 +218,6 @@
 {% endif %}
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='js/app.js') }}?v=14" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=15" defer></script>
 </body>
 </html>

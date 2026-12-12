@@ -330,6 +330,21 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             data BLOB NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS sponsorships (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sponsor_name TEXT NOT NULL,
+            tier TEXT NOT NULL DEFAULT 'Gold Sponsor',
+            contact_person TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            amount INTEGER NOT NULL DEFAULT 0,
+            payment_status TEXT NOT NULL DEFAULT 'Received',
+            payment_method TEXT NOT NULL DEFAULT '',
+            utr_reference TEXT NOT NULL DEFAULT '',
+            received_date TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            receipt_file TEXT,
+            created_at TEXT NOT NULL
+        );
         """
     )
 
@@ -387,6 +402,7 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
     con.execute("CREATE INDEX IF NOT EXISTS idx_reg_checked_in ON registrations(checked_in)")
     con.execute("CREATE INDEX IF NOT EXISTS idx_expenses_status ON expenses(payment_status)")
     con.execute("CREATE INDEX IF NOT EXISTS idx_expenses_category ON expenses(category)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_sponsors_status ON sponsorships(payment_status)")
 
 
 def _init_postgres_schema(con: _PgConn) -> None:
@@ -513,6 +529,23 @@ def _init_postgres_schema(con: _PgConn) -> None:
             created_at TEXT NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS sponsorships (
+            id SERIAL PRIMARY KEY,
+            sponsor_name TEXT NOT NULL,
+            tier TEXT NOT NULL DEFAULT 'Gold Sponsor',
+            contact_person TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            amount INTEGER NOT NULL DEFAULT 0,
+            payment_status TEXT NOT NULL DEFAULT 'Received',
+            payment_method TEXT NOT NULL DEFAULT '',
+            utr_reference TEXT NOT NULL DEFAULT '',
+            received_date TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            receipt_file TEXT,
+            created_at TEXT NOT NULL
+        )
+        """,
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_badge TEXT",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_subject TEXT",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_body TEXT",
@@ -528,6 +561,7 @@ def _init_postgres_schema(con: _PgConn) -> None:
         "CREATE INDEX IF NOT EXISTS idx_reg_checked_in ON registrations(checked_in)",
         "CREATE INDEX IF NOT EXISTS idx_expenses_status ON expenses(payment_status)",
         "CREATE INDEX IF NOT EXISTS idx_expenses_category ON expenses(category)",
+        "CREATE INDEX IF NOT EXISTS idx_sponsors_status ON sponsorships(payment_status)",
     ]
     for stmt in statements:
         con.execute(stmt)

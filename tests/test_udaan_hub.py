@@ -1477,6 +1477,142 @@ class UdaanHubTestCase(unittest.TestCase):
         )
         self.assertEqual(del_exp.status_code, 200)
 
+    def test_sponsorships_financial_totals_backup_and_roles(self) -> None:
+        admin_csrf = self._login()
+
+        # 1. Admin logs a Received sponsorship (₹50,000), a Pledged sponsorship (₹20,000), and an Expense (₹15,000)
+        s1 = self.client.post(
+            "/sponsorships",
+            data={
+                "_csrf": admin_csrf,
+                "sponsor_name": "Royal Jewellers Udaipur",
+                "tier": "Gold Sponsor",
+                "contact_person": "Vikram Soni",
+                "phone": "9829011122",
+                "amount": "50000",
+                "payment_status": "Received",
+                "payment_method": "NEFT",
+                "utr_reference": "SPONUTR112233",
+                "notes": "Main stage banner",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(s1.status_code, 200)
+        self.assertIn("Royal Jewellers Udaipur", s1.get_data(as_text=True))
+
+        s2 = self.client.post(
+            "/sponsorships",
+            data={
+                "_csrf": admin_csrf,
+                "sponsor_name": "Sunrise Foods",
+                "tier": "Food & Beverage Partner",
+                "amount": "20000",
+                "payment_status": "Pledged",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(s2.status_code, 200)
+
+        self.client.post(
+            "/expenses",
+            data={
+                "_csrf": admin_csrf,
+                "title": "Welcome Kits",
+                "category": "Printing & Kits",
+                "amount": "15000",
+                "payment_status": "Paid",
+            },
+            follow_redirects=True,
+        )
+
+        # Dashboard & Expenses reflect ₹50,000 received funds in -> ₹35,000 net balance
+        dash_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Total Funds In", dash_html)
+        self.assertIn("₹50,000", dash_html)
+        self.assertIn("₹35,000", dash_html)
+        self.assertIn("Royal Jewellers Udaipur", dash_html)
+
+        exp_html = self.client.get("/expenses").get_data(as_text=True)
+        self.assertIn("₹35,000", exp_html)
+        self.assertIn("Sponsors ₹50,000", exp_html)
+
+        with db_mod.db_conn() as con:
+            pledged_id = int(
+                con.execute("SELECT id FROM sponsorships WHERE sponsor_name = 'Sunrise Foods'").fetchone()["id"]
+            )
+            gold_id = int(
+                con.execute("SELECT id FROM sponsorships WHERE sponsor_name = 'Royal Jewellers Udaipur'").fetchone()["id"]
+            )
+
+        # 2. CSV Export includes both sponsors
+        csv_res = self.client.get("/sponsorships.csv")
+        self.assertEqual(csv_res.status_code, 200)
+        csv_text = csv_res.get_data(as_text=True)
+        self.assertIn("Royal Jewellers Udaipur", csv_text)
+        self.assertIn("Sunrise Foods", csv_text)
+
+        # 3. Backup & Restore preserves sponsorships
+        zip_bytes = self.client.get("/backup.zip").get_data()
+        with db_mod.db_conn() as con:
+            con.execute("DELETE FROM sponsorships")
+        res_up = self.client.post(
+            "/restore-backup",
+            data={"_csrf": admin_csrf, "backup_file": (io.BytesIO(zip_bytes), "backup.zip")},
+            follow_redirects=True,
+        )
+        self.assertEqual(res_up.status_code, 200)
+        with db_mod.db_conn() as con:
+            restored_cnt = int(con.execute("SELECT COUNT(*) FROM sponsorships").fetchone()[0])
+            self.assertEqual(restored_cnt, 2)
+
+        # 4. Seed Finance & Viewer accounts to verify strict role rules on Sponsorships
+        self.client.post(
+            "/account",
+            data={
+                "_csrf": admin_csrf,
+                "form_kind": "team_bulk_create",
+                "roster_text": "fin_sp,FinPass@1,finance\nview_sp,ViewPass@1,viewer",
+            },
+            follow_redirects=True,
+        )
+
+        # Finance: can add, edit, toggle; CANNOT delete (403)
+        fc = self.app.test_client()
+        fc_csrf = self._get_csrf(fc.get("/login").get_data(as_text=True))
+        fc_home = fc.post("/login", data={"_csrf": fc_csrf, "username": "fin_sp", "password": "FinPass@1"}, follow_redirects=True)
+        f_tok = self._get_csrf(fc_home.get_data(as_text=True))
+        self.assertEqual(fc.get("/sponsorships").status_code, 200)
+        tog = fc.post(
+            f"/sponsorships/{pledged_id}/toggle",
+            data={"_csrf": f_tok},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(tog.status_code, 200)
+        self.assertEqual(tog.get_json()["payment_status"], "Received")
+        self.assertEqual(fc.post(f"/sponsorships/{gold_id}/delete", data={"_csrf": f_tok}).status_code, 403)
+
+        # Viewer: can view /sponsorships & /sponsorships.csv; UI hides Add Sponsorship; ALL mutations return 403
+        vc = self.app.test_client()
+        vc_csrf = self._get_csrf(vc.get("/login").get_data(as_text=True))
+        vc_home = vc.post("/login", data={"_csrf": vc_csrf, "username": "view_sp", "password": "ViewPass@1"}, follow_redirects=True)
+        v_tok = self._get_csrf(vc_home.get_data(as_text=True))
+        v_html = vc.get("/sponsorships").get_data(as_text=True)
+        self.assertEqual(vc.get("/sponsorships").status_code, 200)
+        self.assertIn("Royal Jewellers Udaipur", v_html)
+        self.assertNotIn("Add Sponsorship", v_html)
+        self.assertEqual(vc.get("/sponsorships.csv").status_code, 200)
+        self.assertEqual(vc.post("/sponsorships", data={"_csrf": v_tok, "sponsor_name": "Rogue", "amount": "100"}).status_code, 403)
+        self.assertEqual(vc.post(f"/sponsorships/{gold_id}/toggle", data={"_csrf": v_tok}).status_code, 403)
+        self.assertEqual(vc.post(f"/sponsorships/{gold_id}/delete", data={"_csrf": v_tok}).status_code, 403)
+
+        # Admin: can delete
+        del_sp = self.client.post(
+            f"/sponsorships/{gold_id}/delete",
+            data={"_csrf": admin_csrf},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(del_sp.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

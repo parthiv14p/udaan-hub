@@ -305,11 +305,19 @@
 
     if (activeAnalyticsTab === "cashflow") {
       const rev = Number(payload.revenue || 0);
-      const expRev = Number(payload.expected_revenue || 0);
+      const spon = Number(payload.spon_received || 0);
+      const totalIn = Number(payload.total_income || (rev + spon));
       const expPaid = Number(payload.expenses_paid || 0);
       const expTotal = Number(payload.expenses_total || 0);
       const net = Number(payload.net_balance || 0);
-      const vals = [rev, expRev, expPaid, expTotal, net];
+      const hasSponsors = spon > 0 || Number(payload.spon_pledged || 0) > 0;
+      const vals = hasSponsors ? [rev, spon, totalIn, expTotal, net] : [rev, Number(payload.expected_revenue || 0), expPaid, expTotal, net];
+      const cats = hasSponsors
+        ? ["Reg Rev", "Sponsors In", "Total Funds", "Total Exp", "Net Balance"]
+        : ["Collected Rev", "Expected Rev", "Paid Exp", "Total Exp", "Net Balance"];
+      const cols = hasSponsors
+        ? ["#10b981", "#06b6d4", "#2563eb", "#f59e0b", net >= 0 ? "#1d4ed8" : "#ef4444"]
+        : ["#10b981", "#2563eb", "#0ea5e9", "#f59e0b", net >= 0 ? "#1d4ed8" : "#ef4444"];
       const minVal = Math.min(0, ...vals);
       const maxVal = Math.max(1000, ...vals);
       activePrimaryChart = new window.ApexCharts(el, {
@@ -322,7 +330,7 @@
         },
         theme: { mode: themeMode },
         series: [{ name: "Amount (INR)", data: vals }],
-        colors: ["#10b981", "#2563eb", "#0ea5e9", "#f59e0b", net >= 0 ? "#1d4ed8" : "#ef4444"],
+        colors: cols,
         plotOptions: {
           bar: {
             distributed: true,
@@ -338,7 +346,7 @@
           offsetY: -18,
         },
         xaxis: {
-          categories: ["Collected Rev", "Expected Rev", "Paid Exp", "Total Exp", "Net Balance"],
+          categories: cats,
           labels: { style: { colors: textColor, fontSize: "11.5px", fontWeight: 600 } },
           axisBorder: { show: false },
           axisTicks: { show: false },

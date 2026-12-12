@@ -6,7 +6,11 @@
 {% block subheading %}Track event bills, vendors, receipts, and real-time conference net balance{% endblock %}
 {% block header_actions %}
   <div class="actions-row">
-    <a class="hero-cta-ghost" href="{{ url_for('main.expenses_csv') }}">
+    <a class="hero-cta-ghost" href="{{ url_for('main.sponsorships') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+      Sponsorships
+    </a>
+    <a class="hero-cta-white" href="{{ url_for('main.expenses_csv') }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       Export CSV
     </a>
@@ -58,7 +62,7 @@
       <div class="kpi-value tnum">{{ '-₹' ~ '{:,}'.format(net_balance|abs) if net_balance < 0 else '₹' ~ '{:,}'.format(net_balance) }}</div>
       <div class="kpi-label">Net Surplus</div>
       <div class="kpi-delta {{ 'good' if net_balance >= 0 else 'warn' }} tnum">
-        {% if break_even_needed > 0 %}{{ break_even_needed }} more passes to break even{% else %}Revenue ₹{{ "{:,}".format(collected_rev) }}{% endif %}
+        {% if break_even_needed > 0 %}{{ break_even_needed }} more passes to break even{% elif collected_spon_rev > 0 %}Reg ₹{{ "{:,}".format(collected_reg_rev) }} + Sponsors ₹{{ "{:,}".format(collected_spon_rev) }}{% else %}Revenue ₹{{ "{:,}".format(collected_rev) }}{% endif %}
       </div>
     </div>
   </div>

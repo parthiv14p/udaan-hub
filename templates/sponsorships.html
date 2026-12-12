@@ -1,0 +1,296 @@
+{% extends "base.html" %}
+{% block title %}Sponsorships — UDAAN HUB{% endblock %}
+{% block band_class %}with-overlap{% endblock %}
+{% block main_class %}is-overlapping{% endblock %}
+{% block heading %}Sponsorships &amp; Funds In{% endblock %}
+{% block subheading %}Log incoming sponsor funds, pledges, receipts, and track total event balance{% endblock %}
+{% block header_actions %}
+  <div class="actions-row">
+    <a class="hero-cta-ghost" href="{{ url_for('main.expenses') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+      Expenses Tracker
+    </a>
+    <a class="hero-cta-white" href="{{ url_for('main.sponsorships_csv') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Export CSV
+    </a>
+  </div>
+{% endblock %}
+
+{% block content %}
+{% set can_money = current_role in ('admin', 'finance') %}
+<!-- Overlapping 4 Sponsorship & Combined Funds KPI Cards -->
+<section class="kpi-grid">
+  <div class="kpi-card">
+    <div class="kpi-square-icon emerald">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-value tnum">₹{{ "{:,}".format(received_spon) }}</div>
+      <div class="kpi-label">Sponsors Received</div>
+      <div class="kpi-delta good tnum">{{ all_count }} logged sponsor{{ '' if all_count == 1 else 's' }}</div>
+    </div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-square-icon amber">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-value tnum">₹{{ "{:,}".format(pledged_spon) }}</div>
+      <div class="kpi-label">Pledged / Pending</div>
+      <div class="kpi-delta warn">Awaiting credit</div>
+    </div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-square-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12"/><path d="M6 8h12"/><path d="M6 13l8.5 8"/><path d="M6 13h3a4 4 0 0 0 0-8"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-value tnum">₹{{ "{:,}".format(total_funds) }}</div>
+      <div class="kpi-label">Total Funds In</div>
+      <div class="kpi-delta good tnum">Reg ₹{{ "{:,}".format(reg_rev) }} + Sponsors</div>
+    </div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-square-icon sapphire">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-value tnum">{{ '-₹' ~ '{:,}'.format(net_balance|abs) if net_balance < 0 else '₹' ~ '{:,}'.format(net_balance) }}</div>
+      <div class="kpi-label">Net Balance</div>
+      <div class="kpi-delta {{ 'good' if net_balance >= 0 else 'warn' }} tnum">After ₹{{ "{:,}".format(total_exp) }} expenses</div>
+    </div>
+  </div>
+</section>
+
+<div class="expense-layout" {% if not can_money %}style="grid-template-columns:1fr"{% endif %}>
+  {% if can_money %}
+    <!-- Left Card: Add / Edit Sponsorship Form -->
+    <div class="card">
+      <div class="card-header" style="margin-bottom:12px">
+        <div>
+          <h2 class="card-title">{{ 'Edit Sponsorship' if editing_row else 'Add Sponsorship' }}</h2>
+          <p class="card-subtitle">{{ 'Update sponsor contribution details' if editing_row else 'Record sponsor funds received or pledged into event money' }}</p>
+        </div>
+        {% if editing_row %}
+          <a class="btn small ghost" href="{{ url_for('main.sponsorships') }}">Cancel</a>
+        {% endif %}
+      </div>
+
+      <form method="post" action="{{ url_for('main.sponsorships') }}" enctype="multipart/form-data" style="display:grid;gap:12px">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        {% if editing_row %}
+          <input type="hidden" name="sid" value="{{ editing_row.id }}">
+        {% endif %}
+
+        <div class="field">
+          <label for="spn-name">Sponsor / Company Name *</label>
+          <input id="spn-name" name="sponsor_name" required value="{{ editing_row.sponsor_name if editing_row else '' }}" placeholder="e.g. Royal Jewellers Udaipur">
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="spn-tier">Tier / Category</label>
+            <select id="spn-tier" name="tier">
+              {% for t in tiers %}
+                <option value="{{ t }}" {% if editing_row and editing_row.tier == t %}selected{% endif %}>{{ t }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="spn-amt">Amount (INR) *</label>
+            <input id="spn-amt" type="number" name="amount" min="0" required value="{{ editing_row.amount if editing_row else '' }}" placeholder="50000">
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="spn-contact">Contact Person</label>
+            <input id="spn-contact" name="contact_person" value="{{ editing_row.contact_person if editing_row else '' }}" placeholder="Optional name">
+          </div>
+          <div class="field">
+            <label for="spn-phone">Phone / WhatsApp</label>
+            <input id="spn-phone" name="phone" value="{{ editing_row.phone if editing_row else '' }}" placeholder="10-digit number">
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="spn-status">Status</label>
+            <select id="spn-status" name="payment_status">
+              <option value="Received" {% if not editing_row or editing_row.payment_status == 'Received' %}selected{% endif %}>Received (Funds In)</option>
+              <option value="Pledged" {% if editing_row and editing_row.payment_status == 'Pledged' %}selected{% endif %}>Pledged (Pending)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="spn-mode">Payment Mode</label>
+            <input id="spn-mode" name="payment_method" value="{{ editing_row.payment_method if editing_row else '' }}" placeholder="UPI, NEFT, Cheque, Cash">
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="spn-utr">UTR / Reference</label>
+            <input id="spn-utr" name="utr_reference" value="{{ editing_row.utr_reference if editing_row else '' }}" placeholder="Transaction ref">
+          </div>
+          <div class="field">
+            <label for="spn-date">Date</label>
+            <input id="spn-date" type="date" name="received_date" value="{{ editing_row.received_date if editing_row else today_str }}">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="spn-notes">Notes / Deliverables</label>
+          <input id="spn-notes" name="notes" value="{{ editing_row.notes if editing_row else '' }}" placeholder="Banner placement, stall, booth details…">
+        </div>
+
+        <div class="field">
+          <label for="spn-receipt">Proof / Sponsorship Agreement (Optional)</label>
+          <input id="spn-receipt" type="file" name="receipt_file" accept=".png,.jpg,.jpeg,.webp,.pdf">
+          {% if editing_row and editing_row.receipt_file %}
+            <span class="sub-text">Saved: <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.uploaded_file', filename=editing_row.receipt_file) }}" data-preview-title="Sponsorship Proof">View proof</button></span>
+          {% endif %}
+        </div>
+
+        <button class="btn primary block">{{ 'Save Changes' if editing_row else 'Add Sponsorship' }}</button>
+      </form>
+    </div>
+  {% endif %}
+
+  <!-- Right Column: Tier Summary + Searchable Ledger -->
+  <div style="display:grid;gap:16px">
+    <div class="card">
+      <div class="card-header" style="margin-bottom:10px">
+        <div>
+          <h3 class="card-title">Sponsorship Tier Breakdown</h3>
+          <p class="card-subtitle">Click a tier pill to filter · Received sponsors automatically boost Dashboard Revenue &amp; Net Balance</p>
+        </div>
+        {% if tier_filter %}
+          <a class="btn small ghost" href="{{ url_for('main.sponsorships') }}">Show all</a>
+        {% endif %}
+      </div>
+      {% if tier_summary %}
+        <div class="chip-scroll actions-row" style="gap:8px">
+          {% for ts in tier_summary %}
+            <a class="dist-pill tnum"
+               style="{% if tier_filter|lower == ts.tier|lower %}border-color:var(--blue);background:var(--blue-soft);color:var(--blue){% endif %}"
+               href="{{ url_for('main.sponsorships', tier='' if tier_filter|lower == ts.tier|lower else ts.tier) }}">
+              <strong>{{ ts.tier }}</strong> · ₹{{ "{:,}".format(ts.total) }}
+            </a>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="sub-text" style="margin:0">No sponsorships recorded yet.</div>
+      {% endif %}
+    </div>
+
+    <div class="card table-card">
+      <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <input class="input" data-live-search placeholder="Filter sponsors by name, tier, contact, UTR…" style="flex:1 1 200px;max-width:340px">
+        <div class="chips" data-chips style="margin:0">
+          <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
+          <button type="button" class="chip" data-value="Received" aria-pressed="false">Received</button>
+          <button type="button" class="chip" data-value="Pledged" aria-pressed="false">Pledged</button>
+        </div>
+      </div>
+
+      <div class="table-wrap desktop-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Sponsor &amp; Contact</th>
+              <th>Tier</th>
+              <th>Date / UTR</th>
+              <th>Amount</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sp in rows %}
+              <tr data-filter-item data-status="{{ sp.payment_status }}" data-search="{{ sp.sponsor_name }} {{ sp.tier }} {{ sp.contact_person }} {{ sp.phone }} {{ sp.utr_reference }} {{ sp.notes }} {{ sp.payment_method }}">
+                <td>
+                  <strong>{{ sp.sponsor_name }}</strong>
+                  <span class="sub-text">{{ sp.contact_person or 'No contact' }}{% if sp.phone %} · {{ sp.phone }}{% endif %}{% if sp.payment_method %} · {{ sp.payment_method }}{% endif %}</span>
+                </td>
+                <td><span class="pill neutral">{{ sp.tier }}</span></td>
+                <td class="mono" style="font-size:12px">
+                  {{ sp.received_date or sp.created_at[:10] }}
+                  {% if sp.utr_reference %}<span class="sub-text mono">UTR {{ sp.utr_reference }}</span>{% endif %}
+                </td>
+                <td class="tnum"><strong style="color:var(--success)">₹{{ "{:,}".format(sp.amount) }}</strong></td>
+                <td>
+                  {% if can_money %}
+                    <form method="post" action="{{ url_for('main.toggle_sponsorship_status', sid=sp.id) }}" data-ajax>
+                      <input type="hidden" name="_csrf" value="{{ csrf }}">
+                      <button class="pill {{ 'paid' if sp.payment_status == 'Received' else 'pending' }}" style="border:0;cursor:pointer" title="Click to toggle Received / Pledged">
+                        {{ sp.payment_status }}
+                      </button>
+                    </form>
+                  {% else %}
+                    <span class="pill {{ 'paid' if sp.payment_status == 'Received' else 'pending' }}">{{ sp.payment_status }}</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <div class="actions-row">
+                    {% if sp.receipt_file %}
+                      <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=sp.receipt_file) }}" data-preview-title="{{ sp.sponsor_name }} — Proof" data-preview-kind="{{ 'pdf' if sp.receipt_file.endswith('.pdf') else 'image' }}">Proof</button>
+                    {% endif %}
+                    {% if can_money %}
+                      <a class="btn small" href="{{ url_for('main.sponsorships', edit=sp.id) }}">Edit</a>
+                    {% elif not sp.receipt_file %}
+                      <span class="sub-text">Read-only</span>
+                    {% endif %}
+                    {% if current_role == 'admin' %}
+                      <form method="post" action="{{ url_for('main.delete_sponsorship', sid=sp.id) }}" data-ajax data-confirm="Delete sponsorship '{{ sp.sponsor_name }}'?">
+                        <input type="hidden" name="_csrf" value="{{ csrf }}">
+                        <button class="btn small danger">Delete</button>
+                      </form>
+                    {% endif %}
+                  </div>
+                </td>
+              </tr>
+            {% else %}
+              <tr><td colspan="6" class="empty-state">No sponsorships recorded yet.{% if can_money %} Add your first sponsor on the left.{% endif %}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="mobile-cards" style="padding:12px">
+        {% for sp in rows %}
+          <article class="m-card" data-filter-item data-status="{{ sp.payment_status }}" data-search="{{ sp.sponsor_name }} {{ sp.tier }} {{ sp.contact_person }} {{ sp.phone }} {{ sp.utr_reference }} {{ sp.notes }}">
+            <div class="m-card-head">
+              <div>
+                <strong>{{ sp.sponsor_name }}</strong>
+                <span class="sub-text">{{ sp.tier }}{% if sp.contact_person %} · {{ sp.contact_person }}{% endif %}</span>
+              </div>
+              <span class="pill {{ 'paid' if sp.payment_status == 'Received' else 'pending' }}">{{ sp.payment_status }}</span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <strong class="tnum" style="font-size:16px;color:var(--success)">₹{{ "{:,}".format(sp.amount) }}</strong>
+              <div class="actions-row">
+                {% if sp.receipt_file %}
+                  <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=sp.receipt_file) }}" data-preview-title="{{ sp.sponsor_name }} — Proof" data-preview-kind="{{ 'pdf' if sp.receipt_file.endswith('.pdf') else 'image' }}">Proof</button>
+                {% endif %}
+                {% if can_money %}
+                  <form method="post" action="{{ url_for('main.toggle_sponsorship_status', sid=sp.id) }}" data-ajax>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <button class="btn small">{{ 'Mark Pledged' if sp.payment_status == 'Received' else 'Mark Received' }}</button>
+                  </form>
+                  <a class="btn small" href="{{ url_for('main.sponsorships', edit=sp.id) }}">Edit</a>
+                {% endif %}
+              </div>
+            </div>
+          </article>
+        {% else %}
+          <div class="empty-state">No sponsorships recorded yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

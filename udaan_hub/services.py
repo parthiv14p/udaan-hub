@@ -1631,6 +1631,14 @@ _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
             "payment_method", "expense_date", "notes", "receipt_file", "created_at",
         ],
     ),
+    (
+        "sponsorships",
+        [
+            "id", "sponsor_name", "tier", "contact_person", "phone", "amount",
+            "payment_status", "payment_method", "utr_reference", "received_date",
+            "notes", "receipt_file", "created_at",
+        ],
+    ),
     ("audit_logs", ["id", "actor", "action", "target", "details", "created_at"]),
     ("deleted_sources", ["key"]),
     ("app_settings", ["key", "value"]),
@@ -1730,7 +1738,7 @@ def restore_backup_zip_file(zip_file: Any) -> None:
                 with db_conn() as dst:
                     for del_table in (
                         "user_devices", "registrations", "slabs", "users",
-                        "announcements", "expenses", "audit_logs", "deleted_sources", "app_settings", "uploaded_files",
+                        "announcements", "expenses", "sponsorships", "audit_logs", "deleted_sources", "app_settings", "uploaded_files",
                     ):
                         dst.execute(f"DELETE FROM {del_table}")
 
@@ -1762,7 +1770,7 @@ def restore_backup_zip_file(zip_file: Any) -> None:
                                 (fr["filename"], fr["content_type"], bytes(fr["data"]), fr["created_at"]),
                             )
 
-                    for seq_table in ("users", "user_devices", "slabs", "registrations", "announcements", "expenses", "audit_logs"):
+                    for seq_table in ("users", "user_devices", "slabs", "registrations", "announcements", "expenses", "sponsorships", "audit_logs"):
                         dst.execute(
                             f"SELECT setval(pg_get_serial_sequence('{seq_table}', 'id'), "
                             f"COALESCE((SELECT MAX(id) FROM {seq_table}), 1), "

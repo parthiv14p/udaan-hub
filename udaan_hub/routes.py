@@ -93,6 +93,18 @@ EXPENSE_CATEGORIES = (
     "Miscellaneous",
 )
 
+SPONSOR_TIERS = (
+    "Title Sponsor",
+    "Platinum Sponsor",
+    "Gold Sponsor",
+    "Silver Sponsor",
+    "Food & Beverage Partner",
+    "Gift / Kit Partner",
+    "Stall / Expo",
+    "Cash Contribution",
+    "Other",
+)
+
 ROLE_LABELS = {
     "admin": "Admin (Full Access)",
     "finance": "Financer (Add / Update Money Only)",
@@ -621,6 +633,19 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         recent_expenses = con.execute(
             "SELECT * FROM expenses ORDER BY id DESC LIMIT 6"
         ).fetchall()
+        spon_summary = con.execute(
+            """
+            SELECT
+                COUNT(*) AS spon_count,
+                COALESCE(SUM(amount), 0) AS spon_total,
+                COALESCE(SUM(CASE WHEN payment_status = 'Received' THEN amount ELSE 0 END), 0) AS spon_received,
+                COALESCE(SUM(CASE WHEN payment_status != 'Received' THEN amount ELSE 0 END), 0) AS spon_pledged
+            FROM sponsorships
+            """
+        ).fetchone()
+        recent_sponsorships = con.execute(
+            "SELECT * FROM sponsorships ORDER BY id DESC LIMIT 6"
+        ).fetchall()
 
     breakdowns = build_group_breakdowns(all_for_groups)
     slab_list = [
@@ -638,12 +663,17 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
     ]
     revenue_val = int(counts["revenue"] or 0)
     expected_rev_val = int(counts["expected_revenue"] or 0)
+    spon_received = int(spon_summary["spon_received"] or 0) if spon_summary else 0
+    spon_pledged = int(spon_summary["spon_pledged"] or 0) if spon_summary else 0
+    spon_total = int(spon_summary["spon_total"] or 0) if spon_summary else 0
+    spon_count = int(spon_summary["spon_count"] or 0) if spon_summary else 0
+    total_income = revenue_val + spon_received
     expenses_total = int(exp_summary["exp_total"] or 0) if exp_summary else 0
     expenses_paid = int(exp_summary["exp_paid"] or 0) if exp_summary else 0
     expenses_pending = int(exp_summary["exp_pending"] or 0) if exp_summary else 0
     expenses_count = int(exp_summary["exp_count"] or 0) if exp_summary else 0
-    net_balance = revenue_val - expenses_total
-    margin_pct = round((net_balance / revenue_val) * 100, 1) if revenue_val > 0 else 0.0
+    net_balance = total_income - expenses_total
+    margin_pct = round((net_balance / total_income) * 100, 1) if total_income > 0 else 0.0
     exp_cat_list = [{"category": str(c["category"]), "total": int(c["total"] or 0)} for c in exp_cats]
 
     return {
@@ -656,6 +686,11 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         "missing_emails_count": int(counts["missing_emails"] or 0),
         "revenue": revenue_val,
         "expected_revenue": expected_rev_val,
+        "spon_count": spon_count,
+        "spon_total": spon_total,
+        "spon_received": spon_received,
+        "spon_pledged": spon_pledged,
+        "total_income": total_income,
         "expenses_total": expenses_total,
         "expenses_paid": expenses_paid,
         "expenses_pending": expenses_pending,
@@ -664,6 +699,7 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         "margin_pct": margin_pct,
         "expense_categories": exp_cat_list,
         "recent_expenses": [dict(e) for e in recent_expenses],
+        "recent_sponsorships": [dict(sp) for sp in recent_sponsorships],
         "recent": [dict(r) for r in recent],
         "slabs": slab_list,
         "notices": [dict(n) for n in notices],
@@ -675,6 +711,9 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
             "paid": int(counts["paid"] or 0),
             "pending": int(counts["pending"] or 0),
             "revenue": revenue_val,
+            "spon_received": spon_received,
+            "spon_pledged": spon_pledged,
+            "total_income": total_income,
             "expected_revenue": expected_rev_val,
             "expenses_total": expenses_total,
             "expenses_paid": expenses_paid,
@@ -1485,6 +1524,9 @@ def expenses():
         rev_row = con.execute(
             "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS rev FROM registrations"
         ).fetchone()
+        spon_row = con.execute(
+            "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Received' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS rev FROM sponsorships"
+        ).fetchone()
         avg_slab = con.execute(
             "SELECT price FROM slabs WHERE price IS NOT NULL ORDER BY CASE WHEN is_open = 1 THEN 0 ELSE 1 END, id LIMIT 1"
         ).fetchone()
@@ -1498,7 +1540,9 @@ def expenses():
     total_exp = sum(int(r["amount"] or 0) for r in all_expenses)
     paid_exp = sum(int(r["amount"] or 0) for r in all_expenses if r["payment_status"] == "Paid")
     pending_exp = sum(int(r["amount"] or 0) for r in all_expenses if r["payment_status"] != "Paid")
-    collected_rev = int(rev_row["rev"] or 0) if rev_row else 0
+    collected_reg_rev = int(rev_row["rev"] or 0) if rev_row else 0
+    collected_spon_rev = int(spon_row["rev"] or 0) if spon_row else 0
+    collected_rev = collected_reg_rev + collected_spon_rev
     net_balance = collected_rev - total_exp
 
     cat_map: dict[str, int] = {}
@@ -1540,6 +1584,8 @@ def expenses():
         paid_exp=paid_exp,
         pending_exp=pending_exp,
         collected_rev=collected_rev,
+        collected_reg_rev=collected_reg_rev,
+        collected_spon_rev=collected_spon_rev,
         net_balance=net_balance,
         today_str=datetime.now().strftime("%Y-%m-%d"),
     )
@@ -1622,6 +1668,216 @@ def expenses_csv():
         )
     mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
     return send_file(mem, mimetype="text/csv", as_attachment=True, download_name="udaan-expenses.csv")
+
+
+@bp.route("/sponsorships", methods=["GET", "POST"])
+@login_required
+def sponsorships():
+    if request.method == "POST":
+        if str(session.get("role") or "admin") not in ("admin", "finance"):
+            msg = "You do not have permission to add or update sponsorships."
+            if _is_json_request():
+                return jsonify({"ok": False, "error": msg}), 403
+            return render_template("error.html", code=403, message=msg), 403
+
+        sid = request.form.get("sid", type=int)
+        sponsor_name = request.form.get("sponsor_name", "").strip()
+        tier = request.form.get("tier", "Gold Sponsor").strip() or "Other"
+        if tier not in SPONSOR_TIERS:
+            tier = "Other"
+        contact_person = request.form.get("contact_person", "").strip()
+        phone = request.form.get("phone", "").strip()
+        amount = request.form.get("amount", type=int)
+        payment_status = request.form.get("payment_status", "Received").strip()
+        if payment_status not in {"Received", "Pledged"}:
+            payment_status = "Received"
+        payment_method = request.form.get("payment_method", "").strip()
+        utr_reference = request.form.get("utr_reference", "").strip()[:40]
+        received_date = request.form.get("received_date", "").strip() or datetime.now().strftime("%Y-%m-%d")
+        notes = request.form.get("notes", "").strip()
+
+        if not sponsor_name or amount is None or amount < 0:
+            msg = "Sponsor name and a valid amount (INR) are required."
+            if _is_json_request():
+                return jsonify({"ok": False, "error": msg}), 400
+            flash(msg, "error")
+            return redirect(url_for("main.sponsorships"))
+
+        try:
+            receipt_file = save_upload(request.files.get("receipt_file"))
+        except ValueError as exc:
+            if _is_json_request():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(url_for("main.sponsorships"))
+
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with db_conn() as con:
+            if sid:
+                existing = con.execute("SELECT id FROM sponsorships WHERE id = ?", (sid,)).fetchone()
+                if not existing:
+                    abort(404)
+                con.execute(
+                    """
+                    UPDATE sponsorships SET
+                        sponsor_name = ?, tier = ?, contact_person = ?, phone = ?, amount = ?,
+                        payment_status = ?, payment_method = ?, utr_reference = ?,
+                        received_date = ?, notes = ?, receipt_file = COALESCE(?, receipt_file)
+                    WHERE id = ?
+                    """,
+                    (
+                        sponsor_name, tier, contact_person, phone, amount,
+                        payment_status, payment_method, utr_reference,
+                        received_date, notes, receipt_file, sid,
+                    ),
+                )
+                msg = f"Updated sponsorship: {sponsor_name} (₹{amount:,})."
+            else:
+                con.execute(
+                    """
+                    INSERT INTO sponsorships (
+                        sponsor_name, tier, contact_person, phone, amount,
+                        payment_status, payment_method, utr_reference,
+                        received_date, notes, receipt_file, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sponsor_name, tier, contact_person, phone, amount,
+                        payment_status, payment_method, utr_reference,
+                        received_date, notes, receipt_file, now_iso,
+                    ),
+                )
+                msg = f"Added sponsorship: {sponsor_name} (₹{amount:,})."
+
+        publish_event("sponsorship", msg, scope="all")
+        record_audit(
+            _actor_name(),
+            "Updated sponsorship" if sid else "Added sponsorship",
+            sponsor_name,
+            f"₹{amount:,} · {tier} · {payment_status}",
+        )
+        if _is_json_request():
+            return jsonify({"ok": True, "message": msg})
+        flash(msg, "success")
+        return redirect(url_for("main.sponsorships"))
+
+    edit_id = request.args.get("edit", type=int) if str(session.get("role") or "admin") in ("admin", "finance") else None
+    tier_filter = request.args.get("tier", "").strip()
+    editing_row = None
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM sponsorships ORDER BY CASE payment_status WHEN 'Pledged' THEN 0 ELSE 1 END, received_date DESC, id DESC").fetchall()
+        reg_row = con.execute(
+            "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS rev FROM registrations"
+        ).fetchone()
+        exp_row = con.execute("SELECT COALESCE(SUM(amount), 0) AS exp FROM expenses").fetchone()
+        if edit_id:
+            editing_row = con.execute("SELECT * FROM sponsorships WHERE id = ?", (edit_id,)).fetchone()
+
+    all_sponsors = [dict(r) for r in rows]
+    filtered_sponsors = [
+        r for r in all_sponsors if not tier_filter or r["tier"].lower() == tier_filter.lower()
+    ]
+    total_spon = sum(int(r["amount"] or 0) for r in all_sponsors)
+    received_spon = sum(int(r["amount"] or 0) for r in all_sponsors if r["payment_status"] == "Received")
+    pledged_spon = sum(int(r["amount"] or 0) for r in all_sponsors if r["payment_status"] != "Received")
+    reg_rev = int(reg_row["rev"] or 0) if reg_row else 0
+    total_exp = int(exp_row["exp"] or 0) if exp_row else 0
+    total_funds = reg_rev + received_spon
+    net_balance = total_funds - total_exp
+
+    tier_map: dict[str, int] = {}
+    for r in all_sponsors:
+        t = r["tier"] or "Other"
+        tier_map[t] = tier_map.get(t, 0) + int(r["amount"] or 0)
+    tier_summary = sorted(
+        [{"tier": k, "total": v} for k, v in tier_map.items()],
+        key=lambda x: x["total"],
+        reverse=True,
+    )
+
+    return render_template(
+        "sponsorships.html",
+        rows=filtered_sponsors,
+        all_count=len(all_sponsors),
+        tiers=SPONSOR_TIERS,
+        tier_summary=tier_summary,
+        tier_filter=tier_filter,
+        editing_row=dict(editing_row) if editing_row else None,
+        total_spon=total_spon,
+        received_spon=received_spon,
+        pledged_spon=pledged_spon,
+        reg_rev=reg_rev,
+        total_funds=total_funds,
+        total_exp=total_exp,
+        net_balance=net_balance,
+        today_str=datetime.now().strftime("%Y-%m-%d"),
+    )
+
+
+@bp.post("/sponsorships/<int:sid>/toggle")
+@login_required
+@role_required("admin", "finance")
+def toggle_sponsorship_status(sid: int):
+    with db_conn() as con:
+        row = con.execute("SELECT id, sponsor_name, payment_status FROM sponsorships WHERE id = ?", (sid,)).fetchone()
+        if not row:
+            abort(404)
+        nxt = "Pledged" if row["payment_status"] == "Received" else "Received"
+        con.execute("UPDATE sponsorships SET payment_status = ? WHERE id = ?", (nxt, sid))
+    msg = f"{row['sponsor_name']} marked {nxt}."
+    record_audit(_actor_name(), "Toggled sponsorship status", row["sponsor_name"], nxt)
+    publish_event("sponsorship", msg, scope="all")
+    if _is_json_request():
+        return jsonify({"ok": True, "payment_status": nxt, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.sponsorships"))
+
+
+@bp.post("/sponsorships/<int:sid>/delete")
+@login_required
+@role_required("admin")
+def delete_sponsorship(sid: int):
+    with db_conn() as con:
+        row = con.execute("SELECT sponsor_name FROM sponsorships WHERE id = ?", (sid,)).fetchone()
+        if not row:
+            abort(404)
+        con.execute("DELETE FROM sponsorships WHERE id = ?", (sid,))
+    msg = f"Deleted sponsorship: {row['sponsor_name']}."
+    record_audit(_actor_name(), "Deleted sponsorship", row["sponsor_name"])
+    publish_event("sponsorship", msg, scope="all")
+    if _is_json_request():
+        return jsonify({"ok": True, "id": sid, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.sponsorships"))
+
+
+@bp.get("/sponsorships.csv")
+@login_required
+def sponsorships_csv():
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM sponsorships ORDER BY received_date DESC, id DESC").fetchall()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["ID", "Sponsor Name", "Tier", "Contact Person", "Phone", "Amount INR", "Status", "Mode", "UTR / Ref", "Date", "Notes"])
+    for row in rows:
+        vals = [
+            f"SPN-{row['id']:04d}",
+            row["sponsor_name"],
+            row["tier"],
+            row["contact_person"],
+            row["phone"],
+            row["amount"],
+            row["payment_status"],
+            row["payment_method"],
+            row["utr_reference"],
+            row["received_date"],
+            row["notes"],
+        ]
+        writer.writerow(
+            ["'" + v if isinstance(v, str) and re.match(r"[=@\t]|[+-](?![\d ]+$)", v) else v for v in vals]
+        )
+    mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
+    return send_file(mem, mimetype="text/csv", as_attachment=True, download_name="udaan-sponsorships.csv")
 
 
 @bp.post("/registrations/<int:rid>/ocr")

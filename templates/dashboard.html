@@ -44,14 +44,20 @@
     </div>
   </a>
 
-  <a class="kpi-card" href="{{ url_for('main.payments') }}">
+  <a class="kpi-card" href="{{ url_for('main.sponsorships') if spon_received > 0 else url_for('main.payments') }}">
     <div class="kpi-square-icon emerald">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h12"/><path d="M6 8h12"/><path d="M6 13l8.5 8"/><path d="M6 13h3a4 4 0 0 0 0-8"/></svg>
     </div>
     <div class="kpi-body">
-      <div class="kpi-value tnum">₹{{ "{:,}".format(revenue) }}</div>
-      <div class="kpi-label">Revenue</div>
-      <div class="kpi-delta good tnum">{{ paid_pct }}% verified{% if expected_revenue > revenue %} · ₹{{ "{:,}".format(expected_revenue) }} est{% endif %}</div>
+      <div class="kpi-value tnum">₹{{ "{:,}".format(total_income) }}</div>
+      <div class="kpi-label">{{ 'Total Funds In' if spon_received > 0 else 'Revenue' }}</div>
+      <div class="kpi-delta good tnum">
+        {% if spon_received > 0 or spon_pledged > 0 %}
+          Reg ₹{{ "{:,}".format(revenue) }} + Sponsor ₹{{ "{:,}".format(spon_received) }}{% if spon_pledged > 0 %} (+₹{{ "{:,}".format(spon_pledged) }} pledged){% endif %}
+        {% else %}
+          {{ paid_pct }}% verified{% if expected_revenue > revenue %} · ₹{{ "{:,}".format(expected_revenue) }} est{% endif %}
+        {% endif %}
+      </div>
     </div>
   </a>
 
@@ -158,9 +164,11 @@
       <div class="segmented-tabs" role="tablist">
         <button type="button" class="seg-tab" data-ledger-tab="regs" aria-selected="true">Registrations ({{ total }})</button>
         <button type="button" class="seg-tab" data-ledger-tab="exps" aria-selected="false">Expenses ({{ expenses_count }})</button>
+        <button type="button" class="seg-tab" data-ledger-tab="spons" aria-selected="false">Sponsors ({{ spon_count }})</button>
       </div>
       <a class="btn small" href="{{ url_for('main.registrations') }}">Directory</a>
       <a class="btn small" href="{{ url_for('main.expenses') }}">Expenses</a>
+      <a class="btn small" href="{{ url_for('main.sponsorships') }}">Sponsors</a>
     </div>
   </div>
 
@@ -298,6 +306,66 @@
       </div>
     {% else %}
       <div class="empty-state">No expenses logged yet. <a href="{{ url_for('main.expenses') }}">Add your first expense</a></div>
+    {% endif %}
+  </div>
+
+  <!-- Ledger Tab C: Recent Sponsorships -->
+  <div data-ledger-panel="spons" hidden>
+    {% if recent_sponsorships %}
+      <div class="table-wrap desktop-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Sponsor</th>
+              <th>Tier</th>
+              <th>Contact</th>
+              <th>Date</th>
+              <th>Status</th>
+              <th>Amount</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sp in recent_sponsorships %}
+              <tr>
+                <td><strong>{{ sp.sponsor_name }}</strong></td>
+                <td><span class="pill neutral">{{ sp.tier }}</span></td>
+                <td>{{ sp.contact_person or sp.phone or '—' }}</td>
+                <td class="mono" style="font-size:12px">{{ sp.received_date or sp.created_at[:10] }}</td>
+                <td><span class="pill {{ 'paid' if sp.payment_status == 'Received' else 'pending' }}">{{ sp.payment_status }}</span></td>
+                <td class="tnum"><strong style="color:var(--success)">₹{{ "{:,}".format(sp.amount) }}</strong></td>
+                <td style="text-align:right">
+                  {% if current_role in ('admin', 'finance') %}
+                    <a class="btn small ghost" href="{{ url_for('main.sponsorships', edit=sp.id) }}">Edit</a>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="mobile-cards" style="padding:12px">
+        {% for sp in recent_sponsorships %}
+          <div class="m-card" style="padding:12px;box-shadow:none">
+            <div class="m-card-head">
+              <div>
+                <strong>{{ sp.sponsor_name }}</strong>
+                <span class="sub-text">{{ sp.tier }}{% if sp.contact_person %} · {{ sp.contact_person }}{% endif %}</span>
+              </div>
+              <span class="pill {{ 'paid' if sp.payment_status == 'Received' else 'pending' }}">{{ sp.payment_status }}</span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;font-size:12.5px">
+              <strong class="tnum" style="color:var(--success)">₹{{ "{:,}".format(sp.amount) }}</strong>
+              {% if current_role in ('admin', 'finance') %}
+                <a class="btn small ghost" href="{{ url_for('main.sponsorships', edit=sp.id) }}">Edit</a>
+              {% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="empty-state">No sponsorships recorded yet. <a href="{{ url_for('main.sponsorships') }}">Add a sponsor contribution</a></div>
     {% endif %}
   </div>
 </section>

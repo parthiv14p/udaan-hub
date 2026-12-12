@@ -1,7 +1,7 @@
-const CACHE_NAME = "udaan-hub-static-v14";
+const CACHE_NAME = "udaan-hub-static-v15";
 const STATIC_ASSETS = [
   "/static/css/app.css?v=14",
-  "/static/js/app.js?v=14",
+  "/static/js/app.js?v=15",
   "/static/udaan-logo.png?v=14",
   "/static/udaan-banner.png?v=14",
   "/static/icons/udaan-180.png?v=14",
