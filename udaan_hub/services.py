@@ -1957,3 +1957,86 @@ def import_registrations_csv(
             extra={"imported": imported},
         )
     return imported, skipped
+
+
+def build_upi_uri(vpa: str, payee_name: str, amount: int | None, reg_id: int, name: str = "") -> str:
+    """Build standard NPCI UPI intent link with fixed exact rupee amount."""
+    from urllib.parse import quote
+
+    clean_vpa = (vpa or "").strip()
+    clean_pn = (payee_name or "UDAAN HIGH FIVE").strip()[:60]
+    note = f"UDAAN-{int(reg_id):04d} {(name or '').strip()}".strip()[:50]
+    parts = [
+        f"pa={quote(clean_vpa)}",
+        f"pn={quote(clean_pn)}",
+        "cu=INR",
+        f"tn={quote(note)}",
+    ]
+    if amount is not None and int(amount) > 0:
+        parts.insert(2, f"am={int(amount)}")
+    return "upi://pay?" + "&".join(parts)
+
+
+def render_upi_qr_png(upi_uri: str, name: str, amount: int | None, reg_id: int, vpa: str) -> io.BytesIO:
+    """Render crisp, WhatsApp-shareable UPI payment QR card with exact amount."""
+    import qrcode
+    from PIL import Image, ImageDraw
+
+    w, h = 540, 660
+    img = Image.new("RGB", (w, h), "#ffffff")
+    draw = ImageDraw.Draw(img)
+
+    draw.rectangle([(0, 0), (w, 122)], fill="#0d2563")
+    draw.rectangle([(0, 118), (w, 122)], fill="#2563eb")
+
+    f_title = _pick_ttf_font(26, bold=True)
+    f_sub = _pick_ttf_font(17, bold=False)
+    f_amt = _pick_ttf_font(34, bold=True)
+    f_lbl = _pick_ttf_font(18, bold=True)
+    f_foot = _pick_ttf_font(15, bold=False)
+
+    draw.text((28, 22), "UDAAN : HIGH FIVE · UPI PAY", fill="#ffffff", font=f_title)
+    draw.text((28, 60), f"UDAAN-{int(reg_id):04d} · {str(name or 'Participant')[:32]}", fill="#cbd5e1", font=f_sub)
+
+    amt_str = f"INR {int(amount):,}" if amount is not None else "Amount TBD"
+    aw = int(draw.textlength(amt_str, font=f_amt))
+    draw.text(((w - aw) // 2, 144), amt_str, fill="#047857", font=f_amt)
+
+    qr = qrcode.QRCode(box_size=8, border=2)
+    qr.add_data(upi_uri)
+    qr.make(fit=True)
+    qr_img = qr.make_image(fill_color="#0b1e4a", back_color="#ffffff").convert("RGB").resize((360, 360))
+    img.paste(qr_img, ((w - 360) // 2, 204))
+
+    vpa_txt = f"UPI ID: {vpa}"
+    vw = int(draw.textlength(vpa_txt, font=f_lbl))
+    draw.text(((w - vw) // 2, 580), vpa_txt, fill="#0f172a", font=f_lbl)
+
+    hint = "Scan with GPay, PhonePe, Paytm or any UPI app (Exact Amount Locked)"
+    hw = int(draw.textlength(hint, font=f_foot))
+    draw.text(((w - hw) // 2, 614), hint, fill="#64748b", font=f_foot)
+
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    out.seek(0)
+    return out
+
+
+def format_catering_report(breakdowns: dict[str, Any], total_heads: int, total_passes: int, paid_passes: int, pending_passes: int) -> str:
+    """Build clean WhatsApp-ready catering summary grouped by Food preference and Zone."""
+    foods = breakdowns.get("foods") or []
+    matrix = breakdowns.get("matrix") or []
+    lines = [
+        "*UDAAN : HIGH FIVE — Hotel Catering Count*",
+        f"Total Guests: {int(total_heads)} ({int(total_passes)} Passes · Paid: {int(paid_passes)}, Pending: {int(pending_passes)})",
+        "",
+        "*Food Totals:*",
+    ]
+    for f in foods:
+        lines.append(f"• {f['label']}: {f['total']} (Paid: {f['paid']}, Pending: {f['pending']})")
+    lines.append("")
+    lines.append("*Zone × Food Matrix:*")
+    for row in matrix:
+        parts = [f"{f['label']} {row['cells'].get(f['label'], {}).get('total', 0)}" for f in foods]
+        lines.append(f"• {row['label']} ({row['total']}): " + " | ".join(parts))
+    return "\n".join(lines)

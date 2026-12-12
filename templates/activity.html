@@ -1,22 +1,32 @@
 {% extends "base.html" %}
 {% block title %}Activity Audit Log — UDAAN HUB{% endblock %}
-{% block heading %}Activity &amp; Audit Trail{% endblock %}
-{% block subheading %}Every registration, payment approval, bank reconciliation, and expense action recorded live{% endblock %}
-{% block header_actions %}
-  <div class="actions-row">
-    <a class="hero-cta-ghost" href="{{ url_for('main.account') }}">iOS, Team &amp; Backup</a>
-  </div>
-{% endblock %}
-
+{% block heading %}Activity Audit Log{% endblock %}
+{% block subheading %}Full history of BoD logins, Finance money changes, approvals, expenses, sponsorships &amp; sync{% endblock %}
 {% block content %}
-<div class="card table-card">
+<div class="toolbar">
+  <div class="search-form" style="max-width:460px">
+    <input type="search" class="input" data-live-search placeholder="Search BoD member, action, participant, UTR or amount...">
+  </div>
+  <span class="sub-text mono">{{ logs|length }} recent entries</span>
+</div>
+
+<div class="chips" data-chips>
+  <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ logs|length }})</button>
+  {% for cat in ['Payments', 'Expenses', 'Sponsorships', 'Registrations', 'Team', 'Sync'] %}
+    {% set cat_count = logs|selectattr('category', 'equalto', cat)|list|length %}
+    <button type="button" class="chip" data-value="{{ cat }}" aria-pressed="false">{{ cat }} ({{ cat_count }})</button>
+  {% endfor %}
+</div>
+
+<section class="card" style="padding:0;overflow:hidden">
   {% if logs %}
     <div class="table-wrap desktop-table-wrap">
       <table>
         <thead>
           <tr>
-            <th>When</th>
-            <th>Team Member</th>
+            <th>Time</th>
+            <th>Actor</th>
+            <th>Area</th>
             <th>Action</th>
             <th>Target</th>
             <th>Details</th>
@@ -24,31 +34,46 @@
         </thead>
         <tbody>
           {% for log in logs %}
-            <tr>
-              <td class="mono" style="font-size:12px;color:var(--muted)">{{ log.created_at }}</td>
+            {% set search_blob = (log.actor ~ ' ' ~ log.category ~ ' ' ~ log.action ~ ' ' ~ (log.target or '') ~ ' ' ~ (log.details or ''))|lower %}
+            <tr data-filter-item data-status="{{ log.category }}" data-search="{{ search_blob }}">
+              <td class="mono" style="font-size:12px;white-space:nowrap">{{ log.created_at }}</td>
               <td><span class="pill neutral">{{ log.actor }}</span></td>
+              <td><span class="pill {{ 'paid' if log.category in ('Payments', 'Sponsorships') else ('pending' if log.category == 'Expenses' else 'neutral') }}">{{ log.category }}</span></td>
               <td><strong>{{ log.action }}</strong></td>
-              <td>{{ log.target or '—' }}</td>
+              <td class="mono" style="font-size:12.5px">{{ log.target or '—' }}</td>
               <td style="font-size:12.5px;color:var(--ink-secondary)">{{ log.details or '—' }}</td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
+
     <div class="mobile-cards" style="padding:12px">
       {% for log in logs %}
-        <div class="m-card" style="padding:12px;box-shadow:none">
+        {% set search_blob = (log.actor ~ ' ' ~ log.category ~ ' ' ~ log.action ~ ' ' ~ (log.target or '') ~ ' ' ~ (log.details or ''))|lower %}
+        <article class="m-card" data-filter-item data-status="{{ log.category }}" data-search="{{ search_blob }}">
           <div class="m-card-head">
-            <strong>{{ log.action }}</strong>
-            <span class="pill neutral">{{ log.actor }}</span>
+            <div>
+              <strong>{{ log.action }}</strong>
+              <span class="sub-text mono">{{ log.created_at }}</span>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+              <span class="pill {{ 'paid' if log.category in ('Payments', 'Sponsorships') else ('pending' if log.category == 'Expenses' else 'neutral') }}">{{ log.category }}</span>
+              <span class="pill neutral">{{ log.actor }}</span>
+            </div>
           </div>
-          <span class="sub-text">{{ log.target }}{% if log.details %} · {{ log.details }}{% endif %}</span>
-          <span class="sub-text mono" style="font-size:11px">{{ log.created_at }}</span>
-        </div>
+          {% if log.target %}
+            <div class="mono" style="font-size:12.5px;font-weight:600;color:var(--ink)">{{ log.target }}</div>
+          {% endif %}
+          {% if log.details %}
+            <div style="font-size:12.5px;color:var(--ink-secondary);word-break:break-word">{{ log.details }}</div>
+          {% endif %}
+        </article>
       {% endfor %}
     </div>
+    <div class="empty-state" data-filter-empty hidden>No activity log entries match this filter.</div>
   {% else %}
-    <div class="empty-state">No audit activity logged yet.</div>
+    <div class="empty-state">No activity recorded yet.</div>
   {% endif %}
-</div>
+</section>
 {% endblock %}

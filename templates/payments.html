@@ -76,6 +76,30 @@
   </details>
 {% endif %}
 
+{% if current_role == 'admin' %}
+  <details class="card" style="margin-bottom:14px;padding:12px 16px">
+    <summary class="unclaimed-summary">
+      <span>Official UPI ID &amp; Payment QR Setup {{ ('(' ~ upi_vpa ~ ')') if upi_vpa else '(Not set)' }}</span>
+      <span class="sub-text" style="margin:0">Generates exact-amount UPI QR codes &amp; WhatsApp reminders on Pending rows</span>
+    </summary>
+    <form method="post" action="{{ url_for('main.save_upi_settings') }}" class="form-grid" style="margin-top:12px">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="{{ url_for('main.payments') }}">
+      <div class="field">
+        <label for="upi-vpa">Official UPI ID (VPA)</label>
+        <input id="upi-vpa" name="upi_vpa" value="{{ upi_vpa or '' }}" placeholder="e.g. udaanhighfive@okicici">
+      </div>
+      <div class="field">
+        <label for="upi-pn">Payee / Club Name</label>
+        <input id="upi-pn" name="upi_payee_name" value="{{ upi_payee_name or 'UDAAN HIGH FIVE' }}" placeholder="UDAAN HIGH FIVE">
+      </div>
+      <div class="field full" style="display:flex;justify-content:flex-end">
+        <button class="btn small primary">Save Official UPI ID</button>
+      </div>
+    </form>
+  </details>
+{% endif %}
+
 <div class="chips" data-chips>
   <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
   <button type="button" class="chip" data-value="Pending" aria-pressed="false">Pending ({{ counts.get('Pending', 0) }})</button>
@@ -217,13 +241,15 @@
         {% endif %}
 
         <div class="actions-row" style="margin-top:14px">
-          <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image">Pass Card</button>
-          {% if r.phone %}
-            {% if r.payment_status == 'Paid' %}
-              <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE ' ~ r.slab_name ~ ' payment (' ~ (r.amount|inr) ~ ') is CONFIRMED! Pass ID: UDAAN-' ~ '%04d'|format(r.id) ~ ' · Zone: ' ~ (r.zone|zone_label) ~ ' · Food: ' ~ (r.food|food_label) ~ '. See you in Jaisalmer!')|urlencode }}">WhatsApp Confirmed</a>
-            {% else %}
-              <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
-            {% endif %}
+          <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image" data-share-text="{{ r.share_text }}">Pass Card</button>
+          {% if r.payment_status == 'Pending' and upi_vpa %}
+            <button type="button" class="btn small" data-preview-url="{{ url_for('main.registration_upi_qr', rid=r.id) }}" data-preview-title="{{ r.name }} — UPI Pay QR ({{ r.effective_amount|inr }})" data-preview-kind="image" data-share-text="{{ r.share_text }}">UPI Pay QR</button>
+          {% endif %}
+          {% if r.wa_url %}
+            <a class="btn small" target="_blank" rel="noopener" href="{{ r.wa_url }}">{{ 'WhatsApp Confirmed' if r.payment_status == 'Paid' else ('WhatsApp UPI Pay' if upi_vpa and r.payment_status == 'Pending' else 'WhatsApp') }}</a>
+          {% endif %}
+          {% if can_money and (r.is_unclaimed or current_role == 'admin') %}
+            <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else ('danger' if r.dup_phone or r.dup_utr else 'ghost') }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else ('Merge Dup' if r.dup_phone or r.dup_utr else 'Merge') }}</button>
           {% endif %}
           {% if r.id_file %}
             <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.id_file) }}" data-preview-title="{{ r.name }} — ID Proof" data-preview-kind="{{ 'pdf' if r.id_file.endswith('.pdf') else 'image' }}">View ID proof</button>

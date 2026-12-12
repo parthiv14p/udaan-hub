@@ -1397,6 +1397,8 @@
       activeStatusFilter = "";
       toggleSheet(false);
       closePreview();
+      const mergeModalEl = document.getElementById("merge-modal");
+      if (mergeModalEl) mergeModalEl.hidden = true;
       restorePaymentPane();
       applyFilters();
       syncBulkSelection();
@@ -1472,12 +1474,163 @@
     const copyBtn = e.target.closest("[data-copy-text]");
     if (copyBtn) {
       const text = copyBtn.dataset.copyText || "";
+      const toastMsg = copyBtn.dataset.copyToast || "Copied to clipboard.";
       if (navigator.clipboard && text) {
         navigator.clipboard.writeText(text).then(
-          () => showToast("Copied URL to clipboard.", "success"),
-          () => showToast("Copy failed; select URL manually.", "error")
+          () => showToast(toastMsg, "success"),
+          () => showToast("Copy failed; select text manually.", "error")
         );
       }
+      return;
+    }
+
+    if (e.target.closest("[data-print-page]")) {
+      window.print();
+      return;
+    }
+
+    // ---------- 1-Tap Preview Image Share (iOS / Android Share Sheet + Desktop fallback) ----------
+    const previewTrigger = e.target.closest("[data-preview-url]");
+    if (previewTrigger) {
+      const pUrl = previewTrigger.dataset.previewUrl || "";
+      const pTitle = previewTrigger.dataset.previewTitle || "UDAAN HUB Pass";
+      const pKind = previewTrigger.dataset.previewKind || "";
+      const pShareText = previewTrigger.dataset.shareText || pTitle;
+      const shareBtn = document.getElementById("preview-modal-share");
+      if (shareBtn) {
+        if (pKind === "image" && pUrl) {
+          shareBtn.hidden = false;
+          const lowerT = pTitle.toLowerCase();
+          shareBtn.textContent = lowerT.includes("upi") ? "Share QR" : (lowerT.includes("pass") ? "Share Pass" : "Share Image");
+          shareBtn.dataset.shareUrl = pUrl;
+          shareBtn.dataset.shareTitle = pTitle;
+          shareBtn.dataset.shareText = pShareText;
+          window.__udaanShareBlobPromise = fetch(pUrl, { credentials: "same-origin" })
+            .then((resp) => (resp.ok ? resp.blob() : null))
+            .catch(() => null);
+        } else {
+          shareBtn.hidden = true;
+          window.__udaanShareBlobPromise = null;
+        }
+      }
+    }
+
+    if (e.target.closest("#preview-modal-share")) {
+      const shareBtn = document.getElementById("preview-modal-share");
+      const sUrl = shareBtn?.dataset.shareUrl || "";
+      const sTitle = shareBtn?.dataset.shareTitle || "UDAAN : HIGH FIVE";
+      const sText = shareBtn?.dataset.shareText || sTitle;
+      const fileSlug = sTitle.toLowerCase().includes("upi") ? "udaan-upi-qr.png" : "udaan-pass.png";
+      (async () => {
+        try {
+          const blob = window.__udaanShareBlobPromise ? await window.__udaanShareBlobPromise : await fetch(sUrl).then((r) => r.blob());
+          if (blob && navigator.share) {
+            const file = new File([blob], fileSlug, { type: blob.type || "image/png" });
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+              await navigator.share({ files: [file], title: sTitle, text: sText });
+              return;
+            }
+            await navigator.share({ title: sTitle, text: sText, url: new URL(sUrl, window.location.origin).href });
+            return;
+          }
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+        }
+        const dl = document.getElementById("preview-modal-download");
+        if (dl && dl.href && dl.href !== "#") {
+          dl.click();
+          showToast("Downloaded PNG — attach directly in WhatsApp.", "info");
+        }
+      })();
+      return;
+    }
+
+    // ---------- Merge Duplicate / Claim Unclaimed Payment Modal ----------
+    const mergeOpenBtn = e.target.closest("[data-merge-open]");
+    if (mergeOpenBtn) {
+      const mModal = document.getElementById("merge-modal");
+      const mForm = document.getElementById("merge-modal-form");
+      const dropInput = document.getElementById("merge-drop-id");
+      const donorBox = document.getElementById("merge-donor-summary");
+      const keepSelect = document.getElementById("merge-keep-select");
+      const searchBox = document.getElementById("merge-target-search");
+      const nextInput = document.getElementById("merge-next-input");
+      const titleEl = document.getElementById("merge-modal-title");
+      if (!mModal || !mForm || !dropInput || !keepSelect) return;
+
+      const dropId = parseInt(mergeOpenBtn.dataset.dropId || "0", 10);
+      const dropName = mergeOpenBtn.dataset.dropName || "";
+      const dropMeta = mergeOpenBtn.dataset.dropMeta || "";
+      const isClaim = mergeOpenBtn.dataset.isUnclaimed === "1";
+
+      let targets = [];
+      dropInput.value = String(dropId);
+      if (nextInput) nextInput.value = window.location.pathname + window.location.search;
+      if (titleEl) titleEl.textContent = isClaim ? "Claim Unclaimed Payment to Participant" : "Merge Duplicate Registrations";
+      if (donorBox) {
+        donorBox.innerHTML = "";
+        const lbl = document.createElement("div");
+        lbl.innerHTML = `<strong>Absorbing &amp; Removing:</strong>`;
+        const detail = document.createElement("div");
+        detail.className = "sub-text mono";
+        detail.style.marginTop = "2px";
+        detail.textContent = `UDAAN-${String(dropId).padStart(4, "0")} · ${dropName}${dropMeta ? " · " + dropMeta : ""}`;
+        donorBox.appendChild(lbl);
+        donorBox.appendChild(detail);
+      }
+
+      const populateKeepOptions = (filterText = "") => {
+        const q = filterText.trim().toLowerCase();
+        keepSelect.innerHTML = "";
+        const candidates = targets.filter((t) => {
+          if (t.id === dropId) return false;
+          if (!q) return true;
+          const hay = `udaan-${String(t.id).padStart(4, "0")} ${t.name} ${t.phone} ${t.slab_name} ${t.ocr_reference}`.toLowerCase();
+          return hay.includes(q);
+        });
+        if (!candidates.length) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = targets.length ? "No matching registration found" : "Loading participants...";
+          keepSelect.appendChild(opt);
+          mForm.action = `/registrations/${dropId}/merge`;
+          return;
+        }
+        candidates.forEach((t) => {
+          const opt = document.createElement("option");
+          opt.value = String(t.id);
+          const amtStr = t.amount != null ? `₹${Number(t.amount).toLocaleString("en-IN")}` : "TBD";
+          const idTag = `UDAAN-${String(t.id).padStart(4, "0")}`;
+          opt.textContent = `${t.name} (${idTag} · ${t.phone || "No phone"} · ${t.slab_name} · ${t.payment_status} ${amtStr})`;
+          keepSelect.appendChild(opt);
+        });
+        mForm.action = `/registrations/${keepSelect.value}/merge`;
+      };
+
+      if (searchBox) searchBox.value = "";
+      populateKeepOptions("");
+      mModal.hidden = false;
+
+      fetch("/api/merge-targets", { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : { targets: [] }))
+        .then((res) => {
+          targets = Array.isArray(res.targets) ? res.targets : [];
+          populateKeepOptions(searchBox?.value || "");
+        })
+        .catch(() => {
+          showToast("Failed to load participant list for merge.", "error");
+        });
+
+      searchBox.oninput = () => populateKeepOptions(searchBox.value);
+      keepSelect.onchange = () => {
+        if (keepSelect.value) mForm.action = `/registrations/${keepSelect.value}/merge`;
+      };
+      return;
+    }
+
+    if (e.target.closest("#merge-modal-close") || e.target.id === "merge-modal") {
+      const mModal = document.getElementById("merge-modal");
+      if (mModal) mModal.hidden = true;
       return;
     }
 

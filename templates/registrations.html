@@ -65,6 +65,8 @@
       <a class="btn small ghost" href="{{ url_for('main.registrations', q=q, group=group_by) }}">Clear</a>
     {% endif %}
     <a class="btn small" data-export-filtered-csv href="{{ url_for('main.reports_csv', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}">Export CSV</a>
+    <a class="btn small" href="{{ url_for('main.catering_sheet') }}">Catering Sheet</a>
+    <button type="button" class="btn small ghost" data-copy-text="{{ catering_copy_text }}" data-copy-toast="Copied WhatsApp catering count report!">Copy Catering</button>
   </div>
 </div>
 
@@ -156,7 +158,10 @@
                   {% elif r.id_file_url %}
                     <a class="btn small" href="{{ r.id_file_url }}" target="_blank" rel="noopener">Drive ID ↗</a>
                   {% endif %}
-                  <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image">Pass Card</button>
+                  <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image" data-share-text="{{ r.share_text }}">Pass Card</button>
+                  {% if r.payment_status == 'Pending' and upi_vpa %}
+                    <button type="button" class="btn small" data-preview-url="{{ url_for('main.registration_upi_qr', rid=r.id) }}" data-preview-title="{{ r.name }} — UPI Pay QR ({{ r.effective_amount|inr }})" data-preview-kind="image" data-share-text="{{ r.share_text }}">UPI Pay QR</button>
+                  {% endif %}
                 </div>
               </td>
               <td>
@@ -166,8 +171,11 @@
                   {% elif current_role == 'finance' %}
                     <a class="btn small" href="{{ url_for('main.payments', selected=r.id) }}">Update Money</a>
                   {% endif %}
-                  {% if r.phone %}
-                    <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
+                  {% if r.wa_url %}
+                    <a class="btn small" target="_blank" rel="noopener" href="{{ r.wa_url }}">{{ 'WhatsApp Confirmed' if r.payment_status == 'Paid' else ('WhatsApp UPI Pay' if upi_vpa and r.payment_status == 'Pending' else 'WhatsApp') }}</a>
+                  {% endif %}
+                  {% if current_role in ('admin', 'finance') and (r.is_unclaimed or (current_role == 'admin' and (r.dup_phone or r.dup_utr))) %}
+                    <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
                   {% endif %}
                   {% if current_role == 'admin' %}
                     <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Delete {{ r.name }}'s registration?">
@@ -223,14 +231,20 @@
           {% elif current_role == 'finance' %}
             <a class="btn small" href="{{ url_for('main.payments', selected=r.id) }}">Update Money</a>
           {% endif %}
-          <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image">Pass Card</button>
+          <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image" data-share-text="{{ r.share_text }}">Pass Card</button>
+          {% if r.payment_status == 'Pending' and upi_vpa %}
+            <button type="button" class="btn small" data-preview-url="{{ url_for('main.registration_upi_qr', rid=r.id) }}" data-preview-title="{{ r.name }} — UPI Pay QR ({{ r.effective_amount|inr }})" data-preview-kind="image" data-share-text="{{ r.share_text }}">UPI Pay QR</button>
+          {% endif %}
           {% if r.payment_file %}
             <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay proof</button>
           {% elif r.payment_file_url %}
             <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Drive Pay ↗</a>
           {% endif %}
-          {% if r.phone %}
-            <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/{{ r.phone|wa_phone }}?text={{ ('Hello ' ~ r.name ~ ', your UDAAN : HIGH FIVE registration UDAAN-' ~ '%04d'|format(r.id) ~ ' payment status is ' ~ r.payment_status ~ '.')|urlencode }}">WhatsApp</a>
+          {% if r.wa_url %}
+            <a class="btn small" target="_blank" rel="noopener" href="{{ r.wa_url }}">{{ 'WhatsApp Confirmed' if r.payment_status == 'Paid' else ('WhatsApp UPI Pay' if upi_vpa and r.payment_status == 'Pending' else 'WhatsApp') }}</a>
+          {% endif %}
+          {% if current_role in ('admin', 'finance') and (r.is_unclaimed or (current_role == 'admin' and (r.dup_phone or r.dup_utr))) %}
+            <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
           {% endif %}
         </div>
       </article>

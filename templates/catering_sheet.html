@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block title %}Hotel Catering Sheet — UDAAN HUB{% endblock %}
+{% block heading %}Hotel Catering Sheet{% endblock %}
+{% block subheading %}Plate totals divided by Food Preference &amp; Zone (Couple passes counted as 2 plates){% endblock %}
+{% block header_actions %}
+  <div class="actions-row no-print">
+    <a class="hero-cta-ghost" href="{{ url_for('main.registrations') }}">Back to Directory</a>
+    <button type="button" class="hero-cta-ghost" data-copy-text="{{ catering_copy_text }}" data-copy-toast="Copied WhatsApp catering count report!">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      Copy WhatsApp Report
+    </button>
+    <button type="button" class="hero-cta-white" data-print-page>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+      Print / Save PDF
+    </button>
+  </div>
+{% endblock %}
+{% block content %}
+<div class="print-only-head">
+  <h2>UDAAN : HIGH FIVE — Hotel Catering &amp; Kitchen Sheet</h2>
+  <p>Generated: {{ generated_at }} · Total Guests: {{ total_heads }} ({{ total_passes }} Passes)</p>
+</div>
+
+<section class="kpi-grid" style="margin-bottom:18px">
+  <article class="kpi-card tone-blue">
+    <div class="kpi-square-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    </div>
+    <div>
+      <div class="kpi-value tnum">{{ total_heads }}</div>
+      <div class="kpi-label">Total Meal Plates</div>
+      <div class="kpi-meta">{{ total_passes }} Passes (incl. Couples)</div>
+    </div>
+  </article>
+  <article class="kpi-card tone-emerald">
+    <div class="kpi-square-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+    </div>
+    <div>
+      <div class="kpi-value tnum" style="color:var(--success)">{{ paid_heads }}</div>
+      <div class="kpi-label">Confirmed (Paid) Plates</div>
+      <div class="kpi-meta">{{ paid_passes }} Paid Passes</div>
+    </div>
+  </article>
+  <article class="kpi-card tone-amber">
+    <div class="kpi-square-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    </div>
+    <div>
+      <div class="kpi-value tnum" style="color:var(--warning)">{{ pending_heads }}</div>
+      <div class="kpi-label">Pending Payment Plates</div>
+      <div class="kpi-meta">{{ pending_passes }} Pending Passes</div>
+    </div>
+  </article>
+  <article class="kpi-card tone-violet">
+    <div class="kpi-square-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>
+    </div>
+    <div>
+      <div class="kpi-value tnum">{{ foods|length }}</div>
+      <div class="kpi-label">Diet Categories</div>
+      <div class="kpi-meta">{{ zones|length }} Zones tracked</div>
+    </div>
+  </article>
+</section>
+
+<div class="grid-2" style="margin-bottom:18px">
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">1. Food Preference Totals</h3>
+        <p class="card-subtitle">Exact Regular vs Jain kitchen counts</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Food</th>
+            <th>Paid</th>
+            <th>Pending</th>
+            <th>Total</th>
+            <th>%</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in foods %}
+            <tr>
+              <td><strong>{{ f.label }}</strong></td>
+              <td class="tnum" style="color:var(--success);font-weight:700">{{ f.paid }}</td>
+              <td class="tnum" style="color:var(--warning)">{{ f.pending }}</td>
+              <td class="tnum"><strong>{{ f.total }}</strong></td>
+              <td class="tnum">{{ ((f.total / total_heads) * 100)|round(1) if total_heads else 0 }}%</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5" class="empty-state">No food breakdown data yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">2. Zone Totals</h3>
+        <p class="card-subtitle">Guests grouped by Zone</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Zone</th>
+            <th>Paid</th>
+            <th>Pending</th>
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for z in zones %}
+            <tr>
+              <td><strong>{{ z.label }}</strong></td>
+              <td class="tnum" style="color:var(--success);font-weight:700">{{ z.paid }}</td>
+              <td class="tnum" style="color:var(--warning)">{{ z.pending }}</td>
+              <td class="tnum"><strong>{{ z.total }}</strong></td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4" class="empty-state">No zone data yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<section class="card" style="margin-bottom:18px">
+  <div class="card-header">
+    <div>
+      <h3 class="card-title">3. Zone × Food Kitchen Matrix</h3>
+      <p class="card-subtitle">Plate split for each Zone across Food preferences (Total · Paid / Pending)</p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Zone</th>
+          {% for f in foods %}
+            <th>{{ f.label }}</th>
+          {% endfor %}
+          <th>Zone Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in matrix %}
+          <tr>
+            <td><strong>{{ row.label }}</strong></td>
+            {% for f in foods %}
+              {% set cell = row.cells.get(f.label, {}) %}
+              <td class="tnum">
+                <strong>{{ cell.get('total', 0) }}</strong>
+                <span class="sub-text" style="display:inline">({{ cell.get('paid', 0) }}p / {{ cell.get('pending', 0) }}w)</span>
+              </td>
+            {% endfor %}
+            <td class="tnum"><strong>{{ row.total }}</strong></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="{{ (foods|length) + 2 }}" class="empty-state">No matrix entries yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% if couple_notes %}
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">4. Couple Passes — Partner Food Verification ({{ couple_notes|length }})</h3>
+        <p class="card-subtitle">Both partners counted individually in the totals above</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Pass ID</th>
+            <th>Primary Member</th>
+            <th>Partner Name</th>
+            <th>Zone</th>
+            <th>Food Split</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in couple_notes %}
+            <tr>
+              <td class="mono">UDAAN-{{ '%04d'|format(c.id) }}</td>
+              <td><strong>{{ c.name }}</strong></td>
+              <td>{{ c.partner_name }}</td>
+              <td>{{ c.zone }}</td>
+              <td>{{ c.food }} + {{ c.partner_food }}</td>
+              <td><span class="pill {{ c.payment_status|lower }}">{{ c.payment_status }}</span></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}

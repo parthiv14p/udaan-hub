@@ -1615,6 +1615,200 @@ class UdaanHubTestCase(unittest.TestCase):
         )
         self.assertEqual(del_sp.status_code, 200)
 
+    def test_upgrade_features_upi_merge_catering_audit_budgets_share(self) -> None:
+        admin_csrf = self._login()
+
+        # Seed Finance and Viewer users for strict role boundary checks
+        self.client.post(
+            "/account",
+            data={
+                "_csrf": admin_csrf,
+                "form_kind": "team_bulk_create",
+                "roster_text": "fin_upg,FinUpg@1,finance\nview_upg,ViewUpg@1,viewer",
+            },
+            follow_redirects=True,
+        )
+
+        with db_mod.db_conn() as con:
+            pend_id = int(
+                con.execute(
+                    """
+                    INSERT INTO registrations
+                        (name, email, phone, slab_id, amount, payment_status, zone, food, guest_count, partner_name, partner_food, qr_token, created_at)
+                    VALUES
+                        ('Pending Couple', 'pc@example.com', '9876500011', 2, 6555, 'Pending', '1', 'Regular', 2, 'Partner One', 'Jain', 'tok-pend-1', '2026-12-12T01:00:00')
+                    RETURNING id
+                    """
+                ).fetchone()["id"]
+            )
+            unclaimed_id = int(
+                con.execute(
+                    """
+                    INSERT INTO registrations
+                        (name, email, phone, slab_id, amount, payment_status, payment_method, ocr_reference, ocr_amount, ocr_status, qr_token, created_at)
+                    VALUES
+                        ('Unclaimed Payment', '', '', 1, 6255, 'Paid', 'UPI', '671009445980', 6255, 'Verified OCR (UPI)', 'tok-unc-1', '2026-12-12T01:01:00')
+                    RETURNING id
+                    """
+                ).fetchone()["id"]
+            )
+            keep_id = int(
+                con.execute(
+                    """
+                    INSERT INTO registrations
+                        (name, email, phone, slab_id, amount, payment_status, zone, food, qr_token, created_at)
+                    VALUES
+                        ('Aarav Mehta', 'aarav@example.com', '9876543210', 2, 6555, 'Pending', '2', 'Jain', 'tok-keep-1', '2026-12-12T01:02:00')
+                    RETURNING id
+                    """
+                ).fetchone()["id"]
+            )
+            dup_id = int(
+                con.execute(
+                    """
+                    INSERT INTO registrations
+                        (name, email, phone, slab_id, amount, payment_status, source_key, qr_token, created_at)
+                    VALUES
+                        ('Aarav Dup', '', '9876543210', 2, 6555, 'Pending', 'google:1:abc123xyz', 'tok-dup-1', '2026-12-12T01:03:00')
+                    RETURNING id
+                    """
+                ).fetchone()["id"]
+            )
+
+        # 1. UPI Payment QR before configuration -> 404; Finance/Viewer blocked from setting UPI
+        qr_before = self.client.get(f"/registrations/{pend_id}/upi-qr.png")
+        self.assertEqual(qr_before.status_code, 404)
+        qr_before.close()
+
+        fc = self.app.test_client()
+        fc_csrf = self._get_csrf(fc.get("/login").get_data(as_text=True))
+        fc_home = fc.post("/login", data={"_csrf": fc_csrf, "username": "fin_upg", "password": "FinUpg@1"}, follow_redirects=True)
+        f_tok = self._get_csrf(fc_home.get_data(as_text=True))
+        self.assertEqual(fc.post("/settings/upi", data={"_csrf": f_tok, "upi_vpa": "bad@upi"}).status_code, 403)
+
+        vc = self.app.test_client()
+        vc_csrf = self._get_csrf(vc.get("/login").get_data(as_text=True))
+        vc_home = vc.post("/login", data={"_csrf": vc_csrf, "username": "view_upg", "password": "ViewUpg@1"}, follow_redirects=True)
+        v_tok = self._get_csrf(vc_home.get_data(as_text=True))
+        self.assertEqual(vc.post("/settings/upi", data={"_csrf": v_tok, "upi_vpa": "bad@upi"}).status_code, 403)
+
+        # Admin saves official UPI ID -> QR PNG renders & Pending WhatsApp includes exact amount
+        upi_res = self.client.post(
+            "/settings/upi",
+            data={"_csrf": admin_csrf, "upi_vpa": "udaanclub@okicici", "upi_payee_name": "UDAAN HIGH FIVE"},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(upi_res.status_code, 200)
+        self.assertEqual(upi_res.get_json()["upi_vpa"], "udaanclub@okicici")
+
+        qr_res = self.client.get(f"/registrations/{pend_id}/upi-qr.png")
+        self.assertEqual(qr_res.status_code, 200)
+        self.assertEqual(qr_res.mimetype, "image/png")
+        self.assertTrue(qr_res.data.startswith(b"\x89PNG"))
+        qr_res.close()
+
+        pay_html = self.client.get("/payments").get_data(as_text=True)
+        self.assertIn("id=\"preview-modal-share\"", pay_html)
+        self.assertIn("data-share-text=", pay_html)
+        self.assertIn("UPI Pay QR", pay_html)
+        self.assertIn("WhatsApp UPI Pay", pay_html)
+        self.assertIn("udaanclub%40okicici", pay_html)
+        self.assertIn("am%3D6555", pay_html)
+        self.assertIn("Claim to Person", pay_html)
+        self.assertIn("Merge Dup", pay_html)
+
+        # 2. Merge & Claim role enforcement + DB reconciliation + deleted_sources protection
+        self.assertEqual(
+            vc.post(f"/registrations/{keep_id}/merge", data={"_csrf": v_tok, "drop_id": str(unclaimed_id)}).status_code,
+            403,
+        )
+        # Finance cannot merge a named duplicate participant
+        self.assertEqual(
+            fc.post(f"/registrations/{keep_id}/merge", data={"_csrf": f_tok, "drop_id": str(dup_id)}).status_code,
+            403,
+        )
+        # Finance CAN claim Unclaimed Payment into Aarav Mehta (applying OG Gang slab + Paid ₹6,255)
+        claim_res = fc.post(
+            f"/registrations/{keep_id}/merge",
+            data={"_csrf": f_tok, "drop_id": str(unclaimed_id), "use_drop_slab": "1"},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(claim_res.status_code, 200)
+        self.assertTrue(claim_res.get_json()["ok"])
+
+        with db_mod.db_conn() as con:
+            self.assertIsNone(con.execute("SELECT id FROM registrations WHERE id = ?", (unclaimed_id,)).fetchone())
+            merged_row = con.execute("SELECT * FROM registrations WHERE id = ?", (keep_id,)).fetchone()
+            self.assertEqual(merged_row["payment_status"], "Paid")
+            self.assertEqual(merged_row["slab_id"], 1)
+            self.assertEqual(merged_row["amount"], 6255)
+            self.assertEqual(merged_row["ocr_reference"], "671009445980")
+
+        # Admin CAN merge duplicate Google Sync row & preserve deleted_sources key
+        dup_merge = self.client.post(
+            f"/registrations/{keep_id}/merge",
+            data={"_csrf": admin_csrf, "drop_id": str(dup_id)},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(dup_merge.status_code, 200)
+        with db_mod.db_conn() as con:
+            self.assertIsNone(con.execute("SELECT id FROM registrations WHERE id = ?", (dup_id,)).fetchone())
+            ds = con.execute("SELECT 1 FROM deleted_sources WHERE key = 'abc123xyz'").fetchone()
+            self.assertIsNotNone(ds)
+
+        # 3. Catering Sheet & 1-Tap Copy Report (accessible to all 3 roles)
+        for role_client in (self.client, fc, vc):
+            c_res = role_client.get("/catering-sheet")
+            self.assertEqual(c_res.status_code, 200)
+            c_html = c_res.get_data(as_text=True)
+            self.assertIn("Hotel Catering Sheet", c_html)
+            self.assertIn("Zone × Food Kitchen Matrix", c_html)
+            self.assertIn("Partner One", c_html)
+            self.assertIn("Copy WhatsApp Report", c_html)
+
+        reg_html = self.client.get("/registrations").get_data(as_text=True)
+        self.assertIn("Catering Sheet", reg_html)
+        self.assertIn("Copy Catering", reg_html)
+
+        # Also verify /api/merge-targets role gating and JSON payload
+        self.assertEqual(vc.get("/api/merge-targets").status_code, 403)
+        mt_res = self.client.get("/api/merge-targets")
+        self.assertEqual(mt_res.status_code, 200)
+        self.assertTrue(any(t["id"] == keep_id for t in mt_res.get_json()["targets"]))
+
+        # 4. Dashboard Expense Budget Alerts (>=85% and >100%)
+        self.client.post(
+            "/expenses/budgets",
+            data={"_csrf": admin_csrf, "budget_0": "10000", "budget_1": "10000"},
+            follow_redirects=True,
+        )
+        self.client.post(
+            "/expenses",
+            data={"_csrf": admin_csrf, "title": "Hotel Advance", "category": "Venue", "amount": "11500", "payment_status": "Paid"},
+            follow_redirects=True,
+        )
+        self.client.post(
+            "/expenses",
+            data={"_csrf": admin_csrf, "title": "Jain Breakfast", "category": "Food & Catering", "amount": "9000", "payment_status": "Pending"},
+            follow_redirects=True,
+        )
+        dash_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("OVER BUDGET", dash_html)
+        self.assertIn("NEAR LIMIT", dash_html)
+        self.assertIn("115.0%", dash_html)
+        self.assertIn("90.0%", dash_html)
+        self.assertIn("Catering Sheet", dash_html)
+
+        # 5. Activity Audit Log category tags & search bar (Admin only)
+        self.assertEqual(fc.get("/activity").status_code, 403)
+        self.assertEqual(vc.get("/activity").status_code, 403)
+        act_html = self.client.get("/activity").get_data(as_text=True)
+        self.assertIn("data-live-search", act_html)
+        self.assertIn("Expenses", act_html)
+        self.assertIn("Registrations", act_html)
+        self.assertIn("Updated official UPI ID", act_html)
+        self.assertIn("Merged/claimed registration", act_html)
+
 
 if __name__ == "__main__":
     unittest.main()

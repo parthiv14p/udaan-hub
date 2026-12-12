@@ -31,6 +31,24 @@
 {% set safe_total = total if total else 1 %}
 {% set paid_pct = ((paid / safe_total) * 100)|round(1) if total else 0 %}
 
+{% if budget_alerts %}
+  <section class="budget-alert-strip" aria-label="Expense budget alerts">
+    {% for alert in budget_alerts %}
+      <div class="budget-alert-item {{ 'is-over' if alert.is_over else '' }}">
+        <div class="budget-alert-main">
+          <span class="pill {{ 'rejected' if alert.is_over else 'pending' }}">{{ 'OVER BUDGET' if alert.is_over else 'NEAR LIMIT' }}</span>
+          <div>
+            <strong>{{ alert.category }}</strong> spent <strong>₹{{ "{:,}".format(alert.spent) }}</strong> of ₹{{ "{:,}".format(alert.budget) }} budget ({{ alert.pct }}%{% if alert.is_over %} · Over by ₹{{ "{:,}".format(alert.over_by) }}{% endif %})
+          </div>
+        </div>
+        {% if current_role in ('admin', 'finance') %}
+          <a class="btn small ghost" href="{{ url_for('main.expenses') }}">Review Budgets</a>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </section>
+{% endif %}
+
 <!-- 1. Option 3 Overlapping 4-KPI Strip -->
 <section class="kpi-grid">
   <a class="kpi-card" href="{{ url_for('main.registrations') }}">
@@ -167,6 +185,8 @@
         <button type="button" class="seg-tab" data-ledger-tab="spons" aria-selected="false">Sponsors ({{ spon_count }})</button>
       </div>
       <a class="btn small" href="{{ url_for('main.registrations') }}">Directory</a>
+      <a class="btn small" href="{{ url_for('main.catering_sheet') }}">Catering Sheet</a>
+      <button type="button" class="btn small ghost" data-copy-text="{{ catering_copy_text }}" data-copy-toast="Copied WhatsApp catering count report!">Copy Catering</button>
       <a class="btn small" href="{{ url_for('main.expenses') }}">Expenses</a>
       <a class="btn small" href="{{ url_for('main.sponsorships') }}">Sponsors</a>
     </div>

@@ -19,6 +19,7 @@ from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import qrcode
 from flask import (
@@ -58,8 +59,10 @@ from .services import (
     batch_run_payment_ocr,
     build_confirmation_email,
     build_group_breakdowns,
+    build_upi_uri,
     export_backup_zip_bytes,
     find_sources_for_token,
+    format_catering_report,
     format_food_label,
     format_zone_label,
     get_lan_urls,
@@ -70,6 +73,7 @@ from .services import (
     normalize_phone_digits,
     reconcile_bank_statement_csv,
     render_pass_receipt_png,
+    render_upi_qr_png,
     restore_backup_zip_file,
     run_payment_ocr,
     save_upload,
@@ -146,6 +150,97 @@ def _attach_duplicate_flags(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         item["dup_phone"] = bool(p and phone_counts.get(p, 0) > 1)
         item["dup_utr"] = bool(u and utr_counts.get(u, 0) > 1)
     return rows
+
+
+def _safe_next_url(next_val: str | None, fallback: str) -> str:
+    val = (next_val or "").strip()
+    if val.startswith("/") and not val.startswith("//"):
+        return val
+    return fallback
+
+
+def _is_unclaimed_row(row: dict[str, Any] | Any) -> bool:
+    keys = set(row.keys()) if hasattr(row, "keys") else set()
+    name = str(row["name"] if "name" in keys else "").strip().lower()
+    phone = str(row["phone"] if "phone" in keys else "")
+    return name == "unclaimed payment" or not normalize_phone_digits(phone)
+
+
+def _get_upi_settings() -> dict[str, str]:
+    return {
+        "upi_vpa": get_setting("upi_vpa", "").strip(),
+        "upi_payee_name": (get_setting("upi_payee_name", "").strip() or "UDAAN HIGH FIVE"),
+    }
+
+
+def _attach_action_metadata(rows: list[dict[str, Any]], upi: dict[str, str]) -> list[dict[str, Any]]:
+    vpa = upi.get("upi_vpa", "")
+    payee = upi.get("upi_payee_name", "UDAAN HIGH FIVE")
+    for item in rows:
+        digits = normalize_phone_digits(item.get("phone") or "")
+        eff_amt = item.get("amount") if item.get("amount") is not None else item.get("slab_price")
+        item["effective_amount"] = eff_amt
+        item["is_unclaimed"] = _is_unclaimed_row(item)
+        amt_txt = f"₹{int(eff_amt):,}" if eff_amt is not None and eff_amt != "" else "TBD"
+        slab_name = item.get("slab_name") or "Registration"
+        rid = int(item["id"])
+        if item.get("payment_status") == "Paid":
+            msg = (
+                f"Hello {item['name']}, your UDAAN : HIGH FIVE {slab_name} payment ({amt_txt}) is CONFIRMED! "
+                f"Pass ID: UDAAN-{rid:04d} · Zone: {format_zone_label(item.get('zone'))} · Food: {format_food_label(item.get('food'))}. "
+                f"See you in Jaisalmer!"
+            )
+        elif vpa and item.get("payment_status") == "Pending":
+            upi_link = build_upi_uri(vpa, payee, eff_amt, rid, item.get("name") or "")
+            msg = (
+                f"Hello {item['name']}, your UDAAN : HIGH FIVE ({slab_name}) registration UDAAN-{rid:04d} "
+                f"payment of {amt_txt} is pending. Please pay exact amount via UPI ID: {vpa} ({upi_link}) and share screenshot/UTR here."
+            )
+        else:
+            msg = (
+                f"Hello {item['name']}, your UDAAN : HIGH FIVE registration UDAAN-{rid:04d} "
+                f"payment status is {item.get('payment_status') or 'Pending'} ({amt_txt})."
+            )
+        item["share_text"] = msg
+        item["wa_url"] = f"https://wa.me/{digits}?text={quote(msg)}" if digits else ""
+    return rows
+
+
+def _build_merge_targets(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    targets = []
+    for item in rows:
+        eff_amt = item.get("amount") if item.get("amount") is not None else item.get("slab_price")
+        targets.append(
+            {
+                "id": int(item["id"]),
+                "name": item.get("name") or "",
+                "phone": item.get("phone") or "",
+                "slab_id": int(item["slab_id"]),
+                "slab_name": item.get("slab_name") or "",
+                "amount": eff_amt,
+                "payment_status": item.get("payment_status") or "Pending",
+                "ocr_reference": item.get("ocr_reference") or "",
+                "is_unclaimed": _is_unclaimed_row(item),
+            }
+        )
+    # Show named participants first so claiming Unclaimed Payments defaults cleanly to real guests
+    targets.sort(key=lambda t: (1 if t["is_unclaimed"] else 0, -t["id"]))
+    return targets
+
+
+def _classify_audit_category(action: str) -> str:
+    al = (action or "").lower()
+    if "sponsorship" in al:
+        return "Sponsorships"
+    if "expense" in al or "budget" in al:
+        return "Expenses"
+    if any(k in al for k in ("payment", "ocr", "unclaimed", "confirmation", "emailed", "approved")):
+        return "Payments"
+    if any(k in al for k in ("bod", "team", "phone", "password", "signed", "login", "unauthorized", "backup", "url", "upi", "slab")):
+        return "Team"
+    if "sync" in al:
+        return "Sync"
+    return "Registrations"
 
 
 def _is_json_request() -> bool:
@@ -675,12 +770,38 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
     net_balance = total_income - expenses_total
     margin_pct = round((net_balance / total_income) * 100, 1) if total_income > 0 else 0.0
     exp_cat_list = [{"category": str(c["category"]), "total": int(c["total"] or 0)} for c in exp_cats]
+    budgets = _load_expense_budgets()
+    cat_totals = {c["category"]: c["total"] for c in exp_cat_list}
+    budget_alerts = []
+    for cat in EXPENSE_CATEGORIES:
+        budget_amt = budgets.get(cat, 0)
+        if budget_amt > 0:
+            spent_amt = cat_totals.get(cat, 0)
+            pct = round((spent_amt / budget_amt) * 100, 1)
+            if pct >= 85.0:
+                budget_alerts.append(
+                    {
+                        "category": cat,
+                        "spent": spent_amt,
+                        "budget": budget_amt,
+                        "over_by": max(0, spent_amt - budget_amt),
+                        "pct": pct,
+                        "is_over": spent_amt > budget_amt,
+                    }
+                )
+    budget_alerts.sort(key=lambda x: -x["pct"])
+
+    total_heads = int(counts["headcount"] or counts["total"] or 0)
+    total_passes = int(counts["total"] or 0)
+    paid_passes = int(counts["paid"] or 0)
+    pending_passes = int(counts["pending"] or 0)
+    catering_copy_text = format_catering_report(breakdowns, total_heads, total_passes, paid_passes, pending_passes)
 
     return {
-        "total": int(counts["total"] or 0),
-        "headcount": int(counts["headcount"] or counts["total"] or 0),
-        "paid": int(counts["paid"] or 0),
-        "pending": int(counts["pending"] or 0),
+        "total": total_passes,
+        "headcount": total_heads,
+        "paid": paid_passes,
+        "pending": pending_passes,
         "rejected": int(counts["rejected"] or 0),
         "checked_in": int(counts["checked_in"] or 0),
         "missing_emails_count": int(counts["missing_emails"] or 0),
@@ -698,6 +819,8 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         "net_balance": net_balance,
         "margin_pct": margin_pct,
         "expense_categories": exp_cat_list,
+        "budget_alerts": budget_alerts,
+        "catering_copy_text": catering_copy_text,
         "recent_expenses": [dict(e) for e in recent_expenses],
         "recent_sponsorships": [dict(sp) for sp in recent_sponsorships],
         "recent": [dict(r) for r in recent],
@@ -760,7 +883,7 @@ def registrations():
     with db_conn() as con:
         rows = con.execute(
             """
-            SELECT r.*, s.name AS slab_name
+            SELECT r.*, s.name AS slab_name, s.price AS slab_price
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
             WHERE (LOWER(r.name) LIKE LOWER(?) OR LOWER(r.email) LIKE LOWER(?) OR LOWER(r.phone) LIKE LOWER(?) OR LOWER(COALESCE(r.home_club, '')) LIKE LOWER(?))
@@ -770,6 +893,7 @@ def registrations():
         ).fetchall()
         slab_rows = con.execute("SELECT * FROM slabs ORDER BY id").fetchall()
 
+    upi = _get_upi_settings()
     normalized: list[dict[str, Any]] = []
     for r in rows:
         item = dict(r)
@@ -777,8 +901,13 @@ def registrations():
         item["food_label"] = format_food_label(item.get("food"))
         normalized.append(item)
     _attach_duplicate_flags(normalized)
+    _attach_action_metadata(normalized, upi)
 
     breakdowns = build_group_breakdowns(rows)
+    total_heads = sum(z["total"] for z in breakdowns["zones"])
+    paid_passes = sum(1 for item in normalized if item["payment_status"] == "Paid")
+    pending_passes = sum(1 for item in normalized if item["payment_status"] == "Pending")
+    catering_copy_text = format_catering_report(breakdowns, total_heads, len(normalized), paid_passes, pending_passes)
     filtered_rows = [
         item
         for item in normalized
@@ -842,6 +971,8 @@ def registrations():
         zones_summary=breakdowns["zones"],
         foods_summary=breakdowns["foods"],
         zone_food_matrix=breakdowns["matrix"],
+        catering_copy_text=catering_copy_text,
+        upi_vpa=upi["upi_vpa"],
     )
 
 
@@ -1136,6 +1267,244 @@ def registration_receipt_png(rid: int):
     return send_file(buf, mimetype="image/png", as_attachment=False, download_name=f"UDAAN-{rid:04d}-pass.png")
 
 
+@bp.get("/registrations/<int:rid>/upi-qr.png")
+@login_required
+def registration_upi_qr(rid: int):
+    upi = _get_upi_settings()
+    if not upi["upi_vpa"]:
+        return ("Official UPI ID is not configured yet. Ask Admin to set it on Payments.", 404)
+    with db_conn() as con:
+        row = con.execute(
+            """
+            SELECT r.*, s.name AS slab_name, s.price AS slab_price
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.id = ?
+            """,
+            (rid,),
+        ).fetchone()
+    if not row:
+        abort(404)
+    amt = row["amount"] if row["amount"] is not None else row["slab_price"]
+    amt_int = int(amt) if amt is not None else None
+    upi_uri = build_upi_uri(upi["upi_vpa"], upi["upi_payee_name"], amt_int, rid, row["name"])
+    buf = render_upi_qr_png(upi_uri, row["name"], amt_int, rid, upi["upi_vpa"])
+    return send_file(buf, mimetype="image/png", as_attachment=False, download_name=f"UDAAN-{rid:04d}-upi-qr.png")
+
+
+@bp.post("/settings/upi")
+@login_required
+@role_required("admin")
+def save_upi_settings():
+    upi_vpa = request.form.get("upi_vpa", "").strip()[:120]
+    upi_payee_name = (request.form.get("upi_payee_name", "").strip() or "UDAAN HIGH FIVE")[:60]
+    next_url = _safe_next_url(request.form.get("next"), url_for("main.payments"))
+    if upi_vpa and ("@" not in upi_vpa or " " in upi_vpa):
+        if _is_json_request():
+            return jsonify({"ok": False, "error": "Enter a valid UPI ID like club@okicici without spaces."}), 400
+        flash("Enter a valid UPI ID like club@okicici without spaces.", "error")
+        return redirect(next_url)
+    set_setting("upi_vpa", upi_vpa)
+    set_setting("upi_payee_name", upi_payee_name)
+    record_audit(_actor_name(), "Updated official UPI ID", upi_vpa or "cleared", upi_payee_name)
+    publish_event("settings_updated", "Updated official UPI QR settings", scope="all")
+    if _is_json_request():
+        return jsonify({"ok": True, "upi_vpa": upi_vpa, "upi_payee_name": upi_payee_name})
+    flash(
+        f"Saved official UPI ID ({upi_vpa}) for Pending payment QR & WhatsApp reminders."
+        if upi_vpa
+        else "Cleared official UPI ID.",
+        "success",
+    )
+    return redirect(next_url)
+
+
+@bp.post("/registrations/<int:rid>/merge")
+@login_required
+@role_required("admin", "finance")
+def merge_registrations(rid: int):
+    keep_id = request.form.get("keep_id", type=int) or rid
+    drop_id = request.form.get("drop_id", type=int)
+    use_drop_slab = request.form.get("use_drop_slab") == "1"
+    next_url = _safe_next_url(request.form.get("next"), url_for("main.registrations"))
+
+    if not drop_id or keep_id == drop_id:
+        if _is_json_request():
+            return jsonify({"ok": False, "error": "Choose two different registrations to merge."}), 400
+        flash("Choose two different registrations to merge.", "error")
+        return redirect(next_url)
+
+    with db_conn() as con:
+        keep_row = con.execute(
+            "SELECT r.*, s.name AS slab_name, s.price AS slab_price FROM registrations r JOIN slabs s ON s.id = r.slab_id WHERE r.id = ?",
+            (keep_id,),
+        ).fetchone()
+        drop_row = con.execute(
+            "SELECT r.*, s.name AS slab_name, s.price AS slab_price FROM registrations r JOIN slabs s ON s.id = r.slab_id WHERE r.id = ?",
+            (drop_id,),
+        ).fetchone()
+        if not keep_row or not drop_row:
+            if _is_json_request():
+                return jsonify({"ok": False, "error": "One of the selected registrations was not found."}), 404
+            flash("One of the selected registrations was not found.", "error")
+            return redirect(next_url)
+
+        if session.get("role") == "finance" and not _is_unclaimed_row(drop_row):
+            return ("Only Admin can merge named registrations. Finance can only claim Unclaimed Payments.", 403)
+
+        keep_d = dict(keep_row)
+        drop_d = dict(drop_row)
+        if "Paid" in (keep_d["payment_status"], drop_d["payment_status"]):
+            new_status = "Paid"
+        elif keep_d["payment_status"] != "Rejected":
+            new_status = keep_d["payment_status"]
+        else:
+            new_status = drop_d["payment_status"]
+
+        new_slab_id = int(drop_d["slab_id"] if use_drop_slab else keep_d["slab_id"])
+        drop_paid = drop_d["payment_status"] == "Paid"
+        keep_paid = keep_d["payment_status"] == "Paid"
+
+        if drop_paid and drop_d.get("amount") is not None and (not keep_paid or keep_d.get("amount") is None):
+            new_amount = drop_d["amount"]
+        elif keep_d.get("amount") is not None:
+            new_amount = keep_d["amount"]
+        else:
+            new_amount = drop_d.get("amount")
+
+        if drop_paid and drop_d.get("payment_method") and not keep_paid:
+            new_method = drop_d["payment_method"]
+        else:
+            new_method = keep_d.get("payment_method") or drop_d.get("payment_method") or ""
+
+        new_ocr_amount = (
+            drop_d.get("ocr_amount")
+            if drop_d.get("ocr_amount") is not None and (keep_d.get("ocr_amount") is None or (drop_paid and not keep_paid))
+            else (keep_d.get("ocr_amount") if keep_d.get("ocr_amount") is not None else drop_d.get("ocr_amount"))
+        )
+
+        notes_parts = []
+        for raw_n in (keep_d.get("notes") or "", drop_d.get("notes") or ""):
+            cleaned = raw_n.strip()
+            if cleaned and cleaned not in notes_parts:
+                notes_parts.append(cleaned)
+        notes_parts.append(f"Claimed/Merged UDAAN-{drop_id:04d} ({drop_d['name']})")
+        merged_notes = " | ".join(notes_parts)[:500]
+
+        source_key = drop_d.get("source_key") or ""
+        if source_key.startswith("google:"):
+            parts = source_key.split(":", 2)
+            keys = {f"{drop_d['created_at']}|{drop_d['phone']}"}
+            if len(parts) == 3 and parts[2]:
+                keys.add(parts[2])
+            for k in keys:
+                con.execute("INSERT INTO deleted_sources(key) VALUES(?) ON CONFLICT(key) DO NOTHING", (k,))
+
+        con.execute(
+            """
+            UPDATE registrations
+            SET slab_id = ?,
+                amount = ?,
+                payment_status = ?,
+                payment_method = ?,
+                payment_reference = ?,
+                payment_file = ?,
+                payment_file_url = ?,
+                id_file = ?,
+                id_file_url = ?,
+                email = ?,
+                home_club = ?,
+                zone = ?,
+                food = ?,
+                ocr_amount = ?,
+                ocr_reference = ?,
+                ocr_status = ?,
+                email_sent_at = ?,
+                notes = ?
+            WHERE id = ?
+            """,
+            (
+                new_slab_id,
+                new_amount,
+                new_status,
+                new_method,
+                keep_d.get("payment_reference") or drop_d.get("payment_reference") or None,
+                keep_d.get("payment_file") or drop_d.get("payment_file") or None,
+                keep_d.get("payment_file_url") or drop_d.get("payment_file_url") or None,
+                keep_d.get("id_file") or drop_d.get("id_file") or None,
+                keep_d.get("id_file_url") or drop_d.get("id_file_url") or None,
+                keep_d.get("email") or drop_d.get("email") or "",
+                keep_d.get("home_club") or drop_d.get("home_club") or None,
+                keep_d.get("zone") or drop_d.get("zone") or None,
+                keep_d.get("food") or drop_d.get("food") or None,
+                new_ocr_amount,
+                keep_d.get("ocr_reference") or drop_d.get("ocr_reference") or None,
+                keep_d.get("ocr_status") or drop_d.get("ocr_status") or None,
+                keep_d.get("email_sent_at") or drop_d.get("email_sent_at") or None,
+                merged_notes,
+                keep_id,
+            ),
+        )
+        con.execute("DELETE FROM registrations WHERE id = ?", (drop_id,))
+
+    msg = f"Merged UDAAN-{drop_id:04d} ({drop_d['name']}) into UDAAN-{keep_id:04d} ({keep_d['name']})."
+    record_audit(_actor_name(), "Merged/claimed registration", f"UDAAN-{keep_id:04d} · {keep_d['name']}", msg)
+    publish_event("registration_updated", msg, scope="all", extra={"keep_id": keep_id, "drop_id": drop_id})
+    if _is_json_request():
+        return jsonify({"ok": True, "keep_id": keep_id, "drop_id": drop_id, "message": msg})
+    flash(msg, "success")
+    return redirect(next_url)
+
+
+@bp.get("/catering-sheet")
+@login_required
+def catering_sheet():
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.*, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            ORDER BY r.id DESC
+            """
+        ).fetchall()
+    breakdowns = build_group_breakdowns(rows)
+    total_heads = sum(z["total"] for z in breakdowns["zones"])
+    paid_heads = sum(z["paid"] for z in breakdowns["zones"])
+    pending_heads = sum(z["pending"] for z in breakdowns["zones"])
+    paid_passes = sum(1 for r in rows if r["payment_status"] == "Paid")
+    pending_passes = sum(1 for r in rows if r["payment_status"] == "Pending")
+    catering_copy_text = format_catering_report(breakdowns, total_heads, len(rows), paid_passes, pending_passes)
+    couple_notes = [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "partner_name": r["partner_name"] or "Partner",
+            "zone": format_zone_label(r["zone"]),
+            "food": format_food_label(r["food"]),
+            "partner_food": format_food_label(r["partner_food"] or r["food"]),
+            "payment_status": r["payment_status"],
+        }
+        for r in rows
+        if (r["guest_count"] or 1) > 1
+    ]
+    return render_template(
+        "catering_sheet.html",
+        zones=breakdowns["zones"],
+        foods=breakdowns["foods"],
+        matrix=breakdowns["matrix"],
+        total_heads=total_heads,
+        paid_heads=paid_heads,
+        pending_heads=pending_heads,
+        total_passes=len(rows),
+        paid_passes=paid_passes,
+        pending_passes=pending_passes,
+        couple_notes=couple_notes,
+        catering_copy_text=catering_copy_text,
+        generated_at=datetime.now().strftime("%d %b %Y, %I:%M %p"),
+    )
+
+
 @bp.post("/registrations/<int:rid>/delete")
 @login_required
 @role_required("admin")
@@ -1260,13 +1629,30 @@ def payment_money_update(rid: int):
     return redirect(url_for("main.payments", selected=rid))
 
 
+@bp.get("/api/merge-targets")
+@login_required
+@role_required("admin", "finance")
+def api_merge_targets():
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.name, r.phone, r.slab_id, r.amount, r.payment_status, r.ocr_reference,
+                   s.name AS slab_name, s.price AS slab_price
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            ORDER BY r.id DESC
+            """
+        ).fetchall()
+    return jsonify({"ok": True, "targets": _build_merge_targets([dict(r) for r in rows])})
+
+
 @bp.get("/payments")
 @login_required
 def payments():
     with db_conn() as con:
         raw_rows = con.execute(
             """
-            SELECT r.*, s.name AS slab_name
+            SELECT r.*, s.name AS slab_name, s.price AS slab_price
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
             ORDER BY CASE r.payment_status WHEN 'Pending' THEN 0 WHEN 'Rejected' THEN 1 ELSE 2 END, r.id DESC
@@ -1279,7 +1665,9 @@ def payments():
                 "SELECT payment_status, COUNT(*) AS n FROM registrations GROUP BY payment_status"
             ).fetchall()
         }
+    upi = _get_upi_settings()
     rows = _attach_duplicate_flags([dict(r) for r in raw_rows])
+    _attach_action_metadata(rows, upi)
     unscanned_count = sum(
         1
         for r in rows
@@ -1301,6 +1689,8 @@ def payments():
         counts=counts,
         unscanned_count=unscanned_count,
         missing_emails_count=missing_emails_count,
+        upi_vpa=upi["upi_vpa"],
+        upi_payee_name=upi["upi_payee_name"],
     )
 
 
@@ -2843,10 +3233,11 @@ def account():
 @role_required("admin")
 def activity():
     with db_conn() as con:
-        logs = [
-            dict(r)
-            for r in con.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 120").fetchall()
-        ]
+        logs = []
+        for r in con.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200").fetchall():
+            item = dict(r)
+            item["category"] = _classify_audit_category(item.get("action") or "")
+            logs.append(item)
     return render_template("activity.html", logs=logs)
 
 

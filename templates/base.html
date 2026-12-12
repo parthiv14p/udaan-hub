@@ -23,7 +23,7 @@
       document.documentElement.setAttribute("data-theme", "dark");
     }
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=18">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=19">
 </head>
 <body data-authenticated="{{ '1' if session.get('user_id') else '0' }}">
   <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
@@ -206,6 +206,7 @@
       <div class="modal-head">
         <h3 id="preview-modal-title" class="card-title">Preview</h3>
         <div class="actions-row">
+          <button type="button" id="preview-modal-share" class="btn small primary" hidden>Share Pass</button>
           <a id="preview-modal-download" class="btn small" href="#" download>Download</a>
           <button type="button" id="preview-modal-close" class="btn small">Close</button>
         </div>
@@ -213,11 +214,44 @@
       <div id="preview-modal-body" class="modal-body"></div>
     </div>
   </div>
+
+  {% if current_role in ('admin', 'finance') %}
+    <div id="merge-modal" class="modal-backdrop" hidden>
+      <div class="modal-panel" style="width:min(540px,100%)" role="dialog" aria-modal="true" aria-labelledby="merge-modal-title">
+        <div class="modal-head">
+          <h3 id="merge-modal-title" class="card-title">Merge / Claim Payment</h3>
+          <button type="button" id="merge-modal-close" class="btn small">Close</button>
+        </div>
+        <form id="merge-modal-form" method="post" action="/registrations/0/merge">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <input type="hidden" name="drop_id" id="merge-drop-id" value="">
+          <input type="hidden" name="next" id="merge-next-input" value="">
+          <div id="merge-donor-summary" class="merge-donor-box"></div>
+          <div class="field" style="margin-bottom:10px">
+            <label for="merge-target-search">Search Participant to Keep</label>
+            <input id="merge-target-search" type="search" class="input" placeholder="Type name, phone, Pass ID, or UTR...">
+          </div>
+          <div class="field" style="margin-bottom:12px">
+            <label for="merge-keep-select">Keep &amp; Link Into Participant</label>
+            <select id="merge-keep-select" name="keep_id" class="input" required></select>
+          </div>
+          <label class="check-row" style="margin-bottom:14px">
+            <input type="checkbox" name="use_drop_slab" value="1">
+            <span>Also apply the absorbed entry's slab (e.g. switch to OG Gang)</span>
+          </label>
+          <p class="sub-text" style="margin-bottom:14px">Combines Paid status, amount, UTR &amp; payment proof into the kept registration, then safely removes the duplicate/unclaimed row so Google Sync won't re-import it.</p>
+          <div class="actions-row" style="justify-content:flex-end">
+            <button type="submit" class="btn primary">Merge &amp; Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  {% endif %}
 {% else %}
   {% block public %}{% endblock %}
 {% endif %}
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='js/app.js') }}?v=15" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=16" defer></script>
 </body>
 </html>
