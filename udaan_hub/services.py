@@ -1608,7 +1608,14 @@ def reconcile_bank_statement_csv(csv_text: str) -> dict[str, Any]:
 
 
 _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
-    ("users", ["id", "username", "password_hash", "role", "is_active", "max_devices", "session_version"]),
+    (
+        "users",
+        [
+            "id", "username", "password_hash", "role", "is_active",
+            "max_devices", "session_version", "display_name", "designation",
+            "bio", "phone", "instagram_handle", "avatar_file",
+        ],
+    ),
     ("user_devices", ["id", "user_id", "token_hash", "device_label", "ip_addr", "status", "last_seen_at", "created_at"]),
     ("slabs", ["id", "name", "price", "is_open", "email_badge", "email_subject", "email_body"]),
     (
@@ -2040,3 +2047,44 @@ def format_catering_report(breakdowns: dict[str, Any], total_heads: int, total_p
         parts = [f"{f['label']} {row['cells'].get(f['label'], {}).get('total', 0)}" for f in foods]
         lines.append(f"• {row['label']} ({row['total']}): " + " | ".join(parts))
     return "\n".join(lines)
+
+
+def save_avatar_upload(file: Any) -> str | None:
+    """Validate, auto-orient, square-crop to 400x400 JPEG, and persist profile avatar."""
+    from PIL import Image, ImageOps
+
+    if not file or not getattr(file, "filename", ""):
+        return None
+    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
+    if ext not in {"png", "jpg", "jpeg", "webp"}:
+        raise ValueError("Profile photo must be PNG, JPG, JPEG, or WEBP.")
+
+    raw_bytes = file.read()
+    if not raw_bytes:
+        return None
+    if len(raw_bytes) > 8 * 1024 * 1024:
+        raise ValueError("Profile photo is too large. Maximum file size is 8 MB.")
+
+    try:
+        im = Image.open(io.BytesIO(raw_bytes))
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA", "P"):
+            bg = Image.new("RGB", im.size, (255, 255, 255))
+            rgba = im.convert("RGBA")
+            bg.paste(rgba, mask=rgba.split()[3])
+            im = bg
+        else:
+            im = im.convert("RGB")
+        w, h = im.size
+        side = max(1, min(w, h))
+        left = (w - side) // 2
+        top = (h - side) // 2
+        im = im.crop((left, top, left + side, top + side))
+        im = im.resize((400, 400), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        im.save(out, format="JPEG", quality=88, optimize=True)
+        return save_upload_bytes(out.getvalue(), "jpg", "image/jpeg")
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Could not read image file for profile photo.") from exc

@@ -76,6 +76,7 @@ from .services import (
     render_upi_qr_png,
     restore_backup_zip_file,
     run_payment_ocr,
+    save_avatar_upload,
     save_upload,
     send_payment_confirmation,
     source_config,
@@ -369,6 +370,8 @@ _SESSION_CACHE: dict[tuple[str, int], tuple[str, int, int, float]] = {}
 _SESSION_CACHE_TTL_SEC = 4.0
 _BADGES_CACHE_LOCK = threading.Lock()
 _BADGES_CACHE: dict[str, Any] = {"key": None, "badges": {"pending": 0, "total": 0, "checked_in": 0}}
+_PROFILE_CACHE_LOCK = threading.Lock()
+_PROFILE_CACHE: dict[tuple[str, int], tuple[dict[str, Any], float]] = {}
 
 
 def _invalidate_user_cache(uid: int | None = None) -> None:
@@ -378,6 +381,64 @@ def _invalidate_user_cache(uid: int | None = None) -> None:
         else:
             for k in [k for k in _SESSION_CACHE if k[1] == int(uid)]:
                 _SESSION_CACHE.pop(k, None)
+    with _PROFILE_CACHE_LOCK:
+        if uid is None:
+            _PROFILE_CACHE.clear()
+        else:
+            for k in [k for k in _PROFILE_CACHE if k[1] == int(uid)]:
+                _PROFILE_CACHE.pop(k, None)
+
+
+def _clean_instagram_handle(raw: str) -> str:
+    txt = (raw or "").strip()
+    if not txt:
+        return ""
+    if "instagram.com/" in txt.lower():
+        txt = txt.split("instagram.com/", 1)[1]
+    txt = txt.split("?", 1)[0].split("#", 1)[0].strip().strip("/").lstrip("@")
+    txt = re.sub(r"[^A-Za-z0-9._]", "", txt)
+    return txt[:40]
+
+
+def _format_user_profile(row: Any) -> dict[str, Any]:
+    d = dict(row)
+    keys = set(d.keys())
+    username = str(d.get("username") or "user")
+    role = str(d.get("role") or "viewer")
+    raw_dn = str(d.get("display_name") or "").strip() if "display_name" in keys else ""
+    display_name = raw_dn or username.replace("_", " ").replace(".", " ").title()
+    parts = [p for p in display_name.split() if p]
+    if len(parts) >= 2:
+        initials = (parts[0][0] + parts[1][0]).upper()
+    elif parts:
+        initials = parts[0][:2].upper()
+    else:
+        initials = username[:2].upper() or "U"
+    designation = (str(d.get("designation") or "").strip() if "designation" in keys else "") or ROLE_LABELS.get(role, role.title())
+    bio = str(d.get("bio") or "").strip() if "bio" in keys else ""
+    phone = str(d.get("phone") or "").strip() if "phone" in keys else ""
+    ig = _clean_instagram_handle(str(d.get("instagram_handle") or "") if "instagram_handle" in keys else "")
+    avatar_file = str(d.get("avatar_file") or "").strip() if "avatar_file" in keys else ""
+    avatar_url = url_for("main.uploaded_file", filename=avatar_file) if avatar_file else ""
+    return {
+        "id": int(d["id"]),
+        "username": username,
+        "role": role,
+        "role_label": ROLE_LABELS.get(role, role.title()),
+        "is_active": int(d["is_active"] if d.get("is_active") is not None else 1),
+        "max_devices": int(d.get("max_devices") or 0),
+        "display_name": display_name,
+        "raw_display_name": raw_dn,
+        "designation": designation,
+        "bio": bio,
+        "phone": phone,
+        "wa_phone": normalize_phone_digits(phone),
+        "instagram_handle": ig,
+        "instagram_url": f"https://instagram.com/{ig}" if ig else "",
+        "avatar_file": avatar_file,
+        "avatar_url": avatar_url,
+        "initials": initials,
+    }
 
 
 @bp.before_app_request
@@ -517,6 +578,41 @@ def inject_globals():
             except Exception:
                 pass
 
+    current_profile: dict[str, Any] = {
+        "username": session.get("username", "admin"),
+        "display_name": str(session.get("username", "admin")).title(),
+        "designation": ROLE_LABELS.get(str(session.get("role") or "admin"), "Admin"),
+        "avatar_url": "",
+        "initials": str(session.get("username", "U"))[:2].upper(),
+    }
+    if session.get("user_id"):
+        uid_int = int(session["user_id"])
+        db_key = get_database_url() or str(DB_PATH)
+        use_cache = not current_app.config.get("TESTING", False)
+        p_hit = None
+        if use_cache:
+            now_mono = time.monotonic()
+            with _PROFILE_CACHE_LOCK:
+                c = _PROFILE_CACHE.get((db_key, uid_int))
+                if c and (now_mono - c[1]) < 8.0:
+                    p_hit = dict(c[0])
+        if p_hit is not None:
+            current_profile = p_hit
+        else:
+            try:
+                with db_conn() as con:
+                    u_prof = con.execute(
+                        "SELECT id, username, role, is_active, max_devices, display_name, designation, bio, phone, instagram_handle, avatar_file FROM users WHERE id = ?",
+                        (uid_int,),
+                    ).fetchone()
+                    if u_prof:
+                        current_profile = _format_user_profile(u_prof)
+                        if use_cache:
+                            with _PROFILE_CACHE_LOCK:
+                                _PROFILE_CACHE[(db_key, uid_int)] = (dict(current_profile), time.monotonic())
+            except Exception:
+                pass
+
     need_network_meta = (
         str(session.get("role") or "admin") == "admin"
         and request.endpoint in ("main.account", "main.google_sync", "main.passes", "main.desk")
@@ -527,6 +623,7 @@ def inject_globals():
         "badges": badges,
         "current_user": session.get("username", "admin"),
         "current_role": session.get("role", "admin"),
+        "current_profile": current_profile,
         "last_sync_at": get_setting("last_sync_at", ""),
         "last_sync_status": get_setting("last_sync_status", ""),
         "last_sync_message": get_setting("last_sync_message", ""),
@@ -3226,6 +3323,175 @@ def account():
         using_default_pw=using_default_pw,
         role_labels=ROLE_LABELS,
     )
+
+
+def _render_profile_page(target_username: str | None = None):
+    uid = int(session["user_id"])
+    with db_conn() as con:
+        if target_username:
+            user_row = con.execute(
+                "SELECT * FROM users WHERE LOWER(username) = LOWER(?) AND COALESCE(is_active, 1) = 1",
+                (target_username.strip(),),
+            ).fetchone()
+        else:
+            user_row = con.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        if not user_row:
+            abort(404)
+
+        prof = _format_user_profile(user_row)
+        is_own = prof["id"] == uid
+
+        raw_logs = con.execute(
+            "SELECT * FROM audit_logs WHERE LOWER(actor) = LOWER(?) ORDER BY id DESC LIMIT 40",
+            (prof["username"],),
+        ).fetchall()
+        actions_count_row = con.execute(
+            "SELECT COUNT(*) AS n FROM audit_logs WHERE LOWER(actor) = LOWER(?)",
+            (prof["username"],),
+        ).fetchone()
+        actions_count = int(actions_count_row["n"] or 0) if actions_count_row else 0
+
+        team_rows = con.execute(
+            """
+            SELECT id, username, role, is_active, max_devices, display_name, designation, bio, phone, instagram_handle, avatar_file
+            FROM users
+            WHERE COALESCE(is_active, 1) = 1
+            ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'finance' THEN 1 ELSE 2 END, id ASC
+            """
+        ).fetchall()
+        bod_team = [_format_user_profile(r) for r in team_rows]
+
+        my_devices = []
+        using_default_pw = False
+        if is_own:
+            my_devices = [
+                dict(d)
+                for d in con.execute(
+                    "SELECT id, device_label, ip_addr, status, last_seen_at, created_at FROM user_devices WHERE user_id = ? AND status = 'approved' ORDER BY last_seen_at DESC",
+                    (uid,),
+                ).fetchall()
+            ]
+            using_default_pw = check_password_hash(user_row["password_hash"], "Udaan@123")
+
+    actions_logs = []
+    for r in raw_logs:
+        item = dict(r)
+        item["category"] = _classify_audit_category(item.get("action") or "")
+        actions_logs.append(item)
+
+    return render_template(
+        "profile.html",
+        profile=prof,
+        is_own=is_own,
+        actions_logs=actions_logs,
+        actions_count=actions_count,
+        bod_team=bod_team,
+        my_devices=my_devices,
+        using_default_pw=using_default_pw,
+        role_labels=ROLE_LABELS,
+    )
+
+
+@bp.get("/profile")
+@login_required
+def profile():
+    return _render_profile_page()
+
+
+@bp.get("/profile/<username>")
+@login_required
+def member_profile(username: str):
+    return _render_profile_page(username)
+
+
+@bp.post("/profile/update")
+@login_required
+def update_own_profile():
+    uid = int(session["user_id"])
+    display_name = request.form.get("display_name", "").strip()[:60]
+    designation = request.form.get("designation", "").strip()[:80]
+    bio = request.form.get("bio", "").strip()[:240]
+    phone = request.form.get("phone", "").strip()[:30]
+    ig = _clean_instagram_handle(request.form.get("instagram_handle", ""))
+    remove_avatar = request.form.get("remove_avatar") == "1"
+
+    new_avatar: str | None = None
+    avatar_upload = request.files.get("avatar")
+    if avatar_upload and getattr(avatar_upload, "filename", ""):
+        try:
+            new_avatar = save_avatar_upload(avatar_upload)
+        except ValueError as exc:
+            if _is_json_request():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(url_for("main.profile"))
+
+    with db_conn() as con:
+        cur = con.execute("SELECT avatar_file, username FROM users WHERE id = ?", (uid,)).fetchone()
+        if not cur:
+            abort(404)
+        final_avatar = None if remove_avatar else (new_avatar or cur["avatar_file"])
+        con.execute(
+            """
+            UPDATE users
+            SET display_name = ?,
+                designation = ?,
+                bio = ?,
+                phone = ?,
+                instagram_handle = ?,
+                avatar_file = ?
+            WHERE id = ?
+            """,
+            (
+                display_name or None,
+                designation or None,
+                bio or None,
+                phone or None,
+                ig or None,
+                final_avatar,
+                uid,
+            ),
+        )
+
+    _invalidate_user_cache(uid)
+    record_audit(_actor_name(), "Updated profile", f"@{cur['username']}", display_name or cur["username"])
+    publish_event("profile_updated", f"@{cur['username']} updated profile", scope="all")
+    if _is_json_request():
+        return jsonify({"ok": True})
+    flash("Profile updated!", "success")
+    return redirect(url_for("main.profile"))
+
+
+@bp.post("/profile/password")
+@login_required
+def update_own_password():
+    uid = int(session["user_id"])
+    old_pw = request.form.get("old", "")
+    new_pw = request.form.get("new", "")
+    confirm_pw = request.form.get("confirm", "")
+
+    with db_conn() as con:
+        u = con.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        if not u or not check_password_hash(u["password_hash"], old_pw):
+            flash("Current password is incorrect.", "error")
+            return redirect(url_for("main.profile"))
+        if len(new_pw) < 6:
+            flash("New password must be at least 6 characters.", "error")
+            return redirect(url_for("main.profile"))
+        if confirm_pw and new_pw != confirm_pw:
+            flash("New password and confirmation do not match.", "error")
+            return redirect(url_for("main.profile"))
+        next_sv = int(u["session_version"] or 1) + 1
+        con.execute(
+            "UPDATE users SET password_hash = ?, session_version = ? WHERE id = ?",
+            (generate_password_hash(new_pw), next_sv, uid),
+        )
+        session["sv"] = next_sv
+
+    _invalidate_user_cache(uid)
+    record_audit(_actor_name(), "Changed account password", f"@{u['username']}")
+    flash("Password updated cleanly.", "success")
+    return redirect(url_for("main.profile"))
 
 
 @bp.get("/activity")

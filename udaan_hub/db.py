@@ -233,7 +233,13 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             role TEXT NOT NULL DEFAULT 'admin',
             is_active INTEGER NOT NULL DEFAULT 1,
             max_devices INTEGER NOT NULL DEFAULT 0,
-            session_version INTEGER NOT NULL DEFAULT 1
+            session_version INTEGER NOT NULL DEFAULT 1,
+            display_name TEXT,
+            designation TEXT,
+            bio TEXT,
+            phone TEXT,
+            instagram_handle TEXT,
+            avatar_file TEXT
         );
         CREATE TABLE IF NOT EXISTS slabs (
             id INTEGER PRIMARY KEY,
@@ -381,6 +387,12 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
         ("is_active", "INTEGER NOT NULL DEFAULT 1"),
         ("max_devices", "INTEGER NOT NULL DEFAULT 0"),
         ("session_version", "INTEGER NOT NULL DEFAULT 1"),
+        ("display_name", "TEXT"),
+        ("designation", "TEXT"),
+        ("bio", "TEXT"),
+        ("phone", "TEXT"),
+        ("instagram_handle", "TEXT"),
+        ("avatar_file", "TEXT"),
     ]:
         if col not in existing_user_cols:
             con.execute(f"ALTER TABLE users ADD COLUMN {col} {definition}")
@@ -415,7 +427,13 @@ def _init_postgres_schema(con: _PgConn) -> None:
             role TEXT NOT NULL DEFAULT 'admin',
             is_active INTEGER NOT NULL DEFAULT 1,
             max_devices INTEGER NOT NULL DEFAULT 0,
-            session_version INTEGER NOT NULL DEFAULT 1
+            session_version INTEGER NOT NULL DEFAULT 1,
+            display_name TEXT,
+            designation TEXT,
+            bio TEXT,
+            phone TEXT,
+            instagram_handle TEXT,
+            avatar_file TEXT
         )
         """,
         """
@@ -553,6 +571,12 @@ def _init_postgres_schema(con: _PgConn) -> None:
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS max_devices INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS designation TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS instagram_handle TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_file TEXT",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS guest_count INTEGER NOT NULL DEFAULT 1",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS partner_name TEXT",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS partner_food TEXT",

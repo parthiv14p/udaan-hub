@@ -1809,6 +1809,114 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn("Updated official UPI ID", act_html)
         self.assertIn("Merged/claimed registration", act_html)
 
+    def test_instagram_profile_and_team_directory(self) -> None:
+        from PIL import Image
+
+        admin_csrf = self._login()
+
+        # Seed Finance and Viewer users
+        self.client.post(
+            "/account",
+            data={
+                "_csrf": admin_csrf,
+                "form_kind": "team_bulk_create",
+                "roster_text": "fin_prof,FinProf@1,finance\nview_prof,ViewProf@1,viewer",
+            },
+            follow_redirects=True,
+        )
+
+        # 1. Admin visits /profile and uploads a profile photo + bio + IG handle
+        prof_res = self.client.get("/profile")
+        self.assertEqual(prof_res.status_code, 200)
+        self.assertIn("@admin", prof_res.get_data(as_text=True))
+        self.assertIn("profile-nav-pill", prof_res.get_data(as_text=True))
+
+        img_buf = io.BytesIO()
+        Image.new("RGB", (600, 300), (30, 90, 210)).save(img_buf, format="PNG")
+        img_buf.seek(0)
+
+        upd_res = self.client.post(
+            "/profile/update",
+            data={
+                "_csrf": admin_csrf,
+                "display_name": "Parthiv Patel",
+                "designation": "Software Architect · Admin",
+                "bio": "Built UDAAN HUB for Jaisalmer High Five",
+                "phone": "+91 98290 55555",
+                "instagram_handle": "https://instagram.com/parthiv.udaan/?utm_source=ig",
+                "avatar": (img_buf, "avatar.png"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertEqual(upd_res.status_code, 200)
+        upd_html = upd_res.get_data(as_text=True)
+        self.assertIn("Parthiv Patel", upd_html)
+        self.assertIn("Software Architect · Admin", upd_html)
+        self.assertIn("@parthiv.udaan", upd_html)
+        self.assertIn("https://instagram.com/parthiv.udaan", upd_html)
+        self.assertIn("Profile updated!", upd_html)
+
+        with db_mod.db_conn() as con:
+            ad_row = con.execute("SELECT * FROM users WHERE username = 'admin'").fetchone()
+            avatar_name = ad_row["avatar_file"]
+            self.assertTrue(avatar_name and avatar_name.endswith(".jpg"))
+
+        av_res = self.client.get(f"/uploads/{avatar_name}")
+        self.assertEqual(av_res.status_code, 200)
+        self.assertEqual(av_res.mimetype, "image/jpeg")
+        av_res.close()
+
+        # Invalid image file is rejected gracefully without clearing avatar
+        bad_res = self.client.post(
+            "/profile/update",
+            data={
+                "_csrf": admin_csrf,
+                "display_name": "Parthiv Patel",
+                "avatar": (io.BytesIO(b"not-an-image"), "bad.pdf"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertIn("Profile photo must be PNG, JPG, JPEG, or WEBP", bad_res.get_data(as_text=True))
+
+        # 2. Viewer views /profile AND views Admin's public BoD profile (/profile/admin)
+        vc = self.app.test_client()
+        vc_csrf = self._get_csrf(vc.get("/login").get_data(as_text=True))
+        vc_home = vc.post("/login", data={"_csrf": vc_csrf, "username": "view_prof", "password": "ViewProf@1"}, follow_redirects=True)
+        self.assertEqual(vc_home.status_code, 200)
+
+        v_own = vc.get("/profile").get_data(as_text=True)
+        self.assertIn("@view_prof", v_own)
+        self.assertIn("Change My Password", v_own)
+
+        v_admin = vc.get("/profile/admin").get_data(as_text=True)
+        self.assertIn("Parthiv Patel", v_admin)
+        self.assertIn("Software Architect · Admin", v_admin)
+        self.assertIn("@parthiv.udaan", v_admin)
+        self.assertNotIn("Change My Password", v_admin)
+        self.assertNotIn("Edit Profile", v_admin)
+        self.assertEqual(vc.get("/profile/does_not_exist").status_code, 404)
+
+        # 3. Finance can change their own password via /profile/password
+        fc = self.app.test_client()
+        fc_csrf = self._get_csrf(fc.get("/login").get_data(as_text=True))
+        fc_home = fc.post("/login", data={"_csrf": fc_csrf, "username": "fin_prof", "password": "FinProf@1"}, follow_redirects=True)
+        f_tok = self._get_csrf(fc_home.get_data(as_text=True))
+        pw_res = fc.post(
+            "/profile/password",
+            data={"_csrf": f_tok, "old": "FinProf@1", "new": "FinNew@999", "confirm": "FinNew@999"},
+            follow_redirects=True,
+        )
+        self.assertIn("Password updated cleanly", pw_res.get_data(as_text=True))
+
+        fc2 = self.app.test_client()
+        fc2_csrf = self._get_csrf(fc2.get("/login").get_data(as_text=True))
+        bad_login = fc2.post("/login", data={"_csrf": fc2_csrf, "username": "fin_prof", "password": "FinProf@1"}, follow_redirects=True)
+        self.assertIn("Incorrect password", bad_login.get_data(as_text=True))
+        ok_login = fc2.post("/login", data={"_csrf": self._get_csrf(bad_login.get_data(as_text=True)), "username": "fin_prof", "password": "FinNew@999"}, follow_redirects=True)
+        self.assertIn("Dashboard", ok_login.get_data(as_text=True))
+
 
 if __name__ == "__main__":
     unittest.main()

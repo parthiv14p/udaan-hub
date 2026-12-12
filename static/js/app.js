@@ -1389,6 +1389,10 @@
       const curMobileNav = document.querySelector(".mobile-tabbar");
       if (freshMobileNav && curMobileNav) curMobileNav.innerHTML = freshMobileNav.innerHTML;
 
+      const freshProfilePill = doc.querySelector(".profile-nav-pill");
+      const curProfilePill = document.querySelector(".profile-nav-pill");
+      if (freshProfilePill && curProfilePill) curProfilePill.className = freshProfilePill.className;
+
       if (doc.title) document.title = doc.title;
       if (pushHistory && url !== window.location.href) {
         history.pushState({ udaanNav: true }, "", url);
@@ -1399,6 +1403,8 @@
       closePreview();
       const mergeModalEl = document.getElementById("merge-modal");
       if (mergeModalEl) mergeModalEl.hidden = true;
+      const profModalEl = document.getElementById("profile-edit-modal");
+      if (profModalEl) profModalEl.hidden = true;
       restorePaymentPane();
       applyFilters();
       syncBulkSelection();
@@ -1634,11 +1640,65 @@
       return;
     }
 
+    // ---------- Instagram-Style Profile Tabs & Edit Modal ----------
+    const profTab = e.target.closest("[data-profile-tab]");
+    if (profTab) {
+      const targetTab = profTab.dataset.profileTab || "activity";
+      document.querySelectorAll("[data-profile-tab]").forEach((btn) => {
+        btn.setAttribute("aria-selected", btn === profTab ? "true" : "false");
+      });
+      document.querySelectorAll("[data-profile-panel]").forEach((panel) => {
+        panel.hidden = panel.dataset.profilePanel !== targetTab;
+      });
+      return;
+    }
+
+    const profJump = e.target.closest("[data-profile-tab-jump]");
+    if (profJump) {
+      const dest = profJump.dataset.profileTabJump || "activity";
+      const matchTab = document.querySelector(`[data-profile-tab="${dest}"]`);
+      if (matchTab) {
+        matchTab.click();
+        matchTab.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+      return;
+    }
+
+    if (e.target.closest("[data-profile-edit-open]")) {
+      const pm = document.getElementById("profile-edit-modal");
+      if (pm) pm.hidden = false;
+      return;
+    }
+
+    if (e.target.closest("#profile-edit-close") || e.target.id === "profile-edit-modal") {
+      const pm = document.getElementById("profile-edit-modal");
+      if (pm) pm.hidden = true;
+      return;
+    }
+
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const navLink = e.target.closest("a[href]");
     if (navLink && isFastNavEligible(navLink)) {
       e.preventDefault();
       softNavigate(navLink.href, true);
+    }
+  });
+
+  document.addEventListener("change", (e) => {
+    if (e.target && e.target.id === "f-prof-avatar" && e.target.files?.[0]) {
+      const file = e.target.files[0];
+      const box = document.getElementById("profile-avatar-preview");
+      if (box && file.type.startsWith("image/")) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          box.innerHTML = "";
+          const img = document.createElement("img");
+          img.src = String(reader.result || "");
+          img.alt = "Selected profile photo";
+          box.appendChild(img);
+        };
+        reader.readAsDataURL(file);
+      }
     }
   });
 

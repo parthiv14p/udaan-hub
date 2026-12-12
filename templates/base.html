@@ -23,7 +23,7 @@
       document.documentElement.setAttribute("data-theme", "dark");
     }
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=19">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=20">
 </head>
 <body data-authenticated="{{ '1' if session.get('user_id') else '0' }}">
   <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
@@ -74,6 +74,16 @@
               <span class="live-dot"></span>
               <span id="live-status-text">Live</span>
             </span>
+            <a class="profile-nav-pill {{ 'active' if request.endpoint in ('main.profile', 'main.member_profile') else '' }}" href="{{ url_for('main.profile') }}" title="My Profile (@{{ current_user }})" aria-label="My Profile (@{{ current_user }})">
+              <span class="profile-nav-avatar">
+                {% if current_profile.avatar_url %}
+                  <img src="{{ current_profile.avatar_url }}" alt="{{ current_profile.display_name }}">
+                {% else %}
+                  {{ current_profile.initials }}
+                {% endif %}
+              </span>
+              <span class="profile-nav-name">@{{ current_user }}</span>
+            </a>
             <div class="sapphire-icons">
               <a class="icon-btn mobile-hide-xs" href="{{ url_for('main.reports_csv') }}" title="Export Registrations CSV" aria-label="Export Registrations CSV">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -136,7 +146,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
       Expenses
     </a>
-    <button type="button" id="open-more-sheet" class="tab-item {{ 'active' if request.endpoint in ('main.slabs', 'main.google_sync', 'main.account', 'main.sponsorships', 'main.activity', 'main.reconcile_payments') else '' }}">
+    <button type="button" id="open-more-sheet" class="tab-item {{ 'active' if request.endpoint in ('main.slabs', 'main.google_sync', 'main.account', 'main.sponsorships', 'main.activity', 'main.reconcile_payments', 'main.profile', 'main.member_profile') else '' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
       More
     </button>
@@ -146,13 +156,26 @@
     <div class="sheet-panel">
       <div class="sheet-grab"></div>
       <div class="card-header" style="margin-bottom:12px">
-        <div>
-          <h3 class="card-title">More tools &amp; Sync</h3>
-          <span class="sub-text" style="margin:0">{{ current_user }} · {{ current_role|title }}</span>
-        </div>
+        <a class="sheet-profile-row" href="{{ url_for('main.profile') }}">
+          <span class="profile-nav-avatar lg">
+            {% if current_profile.avatar_url %}
+              <img src="{{ current_profile.avatar_url }}" alt="{{ current_profile.display_name }}">
+            {% else %}
+              {{ current_profile.initials }}
+            {% endif %}
+          </span>
+          <div style="min-width:0">
+            <strong style="display:block;font-size:15px;color:var(--ink)">{{ current_profile.display_name }}</strong>
+            <span class="sub-text" style="margin:0">@{{ current_user }} · {{ current_profile.designation }} →</span>
+          </div>
+        </a>
         <button type="button" id="close-more-sheet" class="btn small">Done</button>
       </div>
       <div class="sheet-grid">
+        <a class="sheet-link" href="{{ url_for('main.profile') }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          My Profile
+        </a>
         <a class="sheet-link" href="{{ url_for('main.sponsorships') }}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
           Sponsorships
@@ -252,6 +275,6 @@
 {% endif %}
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='js/app.js') }}?v=16" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=17" defer></script>
 </body>
 </html>

@@ -1,0 +1,349 @@
+{% extends "base.html" %}
+{% block title %}{{ profile.display_name }} (@{{ profile.username }}) — UDAAN HUB{% endblock %}
+{% block heading %}{{ 'My Profile' if is_own else '@' ~ profile.username }}{% endblock %}
+{% block subheading %}@{{ profile.username }} · {{ profile.designation }} ({{ profile.role_label }}){% endblock %}
+{% block header_actions %}
+  <div class="actions-row">
+    {% if is_own %}
+      <button type="button" class="hero-cta-white" data-profile-edit-open>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        Edit Profile
+      </button>
+      {% if current_role == 'admin' %}
+        <a class="hero-cta-ghost" href="{{ url_for('main.account') }}">BoD Access &amp; Backup</a>
+      {% endif %}
+    {% else %}
+      <a class="hero-cta-ghost" href="{{ url_for('main.profile') }}">My Profile</a>
+      {% if profile.wa_phone %}
+        <a class="hero-cta-white" target="_blank" rel="noopener" href="https://wa.me/{{ profile.wa_phone }}">WhatsApp</a>
+      {% endif %}
+    {% endif %}
+  </div>
+{% endblock %}
+{% block content %}
+
+<!-- Instagram-style Profile Hero Card -->
+<section class="card ig-profile-card">
+  <div class="ig-profile-top">
+    <div class="ig-avatar-col">
+      <div class="ig-avatar-ring {{ 'has-photo' if profile.avatar_url else '' }}">
+        <div class="ig-avatar-inner">
+          {% if profile.avatar_url %}
+            <img src="{{ profile.avatar_url }}" alt="{{ profile.display_name }}">
+          {% else %}
+            <span class="ig-avatar-initials">{{ profile.initials }}</span>
+          {% endif %}
+        </div>
+        {% if is_own %}
+          <button type="button" class="ig-avatar-cam" data-profile-edit-open title="Change Profile Photo" aria-label="Change Profile Photo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          </button>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="ig-meta-col">
+      <div class="ig-handle-row">
+        <div class="ig-handle-wrap">
+          <h2 class="ig-handle">@{{ profile.username }}</h2>
+          {% if profile.role == 'admin' %}
+            <span class="ig-verified" title="Verified Admin · Architect">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 14.9 4.5 18.6 4.1 19.6 7.7 22.8 9.6 21.6 13.1 22.8 16.6 19.6 18.5 18.6 22.1 14.9 21.7 12 24 9.1 21.7 5.4 22.1 4.4 18.5 1.2 16.6 2.4 13.1 1.2 9.6 4.4 7.7 5.4 4.1 9.1 4.5 12 2Zm-1.2 14.6 6-6-1.4-1.4-4.6 4.6-2.2-2.2-1.4 1.4 3.6 3.6Z"/></svg>
+            </span>
+          {% endif %}
+          <span class="pill {{ 'paid' if profile.role == 'admin' else ('pending' if profile.role == 'finance' else 'neutral') }}">{{ profile.role|title }}</span>
+        </div>
+
+        <div class="ig-action-btns">
+          {% if is_own %}
+            <button type="button" class="btn small primary" data-profile-edit-open>Edit Profile</button>
+            <button type="button" class="btn small" data-profile-tab-jump="security">Password &amp; Devices</button>
+          {% else %}
+            {% if profile.wa_phone %}
+              <a class="btn small primary" target="_blank" rel="noopener" href="https://wa.me/{{ profile.wa_phone }}">WhatsApp</a>
+            {% endif %}
+            {% if profile.instagram_url %}
+              <a class="btn small" target="_blank" rel="noopener" href="{{ profile.instagram_url }}">Instagram ↗</a>
+            {% endif %}
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="ig-stats-bar">
+        <button type="button" class="ig-stat" data-profile-tab-jump="activity">
+          <strong class="tnum">{{ actions_count }}</strong>
+          <span>Actions</span>
+        </button>
+        <button type="button" class="ig-stat" data-profile-tab-jump="team">
+          <strong class="tnum">{{ bod_team|length }}</strong>
+          <span>BoD Crew</span>
+        </button>
+        {% if is_own %}
+          <button type="button" class="ig-stat" data-profile-tab-jump="security">
+            <strong class="tnum">{{ my_devices|length }}{% if profile.max_devices %}/{{ profile.max_devices }}{% endif %}</strong>
+            <span>Devices</span>
+          </button>
+        {% else %}
+          <div class="ig-stat">
+            <strong>{{ 'Full' if profile.role == 'admin' else ('Money' if profile.role == 'finance' else 'View') }}</strong>
+            <span>Access</span>
+          </div>
+        {% endif %}
+      </div>
+
+      <div class="ig-bio-block">
+        <div class="ig-display-name">{{ profile.display_name }}</div>
+        <div class="ig-designation">{{ profile.designation }}</div>
+        {% if profile.bio %}
+          <p class="ig-bio-text">{{ profile.bio }}</p>
+        {% elif is_own %}
+          <p class="ig-bio-text muted">No bio yet — click <strong>Edit Profile</strong> to add your BoD role, WhatsApp number, and Instagram handle.</p>
+        {% endif %}
+        {% if profile.instagram_handle or profile.phone %}
+          <div class="ig-link-chips">
+            {% if profile.instagram_handle %}
+              <a class="ig-link-pill" target="_blank" rel="noopener" href="{{ profile.instagram_url }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/></svg>
+                @{{ profile.instagram_handle }}
+              </a>
+            {% endif %}
+            {% if profile.phone %}
+              <span class="ig-link-pill mono">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.362 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.338 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                {{ profile.phone }}
+              </span>
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Instagram Highlights-style BoD Crew Strip -->
+  <div class="ig-highlights" aria-label="BoD Team Highlights">
+    {% for m in bod_team %}
+      <a class="ig-highlight-item {{ 'is-current' if m.id == profile.id else '' }}" href="{{ url_for('main.profile') if m.id == session.get('user_id') else url_for('main.member_profile', username=m.username) }}">
+        <span class="ig-hl-ring">
+          <span class="ig-hl-inner">
+            {% if m.avatar_url %}
+              <img src="{{ m.avatar_url }}" alt="{{ m.display_name }}">
+            {% else %}
+              <span>{{ m.initials }}</span>
+            {% endif %}
+          </span>
+        </span>
+        <span class="ig-hl-label">{{ 'You' if m.id == session.get('user_id') else '@' ~ m.username }}</span>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Instagram-style Section Tabs -->
+<div class="ig-tabs-bar" role="tablist" aria-label="Profile sections">
+  <button type="button" class="ig-tab" role="tab" data-profile-tab="activity" aria-selected="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+    Activity ({{ actions_logs|length }})
+  </button>
+  <button type="button" class="ig-tab" role="tab" data-profile-tab="team" aria-selected="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    BoD Team ({{ bod_team|length }})
+  </button>
+  {% if is_own %}
+    <button type="button" class="ig-tab" role="tab" data-profile-tab="security" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      Security &amp; Password
+    </button>
+  {% endif %}
+</div>
+
+<!-- Tab 1: Personal Activity Feed -->
+<section data-profile-panel="activity">
+  {% if actions_logs %}
+    <div class="ig-activity-grid">
+      {% for log in actions_logs %}
+        <article class="card ig-activity-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+            <span class="pill {{ 'paid' if log.category in ('Payments', 'Sponsorships') else ('pending' if log.category == 'Expenses' else 'neutral') }}">{{ log.category }}</span>
+            <span class="sub-text mono" style="margin:0;font-size:11.5px">{{ log.created_at }}</span>
+          </div>
+          <strong style="font-size:14px;display:block">{{ log.action }}</strong>
+          {% if log.target %}
+            <div class="mono" style="font-size:12.5px;color:var(--blue);margin-top:4px">{{ log.target }}</div>
+          {% endif %}
+          {% if log.details %}
+            <div class="sub-text" style="margin-top:4px;word-break:break-word">{{ log.details }}</div>
+          {% endif %}
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="card empty-state">No recent logged activity for @{{ profile.username }} yet.</div>
+  {% endif %}
+</section>
+
+<!-- Tab 2: BoD Team Directory Cards -->
+<section data-profile-panel="team" hidden>
+  <div class="ig-team-grid">
+    {% for m in bod_team %}
+      <article class="card ig-team-card">
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="ig-hl-ring" style="width:52px;height:52px">
+            <span class="ig-hl-inner">
+              {% if m.avatar_url %}
+                <img src="{{ m.avatar_url }}" alt="{{ m.display_name }}">
+              {% else %}
+                <span>{{ m.initials }}</span>
+              {% endif %}
+            </span>
+          </span>
+          <div style="min-width:0;flex:1">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <strong>{{ m.display_name }}</strong>
+              <span class="pill {{ 'paid' if m.role == 'admin' else ('pending' if m.role == 'finance' else 'neutral') }}" style="padding:1px 7px;font-size:10.5px">{{ m.role|title }}</span>
+            </div>
+            <div class="sub-text mono" style="margin:1px 0 0">@{{ m.username }} · {{ m.designation }}</div>
+          </div>
+        </div>
+        {% if m.bio %}
+          <p class="sub-text" style="margin:10px 0 0;color:var(--ink-secondary)">{{ m.bio }}</p>
+        {% endif %}
+        <div class="actions-row" style="margin-top:12px">
+          <a class="btn small primary" href="{{ url_for('main.profile') if m.id == session.get('user_id') else url_for('main.member_profile', username=m.username) }}">{{ 'Your Profile' if m.id == session.get('user_id') else 'View Profile' }}</a>
+          {% if m.instagram_url %}
+            <a class="btn small" target="_blank" rel="noopener" href="{{ m.instagram_url }}">@{{ m.instagram_handle }}</a>
+          {% endif %}
+          {% if m.wa_phone %}
+            <a class="btn small ghost" target="_blank" rel="noopener" href="https://wa.me/{{ m.wa_phone }}">WhatsApp</a>
+          {% endif %}
+        </div>
+      </article>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Tab 3: Account Security & Change Password (Own Profile) -->
+{% if is_own %}
+  <section data-profile-panel="security" hidden>
+    {% if using_default_pw %}
+      <div class="flash error" style="margin-bottom:14px">
+        <strong>Security Tip:</strong> You are using the starter password (<span class="mono">Udaan@123</span>). Update your password below.
+      </div>
+    {% endif %}
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Change My Password</h3>
+            <p class="card-subtitle">Available for your account (@{{ profile.username }} · {{ profile.role_label }})</p>
+          </div>
+        </div>
+        <form method="post" action="{{ url_for('main.update_own_password') }}" style="display:grid;gap:12px">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <div class="field">
+            <label for="prof-old-pw">Current password</label>
+            <input id="prof-old-pw" type="password" name="old" required autocomplete="current-password">
+          </div>
+          <div class="field">
+            <label for="prof-new-pw">New password (min 6 chars)</label>
+            <input id="prof-new-pw" type="password" name="new" required minlength="6" autocomplete="new-password">
+          </div>
+          <div class="field">
+            <label for="prof-confirm-pw">Confirm new password</label>
+            <input id="prof-confirm-pw" type="password" name="confirm" required minlength="6" autocomplete="new-password">
+          </div>
+          <div class="actions-row" style="justify-content:space-between">
+            <button class="btn primary">Update Password</button>
+            <a class="btn ghost danger" href="{{ url_for('main.logout') }}">Sign Out</a>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Signed-In Phones &amp; Browsers ({{ my_devices|length }})</h3>
+            <p class="card-subtitle">{{ 'Limit: ' ~ profile.max_devices ~ ' phone(s)' if profile.max_devices else 'Unlimited approved devices for your login' }}</p>
+          </div>
+        </div>
+        {% if my_devices %}
+          <div style="display:grid;gap:8px">
+            {% for d in my_devices %}
+              <div class="merge-donor-box" style="margin:0;display:flex;align-items:center;justify-content:space-between;gap:10px">
+                <div>
+                  <strong>{{ d.device_label or 'Phone / Browser' }}</strong>
+                  <div class="sub-text mono" style="margin:2px 0 0">{{ d.ip_addr or '' }} · Last active {{ d.last_seen_at }}</div>
+                </div>
+                <span class="pill paid">Active</span>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="empty-state" style="padding:20px">No registered devices recorded yet for this login.</div>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <!-- Edit Profile Modal (Instagram-style) -->
+  <div id="profile-edit-modal" class="modal-backdrop" hidden>
+    <div class="modal-panel" style="width:min(540px,100%)" role="dialog" aria-modal="true" aria-labelledby="profile-edit-title">
+      <div class="modal-head">
+        <h3 id="profile-edit-title" class="card-title">Edit Profile</h3>
+        <button type="button" id="profile-edit-close" class="btn small">Close</button>
+      </div>
+      <form method="post" action="{{ url_for('main.update_own_profile') }}" enctype="multipart/form-data">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <div class="ig-edit-photo-row">
+          <div class="ig-hl-ring" style="width:68px;height:68px">
+            <div class="ig-hl-inner" id="profile-avatar-preview">
+              {% if profile.avatar_url %}
+                <img src="{{ profile.avatar_url }}" alt="{{ profile.display_name }}">
+              {% else %}
+                <span>{{ profile.initials }}</span>
+              {% endif %}
+            </div>
+          </div>
+          <div style="min-width:0;flex:1">
+            <label for="f-prof-avatar" class="btn small primary" style="cursor:pointer;display:inline-flex">Upload Profile Photo</label>
+            <input id="f-prof-avatar" type="file" name="avatar" accept="image/png,image/jpeg,image/webp" hidden>
+            <div class="sub-text" style="margin-top:4px">Auto-cropped square · PNG, JPG or WEBP</div>
+            {% if profile.avatar_file %}
+              <label class="check-row" style="margin-top:6px">
+                <input type="checkbox" name="remove_avatar" value="1">
+                <span>Remove current profile photo</span>
+              </label>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="form-grid" style="margin-top:12px">
+          <div class="field">
+            <label for="f-prof-name">Display Name</label>
+            <input id="f-prof-name" name="display_name" value="{{ profile.raw_display_name or profile.display_name }}" maxlength="60" placeholder="e.g. Parthiv Patel">
+          </div>
+          <div class="field">
+            <label for="f-prof-title">BoD Role / Designation</label>
+            <input id="f-prof-title" name="designation" value="{{ profile.designation }}" maxlength="80" placeholder="e.g. President · Treasurer">
+          </div>
+          <div class="field">
+            <label for="f-prof-phone">WhatsApp / Phone</label>
+            <input id="f-prof-phone" name="phone" value="{{ profile.phone }}" maxlength="30" placeholder="e.g. 9829012345">
+          </div>
+          <div class="field">
+            <label for="f-prof-ig">Instagram Handle</label>
+            <input id="f-prof-ig" name="instagram_handle" value="{{ profile.instagram_handle }}" maxlength="40" placeholder="e.g. parthiv.rotaract">
+          </div>
+          <div class="field full">
+            <label for="f-prof-bio">Bio</label>
+            <textarea id="f-prof-bio" name="bio" maxlength="240" placeholder="Share what you handle for UDAAN : HIGH FIVE Jaisalmer...">{{ profile.bio }}</textarea>
+          </div>
+        </div>
+
+        <div class="actions-row" style="justify-content:flex-end;margin-top:14px">
+          <button type="submit" class="btn primary">Save Profile</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}
