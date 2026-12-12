@@ -1307,7 +1307,7 @@ tbody tr:hover {
   display: grid;
   place-items: center;
   padding: 24px 16px;
-  background: var(--sapphire-top);
+  background: linear-gradient(135deg, #160512 0%, #4d0a2a 52%, #7e1342 100%);
   position: relative;
 }
 
@@ -1317,8 +1317,8 @@ tbody tr:hover {
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(620px 340px at 15% 15%, rgba(56, 189, 248, 0.2), transparent 70%),
-    radial-gradient(520px 320px at 85% 85%, rgba(236, 72, 153, 0.16), transparent 70%);
+    radial-gradient(660px 380px at 82% 18%, rgba(245, 158, 11, 0.24), transparent 70%),
+    radial-gradient(560px 340px at 14% 84%, rgba(236, 72, 153, 0.24), transparent 70%);
 }
 
 .login-split-card {
@@ -1328,10 +1328,24 @@ tbody tr:hover {
   background: var(--surface-solid);
   border-radius: 22px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: var(--shadow-lg);
+  border: 1px solid rgba(245, 196, 81, 0.22);
+  box-shadow: 0 28px 64px -14px rgba(10, 2, 8, 0.65);
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+}
+
+.login-form-pane .btn.primary {
+  background: linear-gradient(135deg, #881337, #be185d);
+  box-shadow: 0 8px 20px -4px rgba(157, 23, 77, 0.45);
+}
+
+.login-form-pane .btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #6b0f2c, #9d174d);
+}
+
+.login-form-pane input:focus {
+  border-color: #be185d;
+  box-shadow: 0 0 0 3px rgba(190, 24, 93, 0.14);
 }
 
 .login-showcase {
