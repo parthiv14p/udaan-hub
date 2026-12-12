@@ -1756,7 +1756,16 @@ class UdaanHubTestCase(unittest.TestCase):
             ds = con.execute("SELECT 1 FROM deleted_sources WHERE key = 'abc123xyz'").fetchone()
             self.assertIsNotNone(ds)
 
-        # 3. Catering Sheet & 1-Tap Copy Report (accessible to all 3 roles)
+        # 3. Catering Sheet & 1-Tap Copy Report (accessible to all 3 roles; excludes Rejected entries)
+        with db_mod.db_conn() as con:
+            con.execute(
+                """
+                INSERT INTO registrations
+                    (name, email, phone, slab_id, amount, payment_status, zone, food, guest_count, partner_name, partner_food, qr_token, created_at)
+                VALUES
+                    ('Cancelled Couple', 'rej@example.com', '9876500099', 4, 12500, 'Rejected', '3', 'Regular', 2, 'Rej Partner', 'Regular', 'tok-rej-1', '2026-12-12T01:09:00')
+                """
+            )
         for role_client in (self.client, fc, vc):
             c_res = role_client.get("/catering-sheet")
             self.assertEqual(c_res.status_code, 200)
@@ -1765,6 +1774,8 @@ class UdaanHubTestCase(unittest.TestCase):
             self.assertIn("Zone × Food Kitchen Matrix", c_html)
             self.assertIn("Partner One", c_html)
             self.assertIn("Copy WhatsApp Report", c_html)
+            self.assertNotIn("Rej Partner", c_html)
+            self.assertNotIn("Zone 3", c_html)
 
         reg_html = self.client.get("/registrations").get_data(as_text=True)
         self.assertIn("Catering Sheet", reg_html)
@@ -1825,11 +1836,13 @@ class UdaanHubTestCase(unittest.TestCase):
             follow_redirects=True,
         )
 
-        # 1. Admin visits /profile and uploads a profile photo + bio + IG handle
+        # 1. Admin visits /profile, sees live Sign-Ins list, and uploads a profile photo + bio + IG handle
         prof_res = self.client.get("/profile")
         self.assertEqual(prof_res.status_code, 200)
-        self.assertIn("@admin", prof_res.get_data(as_text=True))
-        self.assertIn("profile-nav-pill", prof_res.get_data(as_text=True))
+        prof_html = prof_res.get_data(as_text=True)
+        self.assertIn("@admin", prof_html)
+        self.assertIn("profile-nav-pill", prof_html)
+        self.assertIn("Recent Sign-Ins (1)", prof_html)
 
         img_buf = io.BytesIO()
         Image.new("RGB", (600, 300), (30, 90, 210)).save(img_buf, format="PNG")

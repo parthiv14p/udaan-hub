@@ -768,7 +768,7 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
             """
             SELECT
                 COUNT(*) AS total,
-                COALESCE(SUM(COALESCE(guest_count, 1)), 0) AS headcount,
+                COALESCE(SUM(CASE WHEN payment_status != 'Rejected' THEN COALESCE(guest_count, 1) ELSE 0 END), 0) AS headcount,
                 COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN 1 ELSE 0 END), 0) AS paid,
                 COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
                 COALESCE(SUM(CASE WHEN payment_status = 'Rejected' THEN 1 ELSE 0 END), 0) AS rejected,
@@ -890,11 +890,12 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
                 )
     budget_alerts.sort(key=lambda x: -x["pct"])
 
-    total_heads = int(counts["headcount"] or counts["total"] or 0)
+    total_heads = int(counts["headcount"] or 0)
     total_passes = int(counts["total"] or 0)
     paid_passes = int(counts["paid"] or 0)
     pending_passes = int(counts["pending"] or 0)
-    catering_copy_text = format_catering_report(breakdowns, total_heads, total_passes, paid_passes, pending_passes)
+    active_passes = paid_passes + pending_passes
+    catering_copy_text = format_catering_report(breakdowns, total_heads, active_passes, paid_passes, pending_passes)
 
     return {
         "total": total_passes,
@@ -1006,7 +1007,7 @@ def registrations():
     total_heads = sum(z["total"] for z in breakdowns["zones"])
     paid_passes = sum(1 for item in normalized if item["payment_status"] == "Paid")
     pending_passes = sum(1 for item in normalized if item["payment_status"] == "Pending")
-    catering_copy_text = format_catering_report(breakdowns, total_heads, len(normalized), paid_passes, pending_passes)
+    catering_copy_text = format_catering_report(breakdowns, total_heads, paid_passes + pending_passes, paid_passes, pending_passes)
     filtered_rows = [
         item
         for item in normalized
@@ -1573,7 +1574,8 @@ def catering_sheet():
     pending_heads = sum(z["pending"] for z in breakdowns["zones"])
     paid_passes = sum(1 for r in rows if r["payment_status"] == "Paid")
     pending_passes = sum(1 for r in rows if r["payment_status"] == "Pending")
-    catering_copy_text = format_catering_report(breakdowns, total_heads, len(rows), paid_passes, pending_passes)
+    active_passes = paid_passes + pending_passes
+    catering_copy_text = format_catering_report(breakdowns, total_heads, active_passes, paid_passes, pending_passes)
     couple_notes = [
         {
             "id": r["id"],
@@ -1585,7 +1587,7 @@ def catering_sheet():
             "payment_status": r["payment_status"],
         }
         for r in rows
-        if (r["guest_count"] or 1) > 1
+        if (r["guest_count"] or 1) > 1 and r["payment_status"] != "Rejected"
     ]
     return render_template(
         "catering_sheet.html",
@@ -1595,7 +1597,7 @@ def catering_sheet():
         total_heads=total_heads,
         paid_heads=paid_heads,
         pending_heads=pending_heads,
-        total_passes=len(rows),
+        total_passes=active_passes,
         paid_passes=paid_passes,
         pending_passes=pending_passes,
         couple_notes=couple_notes,
@@ -3370,14 +3372,20 @@ def _render_profile_page(target_username: str | None = None):
             ).fetchall()
             bod_team = [_format_user_profile(r) for r in team_rows]
 
-        my_devices = []
+        recent_logins = []
         using_default_pw = False
         if is_own:
-            my_devices = [
+            recent_logins = [
                 dict(d)
                 for d in con.execute(
-                    "SELECT id, device_label, ip_addr, status, last_seen_at, created_at FROM user_devices WHERE user_id = ? AND status = 'approved' ORDER BY last_seen_at DESC",
-                    (uid,),
+                    """
+                    SELECT target, details, created_at
+                    FROM audit_logs
+                    WHERE LOWER(actor) = LOWER(?) AND action = 'Signed in'
+                    ORDER BY id DESC
+                    LIMIT 12
+                    """,
+                    (prof["username"],),
                 ).fetchall()
             ]
             using_default_pw = check_password_hash(user_row["password_hash"], "Udaan@123")
@@ -3395,7 +3403,7 @@ def _render_profile_page(target_username: str | None = None):
         actions_logs=actions_logs,
         actions_count=actions_count,
         bod_team=bod_team,
-        my_devices=my_devices,
+        recent_logins=recent_logins,
         using_default_pw=using_default_pw,
         role_labels=ROLE_LABELS,
     )

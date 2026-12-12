@@ -57,7 +57,7 @@
         <div class="ig-action-btns">
           {% if is_own %}
             <button type="button" class="btn small primary" data-profile-edit-open>Edit Profile</button>
-            <button type="button" class="btn small" data-profile-tab-jump="security">Password &amp; Devices</button>
+            <button type="button" class="btn small" data-profile-tab-jump="security">Password &amp; Logins</button>
           {% else %}
             {% if profile.wa_phone %}
               <a class="btn small primary" target="_blank" rel="noopener" href="https://wa.me/{{ profile.wa_phone }}">WhatsApp</a>
@@ -87,8 +87,8 @@
         {% endif %}
         {% if is_own %}
           <button type="button" class="ig-stat" data-profile-tab-jump="security">
-            <strong class="tnum">{{ my_devices|length }}{% if profile.max_devices %}/{{ profile.max_devices }}{% endif %}</strong>
-            <span>Devices</span>
+            <strong class="tnum">{{ recent_logins|length }}</strong>
+            <span>Sign-Ins</span>
           </button>
         {% else %}
           <div class="ig-stat">
@@ -274,24 +274,24 @@
       <div class="card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">Signed-In Phones &amp; Browsers ({{ my_devices|length }})</h3>
-            <p class="card-subtitle">{{ 'Limit: ' ~ profile.max_devices ~ ' phone(s)' if profile.max_devices else 'Unlimited approved devices for your login' }}</p>
+            <h3 class="card-title">Recent Sign-Ins ({{ recent_logins|length }})</h3>
+            <p class="card-subtitle">Latest verified iPhone, iPad &amp; Desktop sessions on this account</p>
           </div>
         </div>
-        {% if my_devices %}
+        {% if recent_logins %}
           <div style="display:grid;gap:8px">
-            {% for d in my_devices %}
+            {% for d in recent_logins %}
               <div class="merge-donor-box" style="margin:0;display:flex;align-items:center;justify-content:space-between;gap:10px">
                 <div>
-                  <strong>{{ d.device_label or 'Phone / Browser' }}</strong>
-                  <div class="sub-text mono" style="margin:2px 0 0">{{ d.ip_addr or '' }} · Last active {{ d.last_seen_at }}</div>
+                  <strong>{{ d.target or 'Phone / Browser' }}</strong>
+                  <div class="sub-text mono" style="margin:2px 0 0">{{ d.details or '' }}{% if d.details %} · {% endif %}{{ d.created_at }}</div>
                 </div>
-                <span class="pill paid">Active</span>
+                <span class="pill paid">Signed In</span>
               </div>
             {% endfor %}
           </div>
         {% else %}
-          <div class="empty-state" style="padding:20px">No registered devices recorded yet for this login.</div>
+          <div class="empty-state" style="padding:20px">No sign-in sessions logged yet for this account.</div>
         {% endif %}
       </div>
     </div>

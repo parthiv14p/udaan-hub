@@ -331,6 +331,8 @@ def build_group_breakdowns(rows: list[Any]) -> dict[str, Any]:
     matrix_map: dict[str, dict[str, dict[str, int]]] = {}
 
     for r in rows:
+        if str(r["payment_status"] or "").strip() == "Rejected":
+            continue
         keys = set(r.keys()) if hasattr(r, "keys") else set()
         z_label = format_zone_label(r["zone"])
         f_label = format_food_label(r["food"])
