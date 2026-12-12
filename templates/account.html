@@ -222,7 +222,7 @@
     <div class="card-header">
       <div>
         <h3 class="card-title">BoD Members, Roles &amp; iPhone Sharing</h3>
-        <p class="card-subtitle">Only usernames listed in this database can sign in. Anyone else sees an Access Denied message telling them to contact Parthiv (Software Creator) or Admin.</p>
+        <p class="card-subtitle">Only usernames listed in this database can sign in. Anyone else sees an Access Denied message telling them to contact Parthiv (Admin &amp; Creator of this software).</p>
       </div>
       <div class="actions-row">
         <button type="button" class="btn small" data-copy-text="{{ public_url }}/login">Copy BoD Login Link</button>
@@ -298,7 +298,7 @@
         </thead>
         <tbody>
           {% for u in team_users %}
-            {% set invite_msg = "UDAAN HUB iPhone App\n1. Open in Safari: " ~ public_url ~ "/login\n2. Tap Share -> Add to Home Screen\n3. Open the UDAAN HUB icon and sign in:\nUsername: " ~ u.username ~ "\nRole: " ~ role_labels.get(u.role, u.role) ~ "\n(Built by Parthiv — ask Parthiv/Admin for your private password.)" %}
+            {% set invite_msg = "UDAAN HUB iPhone App\n1. Open in Safari: " ~ public_url ~ "/login\n2. Tap Share -> Add to Home Screen\n3. Open the UDAAN HUB icon and sign in:\nUsername: " ~ u.username ~ "\nRole: " ~ role_labels.get(u.role, u.role) ~ "\n(Built by Parthiv — ask Parthiv (Admin) for your private password.)" %}
             <tr>
               <td>
                 <strong>{{ u.username }}</strong>
@@ -346,7 +346,7 @@
 
     <div class="mobile-cards" style="margin-top:8px">
       {% for u in team_users %}
-        {% set invite_msg = "UDAAN HUB iPhone App\n1. Open in Safari: " ~ public_url ~ "/login\n2. Tap Share -> Add to Home Screen\n3. Open the UDAAN HUB icon and sign in:\nUsername: " ~ u.username ~ "\nRole: " ~ role_labels.get(u.role, u.role) ~ "\n(Built by Parthiv — ask Parthiv/Admin for your private password.)" %}
+        {% set invite_msg = "UDAAN HUB iPhone App\n1. Open in Safari: " ~ public_url ~ "/login\n2. Tap Share -> Add to Home Screen\n3. Open the UDAAN HUB icon and sign in:\nUsername: " ~ u.username ~ "\nRole: " ~ role_labels.get(u.role, u.role) ~ "\n(Built by Parthiv — ask Parthiv (Admin) for your private password.)" %}
         <article class="m-card">
           <div class="m-card-head">
             <div>

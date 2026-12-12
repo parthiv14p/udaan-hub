@@ -2,46 +2,59 @@
 {% block title %}Sign in — UDAAN HUB{% endblock %}
 {% block public %}
 <div class="login-shell">
-  <div class="login-card">
-    <div class="login-brand-hero">
-      <img src="{{ url_for('static', filename='udaan-banner.png') }}?v=14" alt="UDAAN : HIGH FIVE">
-    </div>
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
-      <h1 class="page-title" style="font-size:20px;margin:0">UDAAN HUB</h1>
-      <span class="pill neutral" style="font-size:11px">BoD Portal</span>
-    </div>
-    <p class="card-subtitle" style="margin-bottom:16px">
-      Authorized BoD Members Only · Created &amp; Maintained by <strong>Parthiv</strong>
-    </p>
-
-    {% with messages = get_flashed_messages(with_categories=true) %}
-      {% for c, m in messages %}
-        <div class="flash {{ c }}">{{ m }}</div>
-      {% endfor %}
-    {% endwith %}
-
-    <form method="post" style="display:grid;gap:14px">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <div class="field">
-        <label for="login-username">Username</label>
-        <input id="login-username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus placeholder="Enter your BoD username">
+  <div class="login-split-card">
+    <!-- Left Side: Official White-Background UDAAN : HIGH FIVE Showcase -->
+    <div class="login-showcase">
+      <div class="login-logo-stage">
+        <img src="{{ url_for('static', filename='udaan-banner-white.png') }}?v=17" alt="UDAAN : HIGH FIVE">
       </div>
-      <div class="field">
-        <label for="login-password">Password</label>
-        <input id="login-password" type="password" name="password" autocomplete="current-password" required placeholder="Enter your password">
+      <div class="login-showcase-meta">
+        <span class="pill neutral" style="font-size:11px;margin-bottom:8px">Jaisalmer Conference · Real-Time BoD Hub</span>
+        <p class="sub-text" style="margin:0;color:#475569;font-size:12.5px">
+          Unified command center for registrations, payments, sponsorships, expenses, and live analytics across Desktop &amp; iPhone.
+        </p>
       </div>
-      <button class="btn primary block" style="margin-top:4px">Sign in</button>
-    </form>
-
-    <div style="margin-top:18px;padding:12px 14px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);font-size:12.5px;line-height:1.55;color:var(--ink-secondary)">
-      <strong style="display:block;color:var(--ink);margin-bottom:4px">Download on iPhone (App Mode):</strong>
-      1. Open this link in <strong>Safari</strong> → tap <strong>Share (↑)</strong> → <strong>Add to Home Screen</strong>.<br>
-      2. Open the <strong>UDAAN HUB</strong> icon from your Home Screen and sign in with your BoD login.
+      <div class="login-iphone-tip">
+        <strong style="display:block;color:#0f172a;margin-bottom:4px">Download on iPhone (App Mode):</strong>
+        1. Open this link in <strong>Safari</strong> → tap <strong>Share (↑)</strong> → <strong>Add to Home Screen</strong>.<br>
+        2. Open the <strong>UDAAN HUB</strong> icon from your Home Screen and sign in with your BoD credentials.
+      </div>
     </div>
 
-    <p class="sub-text" style="margin-top:14px;text-align:center;font-size:11.5px">
-      Private Event System built by <strong>Parthiv</strong>. Not listed yet? Contact <strong>Parthiv</strong> or Admin for access.
-    </p>
+    <!-- Right Side: BoD Sign-In System -->
+    <div class="login-form-pane">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+        <h1 class="page-title" style="font-size:23px;margin:0">UDAAN HUB Sign In</h1>
+        <span class="pill neutral" style="font-size:11px">BoD Only</span>
+      </div>
+      <p class="card-subtitle" style="margin-bottom:18px">
+        Authorized BoD Members Only · Built &amp; Managed by <strong>Parthiv (Admin)</strong>
+      </p>
+
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for c, m in messages %}
+          <div class="flash {{ c }}">{{ m }}</div>
+        {% endfor %}
+      {% endwith %}
+
+      <form method="post" style="display:grid;gap:14px">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <div class="field">
+          <label for="login-username">Username</label>
+          <input id="login-username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus placeholder="Enter your BoD username">
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" type="password" name="password" autocomplete="current-password" required placeholder="Enter your password">
+        </div>
+        <button class="btn primary block" style="margin-top:4px;min-height:42px;font-size:14px">Sign in</button>
+      </form>
+
+      <p class="sub-text" style="margin-top:18px;text-align:center;font-size:12px">
+        Private Event Software built by <strong>Parthiv (Admin &amp; Creator of this software)</strong>.<br>
+        Need access or password reset? Contact <strong>Parthiv</strong>.
+      </p>
+    </div>
   </div>
 </div>
 {% endblock %}

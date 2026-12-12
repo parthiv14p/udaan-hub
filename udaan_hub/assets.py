@@ -146,10 +146,44 @@ def _render_emblem(size: int, *, maskable: bool = False, rounded: bool = False) 
     return canvas
 
 
+def _write_white_banner(banner_path: Path, out_path: Path) -> None:
+    """Create a crisp white-background version of the UDAAN logo with black-edge color decontamination."""
+    im = Image.open(banner_path).convert("RGBA")
+    px = list(im.getdata())
+    out = []
+    low, high = 14, 52
+    for r, g, b, _ in px:
+        mx = max(r, g, b)
+        if mx <= low:
+            out.append((255, 255, 255, 0))
+        elif mx < high:
+            a_f = (mx - low) / (high - low)
+            a_adj = max(0.0, min(1.0, a_f ** 1.15))
+            inv = 1.0 / max(0.22, a_f)
+            out.append((
+                min(255, int(round(r * inv))),
+                min(255, int(round(g * inv))),
+                min(255, int(round(b * inv))),
+                int(round(a_adj * 255)),
+            ))
+        else:
+            out.append((r, g, b, 255))
+    im.putdata(out)
+    im = ImageEnhance.Color(im).enhance(1.08)
+    white_bg = Image.new("RGBA", (im.width + 48, im.height + 48), (255, 255, 255, 255))
+    white_bg.paste(im, (24, 24), im)
+    white_bg.convert("RGB").save(out_path, format="PNG", optimize=True)
+
+
 def ensure_brand_assets(force: bool = False) -> None:
     """Create UDAAN HUB icon and logo assets if they do not exist yet."""
     icons_dir = STATIC_DIR / "icons"
     icons_dir.mkdir(parents=True, exist_ok=True)
+
+    banner_path = STATIC_DIR / "udaan-banner.png"
+    white_banner_path = STATIC_DIR / "udaan-banner-white.png"
+    if banner_path.is_file() and (force or not white_banner_path.exists()):
+        _write_white_banner(banner_path, white_banner_path)
 
     targets: list[tuple[Path, int, bool, bool]] = [
         (STATIC_DIR / "udaan-logo.png", 256, False, True),

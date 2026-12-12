@@ -1308,29 +1308,101 @@ tbody tr:hover {
   place-items: center;
   padding: 24px 16px;
   background: var(--sapphire-top);
+  position: relative;
 }
 
-.login-card {
-  width: min(400px, 100%);
-  background: var(--surface);
-  border-radius: 16px;
-  padding: 32px 28px;
+.login-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(620px 340px at 15% 15%, rgba(56, 189, 248, 0.2), transparent 70%),
+    radial-gradient(520px 320px at 85% 85%, rgba(236, 72, 153, 0.16), transparent 70%);
+}
+
+.login-split-card {
+  position: relative;
+  z-index: 1;
+  width: min(920px, 100%);
+  background: var(--surface-solid);
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow: var(--shadow-lg);
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
 }
 
-.login-brand-hero {
-  background: #06070c;
-  border-radius: 13px;
-  padding: 12px 16px;
-  margin-bottom: 16px;
-  border: 1px solid rgba(245, 196, 81, 0.25);
-  box-shadow: 0 10px 24px -10px rgba(11, 30, 74, 0.45);
+.login-showcase {
+  background: #ffffff;
+  padding: 36px 34px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+  border-right: 1px solid #e2e8f0;
 }
 
-.login-brand-hero img {
+.login-logo-stage {
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 6px 4px;
+}
+
+.login-logo-stage img {
   width: 100%;
+  max-width: 390px;
   height: auto;
   display: block;
+  margin: 0 auto;
+}
+
+.login-showcase-meta {
+  text-align: center;
+}
+
+.login-iphone-tip {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #334155;
+}
+
+.login-form-pane {
+  padding: 38px 34px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: var(--surface-solid);
+}
+
+@media (max-width: 860px) {
+  .login-shell {
+    padding: 16px 12px;
+  }
+  .login-split-card {
+    grid-template-columns: 1fr;
+    border-radius: 18px;
+  }
+  .login-showcase {
+    padding: 20px 18px 16px;
+    border-right: 0;
+    border-bottom: 1px solid #e2e8f0;
+    gap: 12px;
+  }
+  .login-iphone-tip {
+    display: none;
+  }
+  .login-showcase-meta p {
+    display: none;
+  }
+  .login-form-pane {
+    padding: 24px 20px;
+  }
 }
 
 .login-brand {

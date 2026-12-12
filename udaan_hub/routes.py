@@ -326,7 +326,7 @@ def enforce_active_session():
         session.clear()
         if _is_json_request():
             return jsonify({"ok": False, "error": "Session expired or access paused. Sign in again."}), 401
-        flash("Your session expired or access was updated. Contact Parthiv (Creator & Developer of this software) or Admin if needed.", "error")
+        flash("Your session expired or access was updated. Contact Parthiv (Admin & Creator of this software) if needed.", "error")
         return redirect(url_for("main.login"))
     session["role"] = u_row[0]
 
@@ -514,7 +514,7 @@ def login():
 
         if _is_login_rate_limited(ip, username):
             record_audit(username or "unknown", "Rate-limited login", ip, ua_label)
-            flash("Too many failed attempts. Please wait 15 minutes or contact Parthiv (Creator & Developer of this software).", "error")
+            flash("Too many failed attempts. Please wait 15 minutes or contact Parthiv (Admin & Creator of this software).", "error")
             return render_template("login.html"), 429
 
         with db_conn() as con:
@@ -528,21 +528,21 @@ def login():
             record_audit(username or "unknown", "Unauthorized user denied", ip, ua_label)
             flash(
                 f"Access Denied: '{username or 'this username'}' is not on the authorized BoD list. "
-                "Please contact Parthiv (Creator & Developer of this software) or Admin for access.",
+                "Please contact Parthiv (Admin & Creator of this software) for access.",
                 "error",
             )
             return render_template("login.html")
 
         if not int(user["is_active"] if "is_active" in user.keys() and user["is_active"] is not None else 1):
             record_audit(user["username"], "Disabled BoD account blocked", ip, ua_label)
-            flash("Access paused for this account. Contact Parthiv (Creator & Developer of this software) or Admin for access.", "error")
+            flash("Access paused for this account. Contact Parthiv (Admin & Creator of this software) for access.", "error")
             return render_template("login.html")
 
         if not check_password_hash(user["password_hash"], password):
             _record_login_failure(ip, username)
             record_audit(user["username"], "Wrong password attempt", ip, ua_label)
             flash(
-                "Incorrect password. Double-check your password or contact Parthiv (Creator & Developer of this software) or Admin to reset it.",
+                "Incorrect password. Double-check your password or contact Parthiv (Admin & Creator of this software) to reset it.",
                 "error",
             )
             return render_template("login.html")

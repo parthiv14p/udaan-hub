@@ -94,6 +94,7 @@ class UdaanHubTestCase(unittest.TestCase):
         for asset in (
             "/static/udaan-logo.png",
             "/static/udaan-banner.png",
+            "/static/udaan-banner-white.png",
             "/static/icons/udaan.ico",
             "/static/icons/udaan-180.png",
             "/static/icons/udaan-192.png",
@@ -106,13 +107,13 @@ class UdaanHubTestCase(unittest.TestCase):
             self.assertEqual(r.status_code, 200, f"Asset missing: {asset}")
             r.close()
 
-        # Verify Gzip compression works on HTML pages and Login displays the official banner
+        # Verify Gzip compression works on HTML pages and Login displays the white-background banner
         import gzip as _gzip
         gz_res = self.client.get("/login", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(gz_res.status_code, 200)
         self.assertEqual(gz_res.headers.get("Content-Encoding"), "gzip")
         login_html = _gzip.decompress(gz_res.get_data()).decode("utf-8")
-        self.assertIn("udaan-banner.png", login_html)
+        self.assertIn("udaan-banner-white.png", login_html)
 
     def test_all_pages_render_authenticated(self) -> None:
         self._login()
@@ -1219,7 +1220,7 @@ class UdaanHubTestCase(unittest.TestCase):
         )
         o_html = o_res.get_data(as_text=True)
         self.assertIn("Access Denied", o_html)
-        self.assertIn("Parthiv (Creator &amp; Developer of this software)", o_html)
+        self.assertIn("Parthiv (Admin &amp; Creator of this software)", o_html)
         self.assertEqual(outsider.get("/registrations").status_code, 302)
 
         # 5. Pausing user1 terminates their live session immediately and blocks login
