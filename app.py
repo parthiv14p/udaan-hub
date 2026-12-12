@@ -26,6 +26,7 @@ from udaan_hub.config import (
     load_or_create_secret_key,
 )
 from udaan_hub.db import init_db
+from udaan_hub.realtime import broker
 from udaan_hub.routes import bp
 from udaan_hub.services import configured_sources, get_lan_urls, sync_google_sheets, tunnel_manager
 from udaan_hub.tray import attach_windows_tray
@@ -193,6 +194,16 @@ def run_desktop(host: str, port: int, use_tray: bool = True, remote_url: str = "
                 is_remote_mode=is_remote,
             )
             app.config["DESKTOP_RESTORE_FN"] = restore_fn
+            if not is_remote and hasattr(restore_fn, "notify_balloon"):
+                broker.set_desktop_notifier(restore_fn.notify_balloon)
+
+            def notify_desktop(title: str, body: str = "", is_warn: bool = False) -> bool:
+                if hasattr(restore_fn, "notify_balloon"):
+                    restore_fn.notify_balloon(str(title), str(body), bool(is_warn))
+                    return True
+                return False
+
+            window.expose(notify_desktop)
 
         webview.start(
             private_mode=False,

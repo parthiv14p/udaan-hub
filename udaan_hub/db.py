@@ -719,6 +719,15 @@ def delete_setting(key: str) -> None:
     invalidate_settings_cache()
 
 
+_AUDIT_LISTENERS: list[Any] = []
+
+
+def register_audit_listener(fn: Any) -> None:
+    """Register a callback notified whenever record_audit commits a new entry."""
+    if fn not in _AUDIT_LISTENERS:
+        _AUDIT_LISTENERS.append(fn)
+
+
 def record_audit(
     actor: str,
     action: str,
@@ -730,18 +739,35 @@ def record_audit(
     try:
         from datetime import datetime
 
-        params = (
-            (actor or "system")[:80],
-            (action or "event")[:120],
-            (target or "")[:160],
-            (details or "")[:500],
-            datetime.now().isoformat(timespec="seconds"),
-        )
-        sql = "INSERT INTO audit_logs (actor, action, target, details, created_at) VALUES (?, ?, ?, ?, ?)"
+        clean_actor = (actor or "system")[:80]
+        clean_action = (action or "event")[:120]
+        clean_target = (target or "")[:160]
+        clean_details = (details or "")[:500]
+        created_at = datetime.now().isoformat(timespec="seconds")
+        params = (clean_actor, clean_action, clean_target, clean_details, created_at)
+        sql = "INSERT INTO audit_logs (actor, action, target, details, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id"
+        audit_id = 0
         if con is not None:
-            con.execute(sql, params)
-            return
-        with db_conn() as own_con:
-            own_con.execute(sql, params)
+            row = con.execute(sql, params).fetchone()
+            audit_id = int(row["id"] or 0) if row else 0
+        else:
+            with db_conn() as own_con:
+                row = own_con.execute(sql, params).fetchone()
+                audit_id = int(row["id"] or 0) if row else 0
+
+        if _AUDIT_LISTENERS:
+            payload = {
+                "id": audit_id,
+                "actor": clean_actor,
+                "action": clean_action,
+                "target": clean_target,
+                "details": clean_details,
+                "created_at": created_at,
+            }
+            for fn in list(_AUDIT_LISTENERS):
+                try:
+                    fn(payload)
+                except Exception:
+                    pass
     except Exception:
         pass

@@ -817,6 +817,9 @@
       if (syncText && data.last_sync_message) {
         syncText.textContent = data.last_sync_message;
       }
+      if (checkCatchup && typeof window.__udaanPollAdminAlerts === "function") {
+        window.__udaanPollAdminAlerts();
+      }
     } catch {
       // Ignore transient offline error.
     }
@@ -1144,7 +1147,12 @@
           navPrefetchCache.clear();
           const fromSelf = Date.now() - lastLocalActionAt < 1400;
           if (!fromSelf && data.message) {
-            showToast(data.message, "info");
+            showToast(data.message, data.is_warn ? "error" : "info");
+          }
+          if (data.type === "admin_alert" && document.body.dataset.role === "admin") {
+            if (typeof window.__udaanHandleAdminPush === "function") {
+              window.__udaanHandleAdminPush(data, fromSelf);
+            }
           }
           scheduleRefresh(150);
         } catch {
@@ -1405,6 +1413,8 @@
       if (mergeModalEl) mergeModalEl.hidden = true;
       const profModalEl = document.getElementById("profile-edit-modal");
       if (profModalEl) profModalEl.hidden = true;
+      const notifModalEl = document.getElementById("admin-notif-modal");
+      if (notifModalEl) notifModalEl.hidden = true;
       restorePaymentPane();
       applyFilters();
       syncBulkSelection();
@@ -1713,6 +1723,241 @@
   applyFilters();
   syncBulkSelection();
   initApexDashboardCharts();
+
+  // ---------- Admin-Only Live Desktop + iPhone Notification Engine ----------
+  if (document.body.dataset.authenticated === "1" && document.body.dataset.role === "admin") {
+    const READ_KEY = "udaan-admin-read-audit-id";
+    const NOTIFIED_KEY = "udaan-admin-notified-audit-id";
+    let adminAlertsCache = [];
+    let adminLatestId = 0;
+
+    function getReadId() {
+      return parseInt(localStorage.getItem(READ_KEY) || "0", 10) || 0;
+    }
+
+    function getNotifiedId() {
+      return parseInt(localStorage.getItem(NOTIFIED_KEY) || "0", 10) || 0;
+    }
+
+    function syncOsPermissionLabel() {
+      const btn = document.getElementById("enable-os-alerts-btn");
+      if (!btn) return;
+      if (!("Notification" in window)) {
+        btn.textContent = window.pywebview ? "Desktop Tray Active ✓" : "Popups Unavailable";
+        btn.disabled = true;
+        return;
+      }
+      if (Notification.permission === "granted") {
+        btn.textContent = "Phone / Desktop Popups Active ✓";
+        btn.classList.remove("primary");
+      } else if (Notification.permission === "denied") {
+        btn.textContent = "Popups Blocked in Browser Settings";
+      } else {
+        btn.textContent = "Enable Phone / Desktop Popups";
+        btn.classList.add("primary");
+      }
+    }
+
+    function fireOsAdminNotification(title, body, url = "/activity", isWarn = false, auditId = 0) {
+      if (auditId && auditId <= getNotifiedId()) return;
+      if (auditId) localStorage.setItem(NOTIFIED_KEY, String(auditId));
+
+      try {
+        if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.notify_desktop === "function") {
+          window.pywebview.api.notify_desktop(title, body, !!isWarn);
+        }
+      } catch {}
+
+      if ("Notification" in window && Notification.permission === "granted") {
+        const opts = {
+          body,
+          tag: auditId ? `udaan-audit-${auditId}` : "udaan-admin-alert",
+          icon: "/static/icons/udaan-192.png?v=16",
+          badge: "/static/icons/udaan-180.png?v=16",
+          data: { url },
+        };
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.ready
+            .then((reg) => reg.showNotification(title, opts))
+            .catch(() => {
+              try {
+                new Notification(title, opts);
+              } catch {}
+            });
+        } else {
+          try {
+            const n = new Notification(title, opts);
+            n.onclick = () => {
+              window.focus();
+              window.location.href = url;
+            };
+          } catch {}
+        }
+      }
+    }
+
+    function renderAdminNotifList() {
+      const badge = document.getElementById("admin-notif-badge");
+      const list = document.getElementById("admin-notif-list");
+      const readId = getReadId();
+      const unreadCount = adminAlertsCache.filter((a) => a.id > readId).length;
+      if (badge) {
+        badge.textContent = unreadCount > 99 ? "99+" : String(unreadCount);
+        badge.hidden = unreadCount === 0;
+      }
+      if (!list) return;
+      if (!adminAlertsCache.length) {
+        list.innerHTML = '<div class="empty-state" style="padding:20px">No Admin alerts recorded yet.</div>';
+        return;
+      }
+      list.innerHTML = "";
+      adminAlertsCache.forEach((a) => {
+        const el = document.createElement("a");
+        el.href = a.url || "/activity";
+        el.className = `notif-item${a.id > readId ? " unread" : ""}${a.is_warn ? " warn" : ""}`;
+        const head = document.createElement("div");
+        head.className = "notif-item-head";
+        const strong = document.createElement("strong");
+        strong.textContent = a.title;
+        const ts = document.createElement("span");
+        ts.className = "sub-text mono";
+        ts.style.margin = "0";
+        ts.textContent = (a.created_at || "").replace("T", " ").slice(0, 16);
+        head.appendChild(strong);
+        head.appendChild(ts);
+
+        const body = document.createElement("div");
+        body.className = "notif-item-body";
+        body.textContent = a.body;
+
+        el.appendChild(head);
+        el.appendChild(body);
+        list.appendChild(el);
+      });
+    }
+
+    async function pollAdminAlerts(notifyMissed = true) {
+      try {
+        const prevNotified = getNotifiedId();
+        const res = await fetch(`/api/admin/notifications?since_id=${prevNotified}`, { headers: { Accept: "application/json" } });
+        if (!res.ok) return;
+        const data = await res.json();
+        adminAlertsCache = Array.isArray(data.alerts) ? data.alerts : [];
+        adminLatestId = data.latest_id || (adminAlertsCache[0]?.id || 0);
+
+        if (!localStorage.getItem(READ_KEY) && adminLatestId > 0) {
+          localStorage.setItem(READ_KEY, String(adminLatestId));
+        }
+        if (!localStorage.getItem(NOTIFIED_KEY) && adminLatestId > 0) {
+          localStorage.setItem(NOTIFIED_KEY, String(adminLatestId));
+        } else if (notifyMissed && Array.isArray(data.new_alerts) && data.new_alerts.length) {
+          data.new_alerts.slice(0, 3).reverse().forEach((a) => {
+            fireOsAdminNotification(a.title, a.body, a.url, a.is_warn, a.id);
+          });
+        }
+
+        const topicInput = document.getElementById("admin-ntfy-topic");
+        if (topicInput && document.activeElement !== topicInput && typeof data.notify_topic === "string") {
+          topicInput.value = data.notify_topic;
+        }
+        renderAdminNotifList();
+      } catch {}
+    }
+
+    window.__udaanPollAdminAlerts = () => pollAdminAlerts(true);
+    window.__udaanHandleAdminPush = (data, fromSelf) => {
+      if (data.alert) {
+        adminAlertsCache = [data.alert, ...adminAlertsCache.filter((x) => x.id !== data.alert.id)].slice(0, 35);
+        adminLatestId = Math.max(adminLatestId, data.alert.id || 0);
+        renderAdminNotifList();
+      }
+      if (!fromSelf || data.action === "Test Admin Alert" || (data.title || "").includes("Test Alert")) {
+        fireOsAdminNotification(data.title || "UDAAN HUB Alert", data.body || data.message || "", data.url || "/activity", !!data.is_warn, data.audit_id || 0);
+      }
+    };
+
+    document.addEventListener("click", (e) => {
+      if (e.target.closest("#admin-notif-btn")) {
+        const modalEl = document.getElementById("admin-notif-modal");
+        syncOsPermissionLabel();
+        pollAdminAlerts(false);
+        if (modalEl) modalEl.hidden = false;
+        return;
+      }
+      if (e.target.closest("#admin-notif-close") || e.target.id === "admin-notif-modal") {
+        const modalEl = document.getElementById("admin-notif-modal");
+        if (modalEl) modalEl.hidden = true;
+        return;
+      }
+      if (e.target.closest("#mark-admin-notifs-read")) {
+        if (adminLatestId > 0) localStorage.setItem(READ_KEY, String(adminLatestId));
+        renderAdminNotifList();
+        return;
+      }
+      if (e.target.closest("#enable-os-alerts-btn")) {
+        if ("Notification" in window) {
+          Notification.requestPermission().then((perm) => {
+            syncOsPermissionLabel();
+            if (perm === "granted") {
+              fireOsAdminNotification("UDAAN HUB Alerts Enabled", "You will now receive live Admin alerts on this device.", "/activity", false, 0);
+              showToast("Notifications enabled on this device!", "success");
+            } else {
+              showToast("Notifications blocked — enable them in Safari/Browser Settings.", "error");
+            }
+          });
+        }
+        return;
+      }
+      if (e.target.closest("#test-admin-alert-btn")) {
+        fetch("/api/admin/notifications/test", {
+          method: "POST",
+          headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf, Accept: "application/json" },
+        })
+          .then((r) => r.json())
+          .then((res) => {
+            if (res.ok) {
+              showToast(res.message || "Test alert sent!", "success");
+              fireOsAdminNotification("UDAAN HUB · Test Alert", "Live Desktop & iPhone notification check succeeded!", "/activity", false, 0);
+              pollAdminAlerts(false);
+            }
+          })
+          .catch(() => showToast("Could not send test notification.", "error"));
+        return;
+      }
+      if (e.target.closest("#admin-ntfy-gen")) {
+        fetch("/api/admin/notifications/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf, Accept: "application/json" },
+          body: JSON.stringify({ generate: "1" }),
+        })
+          .then((r) => r.json())
+          .then((res) => {
+            const inp = document.getElementById("admin-ntfy-topic");
+            if (inp && res.notify_topic) inp.value = res.notify_topic;
+            showToast(`Generated iPhone Push topic: ${res.notify_topic}`, "success");
+          })
+          .catch(() => showToast("Failed to generate push topic.", "error"));
+        return;
+      }
+      if (e.target.closest("#admin-ntfy-save")) {
+        const inp = document.getElementById("admin-ntfy-topic");
+        fetch("/api/admin/notifications/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf, Accept: "application/json" },
+          body: JSON.stringify({ notify_topic: inp ? inp.value.trim() : "" }),
+        })
+          .then((r) => r.json())
+          .then((res) => {
+            showToast(res.notify_topic ? `Saved iPhone Push topic: ${res.notify_topic}` : "Cleared external push topic.", "success");
+          })
+          .catch(() => showToast("Failed to save push settings.", "error"));
+        return;
+      }
+    });
+
+    pollAdminAlerts(false);
+    syncOsPermissionLabel();
+  }
 
   // Register Service Worker on HTTPS or localhost.
   if (

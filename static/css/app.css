@@ -2373,3 +2373,72 @@ button.ig-stat:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- Admin Notification Bell & Live Alert Drawer ---------- */
+.notif-bell-btn {
+  position: relative;
+}
+
+.notif-dot-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 15px;
+  text-align: center;
+  box-shadow: 0 0 0 1.5px rgba(11, 30, 74, 0.9);
+}
+
+.notif-list {
+  display: grid;
+  gap: 8px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.notif-item {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  text-decoration: none;
+  color: var(--ink);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.notif-item:hover {
+  border-color: var(--blue-bright);
+}
+
+.notif-item.unread {
+  border-color: rgba(37, 99, 235, 0.35);
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.notif-item.warn {
+  border-color: rgba(220, 38, 38, 0.32);
+  background: var(--danger-soft);
+}
+
+.notif-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.notif-item-body {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  word-break: break-word;
+}

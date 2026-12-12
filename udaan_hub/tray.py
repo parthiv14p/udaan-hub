@@ -193,8 +193,31 @@ def attach_windows_tray(
         except Exception:
             return True
 
+    def notify_balloon(title: str, body: str, is_warn: bool = False) -> None:
+        try:
+            native = getattr(window, "native", None)
+
+            def _show() -> None:
+                tray = state.get("tray")
+                if tray is None:
+                    return
+                import System.Windows.Forms as WinForms
+
+                icon = WinForms.ToolTipIcon.Warning if is_warn else WinForms.ToolTipIcon.Info
+                tray.ShowBalloonTip(4500, (title or "UDAAN HUB Alert")[:63], (body or "")[:240], icon)
+
+            if native is not None and getattr(native, "InvokeRequired", False):
+                import System
+
+                native.Invoke(System.Action(_show))
+            else:
+                _show()
+        except Exception:
+            pass
+
     window.events.before_show += on_before_show
     window.events.closing += on_closing
     restore_window.quit_app = quit_app  # type: ignore[attr-defined]
     restore_window.tray_state = state  # type: ignore[attr-defined]
+    restore_window.notify_balloon = notify_balloon  # type: ignore[attr-defined]
     return restore_window

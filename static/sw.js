@@ -1,7 +1,7 @@
-const CACHE_NAME = "udaan-hub-static-v21";
+const CACHE_NAME = "udaan-hub-static-v22";
 const STATIC_ASSETS = [
-  "/static/css/app.css?v=21",
-  "/static/js/app.js?v=17",
+  "/static/css/app.css?v=22",
+  "/static/js/app.js?v=18",
   "/static/udaan-logo.png?v=16",
   "/static/udaan-banner.png?v=14",
   "/static/udaan-banner-white.png?v=17",
@@ -50,4 +50,25 @@ self.addEventListener("fetch", (event) => {
       })
     );
   }
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || "/activity";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ("focus" in client) {
+          client.focus();
+          if ("navigate" in client) {
+            return client.navigate(targetUrl).catch(() => client);
+          }
+          return client;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
 });

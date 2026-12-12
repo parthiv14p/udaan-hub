@@ -1960,6 +1960,126 @@ class UdaanHubTestCase(unittest.TestCase):
         ok_login = fc2.post("/login", data={"_csrf": self._get_csrf(bad_login.get_data(as_text=True)), "username": "fin_prof", "password": "FinNew@999"}, follow_redirects=True)
         self.assertIn("Dashboard", ok_login.get_data(as_text=True))
 
+    def test_admin_only_notifications_sse_and_activity(self) -> None:
+        admin_csrf = self._login()
+
+        # Seed Finance and Viewer accounts
+        self.client.post(
+            "/account",
+            data={
+                "_csrf": admin_csrf,
+                "form_kind": "team_bulk_create",
+                "roster_text": "fin_notif,FinNotif@1,finance\nview_notif,ViewNotif@1,viewer",
+            },
+            follow_redirects=True,
+        )
+
+        # 1. Bell button & modal ONLY rendered for Admin, hidden from Finance & Viewer
+        admin_dash = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="admin-notif-btn"', admin_dash)
+        self.assertIn('id="admin-notif-modal"', admin_dash)
+        self.assertIn('data-role="admin"', admin_dash)
+
+        fc = self.app.test_client()
+        fc_csrf = self._get_csrf(fc.get("/login").get_data(as_text=True))
+        fc_home = fc.post("/login", data={"_csrf": fc_csrf, "username": "fin_notif", "password": "FinNotif@1"}, follow_redirects=True)
+        f_tok = self._get_csrf(fc_home.get_data(as_text=True))
+        f_html = fc_home.get_data(as_text=True)
+        self.assertNotIn("admin-notif-btn", f_html)
+        self.assertNotIn("admin-notif-modal", f_html)
+        self.assertEqual(fc.get("/api/admin/notifications").status_code, 403)
+        self.assertEqual(fc.post("/api/admin/notifications/settings", data={"_csrf": f_tok, "generate": "1"}).status_code, 403)
+        self.assertEqual(fc.post("/api/admin/notifications/test", data={"_csrf": f_tok}).status_code, 403)
+
+        vc = self.app.test_client()
+        vc_csrf = self._get_csrf(vc.get("/login").get_data(as_text=True))
+        vc_home = vc.post("/login", data={"_csrf": vc_csrf, "username": "view_notif", "password": "ViewNotif@1"}, follow_redirects=True)
+        v_tok = self._get_csrf(vc_home.get_data(as_text=True))
+        v_html = vc_home.get_data(as_text=True)
+        self.assertNotIn("admin-notif-btn", v_html)
+        self.assertEqual(vc.get("/api/admin/notifications").status_code, 403)
+        self.assertEqual(vc.post("/api/admin/notifications/test", data={"_csrf": v_tok}).status_code, 403)
+
+        # 2. SSE isolation + Windows Desktop notifier callback + all activity/login/registration alerts
+        desktop_calls: list[tuple[str, str, bool]] = []
+        rt_mod.broker.set_desktop_notifier(lambda t, b, is_warn=False: desktop_calls.append((t, b, is_warn)))
+        admin_q = rt_mod.broker.subscribe(role="admin")
+        fin_q = rt_mod.broker.subscribe(role="finance")
+        try:
+            # Failed login + registration + Finance money edit
+            bad_c = self.app.test_client()
+            bad_csrf = self._get_csrf(bad_c.get("/login").get_data(as_text=True))
+            bad_c.post("/login", data={"_csrf": bad_csrf, "username": "unknown_intruder", "password": "wrong"})
+
+            self.client.post(
+                "/registrations/new",
+                data={
+                    "_csrf": admin_csrf,
+                    "name": "Notif Guest",
+                    "phone": "9829099887",
+                    "email": "ng@example.com",
+                    "slab_id": "2",
+                    "zone": "1",
+                    "food": "Regular",
+                    "payment_status": "Pending",
+                },
+                follow_redirects=True,
+            )
+
+            admin_events = []
+            while not admin_q.empty():
+                admin_events.append(admin_q.get_nowait())
+            fin_events = []
+            while not fin_q.empty():
+                fin_events.append(fin_q.get_nowait())
+
+            joined_admin = "\n".join(admin_events)
+            joined_fin = "\n".join(fin_events)
+            self.assertIn("Security Alert", joined_admin)
+            self.assertIn("New Registration!", joined_admin)
+            self.assertNotIn("Security Alert", joined_fin)
+            self.assertNotIn("admin_alert", joined_fin)
+            self.assertTrue(any("New Registration!" in t for t, _, _ in desktop_calls))
+        finally:
+            rt_mod.broker.unsubscribe(admin_q)
+            rt_mod.broker.unsubscribe(fin_q)
+            rt_mod.broker.set_desktop_notifier(None)
+
+        # 3. Feed pagination (since_id), topic settings, test dispatch, and ntfy push payload
+        feed_res = self.client.get("/api/admin/notifications")
+        self.assertEqual(feed_res.status_code, 200)
+        feed_json = feed_res.get_json()
+        self.assertTrue(feed_json["ok"])
+        self.assertTrue(any(a["title"] == "New Registration!" for a in feed_json["alerts"]))
+        self.assertTrue(any("BoD Sign-In" in a["title"] for a in feed_json["alerts"]))
+        prev_id = feed_json["latest_id"]
+
+        gen_res = self.client.post(
+            "/api/admin/notifications/settings",
+            json={"generate": "1"},
+            headers={"X-CSRF-Token": admin_csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(gen_res.status_code, 200)
+        topic = gen_res.get_json()["notify_topic"]
+        self.assertTrue(topic.startswith("udaan-admin-"))
+
+        test_res = self.client.post(
+            "/api/admin/notifications/test",
+            headers={"X-CSRF-Token": admin_csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(test_res.status_code, 200)
+
+        catchup = self.client.get(f"/api/admin/notifications?since_id={prev_id}").get_json()
+        self.assertGreaterEqual(len(catchup["new_alerts"]), 2)
+
+        with patch("requests.post") as mock_post:
+            mock_post.return_value.ok = True
+            with patch.dict("os.environ", {"UDAAN_DISABLE_EXTERNAL_PUSH": ""}):
+                ok_push = rt_mod.send_external_push_alert("BoD Sign-In", "@fin_notif signed in", "https://example.com/activity")
+            self.assertTrue(ok_push)
+            self.assertIn(topic, mock_post.call_args.args[0])
+            self.assertEqual(mock_post.call_args.kwargs["headers"]["Title"], "BoD Sign-In")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -54,7 +54,7 @@ from .db import (
     release_request_pg_conn,
     set_setting,
 )
-from .realtime import broker, publish_event
+from .realtime import broker, format_admin_alert, publish_event, send_external_push_alert
 from .services import (
     batch_run_payment_ocr,
     build_confirmation_email,
@@ -2924,6 +2924,7 @@ def google_webhook():
             return jsonify({"ok": False, "error": str(exc)}), 500
 
     if total_imported > 0:
+        record_audit("Google Webhook", "New form registration", f"{total_imported} instant form entry", f"Imported: {total_imported}")
         publish_event(
             "registration_imported",
             f"Google Form received {total_imported} new submission(s).",
@@ -3666,10 +3667,70 @@ def api_registrations():
     return jsonify({"ok": True, "version": broker.version, "rows": [dict(r) for r in rows]})
 
 
+@bp.get("/api/admin/notifications")
+@login_required
+@role_required("admin")
+def api_admin_notifications():
+    since_id = request.args.get("since_id", default=0, type=int) or 0
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 35").fetchall()
+    alerts = [format_admin_alert(dict(r)) for r in rows]
+    latest_id = alerts[0]["id"] if alerts else 0
+    new_alerts = [a for a in alerts if a["id"] > since_id] if since_id > 0 else []
+    return jsonify(
+        {
+            "ok": True,
+            "alerts": alerts,
+            "new_alerts": new_alerts,
+            "latest_id": latest_id,
+            "notify_topic": get_setting("admin_notify_topic", "").strip(),
+            "notify_server": (get_setting("admin_notify_server", "").strip() or "https://ntfy.sh"),
+        }
+    )
+
+
+@bp.post("/api/admin/notifications/settings")
+@login_required
+@role_required("admin")
+def api_admin_notification_settings():
+    body = request.get_json(silent=True) or {}
+    generate = (request.form.get("generate") or body.get("generate") or "") == "1"
+    raw_topic = str(request.form.get("notify_topic") or body.get("notify_topic") or "").strip()[:160]
+    raw_server = str(request.form.get("notify_server") or body.get("notify_server") or "").strip()[:160]
+
+    if generate:
+        topic = f"udaan-admin-{secrets.token_hex(6)}"
+    else:
+        topic = re.sub(r"\s+", "", raw_topic)
+    server = raw_server.rstrip("/") if raw_server.lower().startswith(("https://", "http://")) else "https://ntfy.sh"
+
+    set_setting("admin_notify_topic", topic)
+    set_setting("admin_notify_server", server)
+    record_audit(_actor_name(), "Updated Admin push alerts", topic or "disabled", server if topic else "Browser & Desktop alerts only")
+    if _is_json_request():
+        return jsonify({"ok": True, "notify_topic": topic, "notify_server": server})
+    flash("Admin lock-screen push settings saved.", "success")
+    return redirect(request.referrer or url_for("main.dashboard"))
+
+
+@bp.post("/api/admin/notifications/test")
+@login_required
+@role_required("admin")
+def api_admin_notification_test():
+    record_audit(
+        _actor_name(),
+        "Test Admin Alert",
+        "Desktop & iPhone",
+        "Real-time login, registration & activity alerts are active!",
+    )
+    return jsonify({"ok": True, "message": "Test notification dispatched to Admin Desktop & iPhone!"})
+
+
 @bp.get("/api/stream")
 @login_required
 def api_stream():
-    client_q = broker.subscribe()
+    role = str(session.get("role") or "viewer").strip().lower()
+    client_q = broker.subscribe(role=role)
 
     @stream_with_context
     def generate():

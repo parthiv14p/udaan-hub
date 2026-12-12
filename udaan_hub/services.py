@@ -34,6 +34,7 @@ from .db import (
     init_sqlite_schema,
     invalidate_settings_cache,
     is_postgres,
+    record_audit,
     set_setting,
 )
 from .realtime import publish_event
@@ -296,6 +297,7 @@ def sync_google_sheets(notify: bool = True) -> tuple[int, int]:
     set_setting("last_sync_status", "ok")
     set_setting("last_sync_message", msg)
     if notify and total_imported > 0:
+        record_audit("Google Forms", "New form registration", f"{total_imported} new submission(s)", msg)
         publish_event(
             "registration_imported",
             f"Google Sync imported {total_imported} new registration(s).",
@@ -1959,6 +1961,7 @@ def import_registrations_csv(
             imported += 1
 
     if imported:
+        record_audit("CSV Import", "New form registration", f"{imported} imported", f"Skipped {skipped}")
         publish_event(
             "registration_imported",
             f"Imported {imported} registration(s) via CSV/Sheet.",

@@ -23,9 +23,9 @@
       document.documentElement.setAttribute("data-theme", "dark");
     }
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=21">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=22">
 </head>
-<body data-authenticated="{{ '1' if session.get('user_id') else '0' }}">
+<body data-authenticated="{{ '1' if session.get('user_id') else '0' }}" data-role="{{ current_role if session.get('user_id') else 'guest' }}">
   <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
 {% if session.get('user_id') %}
   <div class="app-shell">
@@ -92,6 +92,10 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               </a>
               {% if current_role == 'admin' %}
+                <button type="button" id="admin-notif-btn" class="icon-btn notif-bell-btn" title="Live Admin Alerts &amp; Notifications" aria-label="Live Admin Alerts &amp; Notifications">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                  <span id="admin-notif-badge" class="notif-dot-count" hidden>0</span>
+                </button>
                 <a class="icon-btn" href="{{ url_for('main.account') }}" title="BoD Access, iOS &amp; Backup" aria-label="BoD Access, iOS &amp; Backup">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 </a>
@@ -273,11 +277,46 @@
       </div>
     </div>
   {% endif %}
+  {% if current_role == 'admin' %}
+    <div id="admin-notif-modal" class="modal-backdrop" hidden>
+      <div class="modal-panel" style="width:min(580px,100%)" role="dialog" aria-modal="true" aria-labelledby="admin-notif-title">
+        <div class="modal-head">
+          <div>
+            <h3 id="admin-notif-title" class="card-title">Admin Live Alerts</h3>
+            <p class="card-subtitle">Real-time BoD logins, new registrations &amp; all activity (Admin only)</p>
+          </div>
+          <button type="button" id="admin-notif-close" class="btn small">Close</button>
+        </div>
+
+        <div class="actions-row" style="margin-bottom:12px">
+          <button type="button" id="enable-os-alerts-btn" class="btn small primary">Enable Phone / Desktop Popups</button>
+          <button type="button" id="test-admin-alert-btn" class="btn small">Send Test Alert</button>
+          <button type="button" id="mark-admin-notifs-read" class="btn small ghost">Mark All Read</button>
+        </div>
+
+        <details class="merge-donor-box" style="margin-bottom:12px">
+          <summary style="cursor:pointer;font-weight:700;font-size:13px">iPhone Lock-Screen Push (Even When App Is Closed)</summary>
+          <p class="sub-text" style="margin:6px 0 8px">
+            Install the free <strong>ntfy</strong> app on your iPhone, subscribe to your private topic below, and receive instant lock-screen alerts for every login, registration &amp; activity 24/7.
+          </p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="admin-ntfy-topic" class="input" style="flex:1 1 180px" placeholder="e.g. udaan-parthiv-9182">
+            <button type="button" id="admin-ntfy-gen" class="btn small">Generate</button>
+            <button type="button" id="admin-ntfy-save" class="btn small primary">Save</button>
+          </div>
+        </details>
+
+        <div id="admin-notif-list" class="notif-list">
+          <div class="empty-state" style="padding:20px">Loading recent Admin alerts…</div>
+        </div>
+      </div>
+    </div>
+  {% endif %}
 {% else %}
   {% block public %}{% endblock %}
 {% endif %}
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='js/app.js') }}?v=17" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=18" defer></script>
 </body>
 </html>
