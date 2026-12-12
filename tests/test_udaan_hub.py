@@ -36,6 +36,8 @@ class UdaanHubTestCase(unittest.TestCase):
         cfg.UPLOAD_DIR = test_uploads
         svc_mod.UPLOAD_DIR = test_uploads
         routes_mod.UPLOAD_DIR = test_uploads
+        with routes_mod._LOGIN_FAIL_LOCK:
+            routes_mod._LOGIN_FAILS.clear()
 
         import app as app_mod
 
@@ -1149,6 +1151,96 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(forbidden.status_code, 403)
         del_forbidden = self.client.post(f"/registrations/{kid}/delete", data={"_csrf": v_token})
         self.assertEqual(del_forbidden.status_code, 403)
+
+    def test_phone_lock_invite_only_and_rate_limit(self) -> None:
+        # 1. Public login page never exposes starter password
+        login_html = self.client.get("/login").get_data(as_text=True)
+        self.assertNotIn("Udaan@123", login_html)
+        self.assertIn("Add to Home Screen", login_html)
+
+        csrf = self._login()
+
+        # 2. Bulk add allowlist users locked to 1 phone each
+        bulk = self.client.post(
+            "/account",
+            data={
+                "_csrf": csrf,
+                "form_kind": "team_bulk_create",
+                "roster_text": "parthiv,parthiv@123,admin,1\nmember1,pass123,finance,1\n",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(bulk.status_code, 200)
+        bulk_html = bulk.get_data(as_text=True)
+        self.assertIn("parthiv", bulk_html)
+        self.assertIn("member1", bulk_html)
+        self.assertIn("Team QR" if "Team QR" in bulk_html else "Copy iPhone Invite", bulk_html)
+
+        # 3. Phone A binds 'parthiv' cleanly
+        phone_a = self.app.test_client()
+        pa_csrf = self._get_csrf(phone_a.get("/login").get_data(as_text=True))
+        pa_login = phone_a.post(
+            "/login",
+            data={"_csrf": pa_csrf, "username": "parthiv", "password": "parthiv@123"},
+            headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"},
+            follow_redirects=True,
+        )
+        self.assertEqual(pa_login.status_code, 200)
+        self.assertIn("UDAAN : HIGH FIVE Overview", pa_login.get_data(as_text=True))
+
+        # 4. Phone B tries same correct username/password -> BLOCKED by 1-Phone Lock
+        phone_b = self.app.test_client()
+        pb_csrf = self._get_csrf(phone_b.get("/login").get_data(as_text=True))
+        pb_login = phone_b.post(
+            "/login",
+            data={"_csrf": pb_csrf, "username": "parthiv", "password": "parthiv@123"},
+            headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14)"},
+            follow_redirects=True,
+        )
+        self.assertIn("locked to another registered phone", pb_login.get_data(as_text=True))
+        self.assertEqual(phone_b.get("/registrations").status_code, 302)
+
+        # Blocked attempt visible in Admin /account screen
+        acc_html = self.client.get("/account").get_data(as_text=True)
+        self.assertIn("Blocked / Unrecognized Phone Login Attempts", acc_html)
+
+        # 5. Admin resets phone lock for 'parthiv' -> Phone A session immediately invalidated, Phone B can pair
+        with db_mod.db_conn() as con:
+            parthiv_id = con.execute("SELECT id FROM users WHERE username = 'parthiv'").fetchone()["id"]
+        self.client.post(
+            "/account",
+            data={"_csrf": csrf, "form_kind": "team_reset_devices", "uid": str(parthiv_id)},
+            follow_redirects=True,
+        )
+        self.assertEqual(phone_a.get("/").status_code, 302)
+
+        pb_csrf2 = self._get_csrf(phone_b.get("/login").get_data(as_text=True))
+        pb_login2 = phone_b.post(
+            "/login",
+            data={"_csrf": pb_csrf2, "username": "parthiv", "password": "parthiv@123"},
+            headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)"},
+            follow_redirects=True,
+        )
+        self.assertEqual(pb_login2.status_code, 200)
+        self.assertIn("UDAAN : HIGH FIVE Overview", pb_login2.get_data(as_text=True))
+
+        # 6. Disabling user immediately terminates Phone B's live session
+        self.client.post(
+            "/account",
+            data={"_csrf": csrf, "form_kind": "team_update", "uid": str(parthiv_id), "team_role": "admin", "max_devices": "1", "is_active": "0"},
+            follow_redirects=True,
+        )
+        self.assertEqual(phone_b.get("/registrations").status_code, 302)
+
+        # 7. 5 wrong passwords on 'member1' trigger 429 rate-limit lockout
+        attacker = self.app.test_client()
+        for _ in range(5):
+            a_csrf = self._get_csrf(attacker.get("/login").get_data(as_text=True))
+            attacker.post("/login", data={"_csrf": a_csrf, "username": "member1", "password": "wrong"})
+        a_csrf_6 = self._get_csrf(attacker.get("/login").get_data(as_text=True))
+        locked_res = attacker.post("/login", data={"_csrf": a_csrf_6, "username": "member1", "password": "wrong"})
+        self.assertEqual(locked_res.status_code, 429)
+        self.assertIn("Too many failed sign-in attempts", locked_res.get_data(as_text=True))
 
 
 if __name__ == "__main__":

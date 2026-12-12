@@ -9,6 +9,11 @@
   </div>
 {% endblock %}
 {% block content %}
+{% if using_default_pw %}
+  <div class="flash error" style="margin-bottom:16px">
+    <strong>Security Action Required:</strong> You are still signed in with the starter password (<span class="mono">Udaan@123</span>). Update your password below and lock your team list so nobody else can log in.
+  </div>
+{% endif %}
 <div class="grid-2" style="margin-bottom:16px">
   <div class="card">
     <div class="card-header">
@@ -168,8 +173,8 @@
         <input id="old-pw" type="password" name="old" required autocomplete="current-password">
       </div>
       <div class="field">
-        <label for="new-pw">New password (min 8 characters)</label>
-        <input id="new-pw" type="password" name="new" required minlength="8" autocomplete="new-password">
+        <label for="new-pw">New password (min 6 characters)</label>
+        <input id="new-pw" type="password" name="new" required minlength="6" autocomplete="new-password">
       </div>
       <div>
         <button class="btn primary">Update password</button>
@@ -182,18 +187,36 @@
   <div class="card" style="margin-top:16px">
     <div class="card-header">
       <div>
-        <h3 class="card-title">Team Members &amp; Role Permissions</h3>
-        <p class="card-subtitle">Create separate logins for Finance (approve payments &amp; log expenses) and Zone/Food Viewers.</p>
+        <h3 class="card-title">Team Members, Phone Locks &amp; iPhone Sharing</h3>
+        <p class="card-subtitle">Only allowlisted team members added below can sign in. Strict 1-Phone Lock binds each account to the first iPhone that installs &amp; signs in.</p>
+      </div>
+      <div class="actions-row">
+        <button type="button" class="btn small" data-copy-text="{{ public_url }}/login">Copy Team Login Link</button>
+        <details style="display:inline-block">
+          <summary class="btn small primary" style="list-style:none;cursor:pointer">Bulk Add Team List</summary>
+          <div style="margin-top:10px;padding:14px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);min-width:320px;max-width:440px">
+            <form method="post" style="display:grid;gap:10px">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <input type="hidden" name="form_kind" value="team_bulk_create">
+              <div class="field">
+                <label for="roster-text">One per line: username,password,role,phone_limit</label>
+                <textarea id="roster-text" name="roster_text" rows="5" placeholder="parthiv,parthiv@123,admin,1&#10;name1,pass123,finance,1&#10;name2,pass456,viewer,1"></textarea>
+              </div>
+              <button class="btn small primary">Import / Update Roster</button>
+            </form>
+          </div>
+        </details>
       </div>
     </div>
-    <div class="grid-2">
+
+    <div class="grid-2" style="margin-bottom:16px">
       <form method="post" style="display:grid;gap:10px;align-content:start">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
         <input type="hidden" name="form_kind" value="team_create">
         <div class="form-grid">
           <div class="field">
             <label for="t-user">Username *</label>
-            <input id="t-user" name="team_username" required placeholder="e.g. treasurer or zone1">
+            <input id="t-user" name="team_username" required placeholder="e.g. parthiv or name1">
           </div>
           <div class="field">
             <label for="t-role">Role</label>
@@ -204,38 +227,118 @@
             </select>
           </div>
         </div>
-        <div class="field">
-          <label for="t-pw">Temporary Password (min 6 chars) *</label>
-          <input id="t-pw" type="password" name="team_password" required minlength="6" placeholder="Minimum 6 characters">
+        <div class="form-grid">
+          <div class="field">
+            <label for="t-pw">Password (min 6 chars) *</label>
+            <input id="t-pw" type="password" name="team_password" required minlength="6" placeholder="e.g. parthiv@123">
+          </div>
+          <div class="field">
+            <label for="t-lock">Phone Lock Mode</label>
+            <select id="t-lock" name="max_devices">
+              <option value="1" selected>1 Phone Only (Strict Lock)</option>
+              <option value="2">2 Devices (Phone + PC)</option>
+              <option value="0">Unlocked (Any Device)</option>
+            </select>
+          </div>
         </div>
         <div>
           <button class="btn primary">Add Team Account</button>
         </div>
       </form>
 
-      <div class="table-wrap" style="border:1px solid var(--border);border-radius:12px">
-        <table>
-          <thead>
-            <tr><th>Username</th><th>Role</th><th></th></tr>
-          </thead>
-          <tbody>
-            {% for u in team_users %}
-              <tr>
-                <td><strong>{{ u.username }}</strong>{% if u.id == session.get('user_id') %} <span class="pill paid">You</span>{% endif %}</td>
-                <td>
-                  <form method="post" style="display:flex;gap:6px;align-items:center">
+      <div style="display:flex;gap:14px;align-items:center;padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);flex-wrap:wrap">
+        <div style="background:#fff;padding:8px;border-radius:12px;border:1px solid var(--border);flex-shrink:0">
+          <img src="{{ url_for('main.pairing_qr', target='login') }}?v={{ realtime_version }}" alt="Team Login QR" style="width:128px;height:128px;display:block">
+        </div>
+        <div style="flex:1;min-width:190px;display:grid;gap:6px">
+          <strong style="font-size:13.5px">How teammates download on iPhone:</strong>
+          <span class="sub-text" style="margin:0">
+            1. Send their username/password privately + click <strong>Copy iPhone Invite</strong> next to their row.<br>
+            2. On iPhone: open link in <strong>Safari → Share (↑) → Add to Home Screen</strong>.<br>
+            3. Open the installed app icon and sign in once — that iPhone locks to their account!
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="table-wrap" style="border:1px solid var(--border);border-radius:12px">
+      <table>
+        <thead>
+          <tr>
+            <th>User &amp; Status</th>
+            <th>Bound Phones</th>
+            <th>Role, Phone Lock &amp; Reset Password</th>
+            <th style="text-align:right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for u in team_users %}
+            {% set invite_msg = "UDAAN HUB iPhone App Setup\n1. Open in iPhone Safari: " ~ public_url ~ "/login\n2. Tap Share (up arrow) -> Add to Home Screen\n3. Open the UDAAN HUB icon and sign in.\nUsername: " ~ u.username ~ "\nRole: " ~ role_labels.get(u.role, u.role) ~ "\n(Ask Admin for your private password; your account locks to this iPhone once signed in.)" %}
+            <tr>
+              <td>
+                <strong>{{ u.username }}</strong>
+                {% if u.id == session.get('user_id') %}<span class="pill paid">You</span>{% endif %}
+                <div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">
+                  <span class="pill {{ 'paid' if u.is_active else 'danger' }}">{{ 'Active' if u.is_active else 'Disabled' }}</span>
+                  {% if u.blocked_devices %}
+                    <span class="pill danger">{{ u.blocked_devices|length }} blocked try</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td>
+                {% if u.approved_devices %}
+                  {% for d in u.approved_devices %}
+                    <div style="font-size:12px;margin-bottom:4px">
+                      <strong>{{ d.device_label }}</strong>
+                      <span class="sub-text mono" style="margin:0">{{ d.ip_addr }} · {{ d.last_seen_at[5:16] }}</span>
+                      {% if u.max_devices > 0 %}
+                        <form method="post" style="display:inline">
+                          <input type="hidden" name="_csrf" value="{{ csrf }}">
+                          <input type="hidden" name="form_kind" value="device_revoke">
+                          <input type="hidden" name="did" value="{{ d.id }}">
+                          <button class="btn small danger" style="padding:2px 6px;font-size:10.5px">Revoke</button>
+                        </form>
+                      {% endif %}
+                    </div>
+                  {% endfor %}
+                {% else %}
+                  <span class="sub-text" style="margin:0">
+                    {{ 'Awaiting 1st phone (' ~ u.approved_devices|length ~ '/' ~ u.max_devices ~ ')' if u.max_devices > 0 else 'Unlocked (any device)' }}
+                  </span>
+                {% endif %}
+              </td>
+              <td>
+                <form method="post" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <input type="hidden" name="form_kind" value="team_update">
+                  <input type="hidden" name="uid" value="{{ u.id }}">
+                  <select name="team_role" class="input" style="padding:4px 8px;font-size:12px;max-width:160px">
+                    {% for rkey, rlabel in role_labels.items() %}
+                      <option value="{{ rkey }}" {% if u.role == rkey %}selected{% endif %}>{{ rlabel }}</option>
+                    {% endfor %}
+                  </select>
+                  <select name="max_devices" class="input" style="padding:4px 8px;font-size:12px;max-width:130px">
+                    <option value="1" {% if u.max_devices == 1 %}selected{% endif %}>1 Phone Lock</option>
+                    <option value="2" {% if u.max_devices == 2 %}selected{% endif %}>2 Devices</option>
+                    <option value="0" {% if u.max_devices == 0 %}selected{% endif %}>Unlocked</option>
+                  </select>
+                  <select name="is_active" class="input" style="padding:4px 8px;font-size:12px;max-width:96px">
+                    <option value="1" {% if u.is_active %}selected{% endif %}>Active</option>
+                    <option value="0" {% if not u.is_active %}selected{% endif %}>Disabled</option>
+                  </select>
+                  <input type="password" name="reset_password" placeholder="New pass (opt)" class="input" style="padding:4px 8px;font-size:12px;max-width:120px">
+                  <button class="btn small">Save</button>
+                </form>
+              </td>
+              <td style="text-align:right">
+                <div class="actions-row" style="justify-content:flex-end">
+                  <button type="button" class="btn small" data-copy-text="{{ invite_msg }}">Copy iPhone Invite</button>
+                  <form method="post">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
-                    <input type="hidden" name="form_kind" value="team_role">
+                    <input type="hidden" name="form_kind" value="team_reset_devices">
                     <input type="hidden" name="uid" value="{{ u.id }}">
-                    <select name="team_role" class="input" style="padding:4px 8px;font-size:12px;max-width:190px">
-                      {% for rkey, rlabel in role_labels.items() %}
-                        <option value="{{ rkey }}" {% if u.role == rkey %}selected{% endif %}>{{ rlabel }}</option>
-                      {% endfor %}
-                    </select>
-                    <button class="btn small">Save</button>
+                    <button class="btn small" title="Clear bound phone so teammate can re-pair a new iPhone">Reset Phone</button>
                   </form>
-                </td>
-                <td style="text-align:right">
                   {% if u.id != session.get('user_id') %}
                     <form method="post" data-confirm="Remove team account '{{ u.username }}'?">
                       <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -244,13 +347,32 @@
                       <button class="btn small danger">Remove</button>
                     </form>
                   {% endif %}
-                </td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
+
+    {% if blocked_devices %}
+      <div style="margin-top:16px;padding:12px 14px;border-radius:12px;background:var(--danger-soft);border:1px solid rgba(220,38,38,0.22)">
+        <strong style="color:var(--danger);font-size:13px">Blocked / Unrecognized Phone Login Attempts ({{ blocked_devices|length }})</strong>
+        <div style="display:grid;gap:6px;margin-top:8px">
+          {% for bd in blocked_devices[:10] %}
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;flex-wrap:wrap">
+              <span><strong>{{ bd.username }}</strong> · {{ bd.device_label }} · <span class="mono">{{ bd.ip_addr }}</span> · {{ bd.last_seen_at }}</span>
+              <form method="post">
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <input type="hidden" name="form_kind" value="device_approve">
+                <input type="hidden" name="did" value="{{ bd.id }}">
+                <button class="btn small">Dismiss Alert</button>
+              </form>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
   </div>
 {% endif %}
 {% endblock %}

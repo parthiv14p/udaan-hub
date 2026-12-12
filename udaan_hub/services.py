@@ -1593,7 +1593,8 @@ def reconcile_bank_statement_csv(csv_text: str) -> dict[str, Any]:
 
 
 _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
-    ("users", ["id", "username", "password_hash", "role"]),
+    ("users", ["id", "username", "password_hash", "role", "is_active", "max_devices", "session_version"]),
+    ("user_devices", ["id", "user_id", "token_hash", "device_label", "ip_addr", "status", "last_seen_at", "created_at"]),
     ("slabs", ["id", "name", "price", "is_open", "email_badge", "email_subject", "email_body"]),
     (
         "registrations",
@@ -1713,7 +1714,7 @@ def restore_backup_zip_file(zip_file: Any) -> None:
                 init_sqlite_schema(src)
                 with db_conn() as dst:
                     for del_table in (
-                        "registrations", "slabs", "users",
+                        "user_devices", "registrations", "slabs", "users",
                         "announcements", "expenses", "audit_logs", "deleted_sources", "app_settings", "uploaded_files",
                     ):
                         dst.execute(f"DELETE FROM {del_table}")
@@ -1746,7 +1747,7 @@ def restore_backup_zip_file(zip_file: Any) -> None:
                                 (fr["filename"], fr["content_type"], bytes(fr["data"]), fr["created_at"]),
                             )
 
-                    for seq_table in ("users", "slabs", "registrations", "announcements", "expenses", "audit_logs"):
+                    for seq_table in ("users", "user_devices", "slabs", "registrations", "announcements", "expenses", "audit_logs"):
                         dst.execute(
                             f"SELECT setval(pg_get_serial_sequence('{seq_table}', 'id'), "
                             f"COALESCE((SELECT MAX(id) FROM {seq_table}), 1), "

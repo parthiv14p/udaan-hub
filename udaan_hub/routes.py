@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import queue
@@ -9,6 +10,8 @@ import secrets
 import shutil
 import sqlite3
 import tempfile
+import threading
+import time
 import zipfile
 from datetime import datetime
 from functools import wraps
@@ -23,6 +26,7 @@ from flask import (
     current_app,
     flash,
     jsonify,
+    make_response,
     redirect,
     render_template,
     request,
@@ -180,6 +184,106 @@ def protect_mutations():
             abort(400, msg)
 
 
+_LOGIN_FAIL_LOCK = threading.Lock()
+_LOGIN_FAILS: dict[str, list[float]] = {}
+_LOGIN_WINDOW_SEC = 900.0
+_LOGIN_MAX_ATTEMPTS = 5
+
+
+def _client_ip() -> str:
+    return (request.headers.get("X-Forwarded-For") or request.remote_addr or "0.0.0.0").split(",")[0].strip()[:64]
+
+
+def _device_label_from_ua(ua: str) -> str:
+    low = (ua or "").lower()
+    if "iphone" in low:
+        return "iPhone (App/Safari)"
+    if "ipad" in low:
+        return "iPad"
+    if "android" in low:
+        return "Android Phone"
+    if "windows" in low:
+        return "Windows PC"
+    if "macintosh" in low or "mac os" in low:
+        return "Mac"
+    return "Web Browser"
+
+
+def _hash_device_token(raw: str) -> str:
+    return hashlib.sha256((raw or "").encode("utf-8")).hexdigest()
+
+
+def _is_login_rate_limited(ip: str, username: str) -> bool:
+    now = time.monotonic()
+    cutoff = now - _LOGIN_WINDOW_SEC
+    keys = (f"{ip}|{username.lower()}", f"ip:{ip}")
+    with _LOGIN_FAIL_LOCK:
+        for idx, k in enumerate(keys):
+            recent = [t for t in _LOGIN_FAILS.get(k, []) if t > cutoff]
+            if recent:
+                _LOGIN_FAILS[k] = recent
+            else:
+                _LOGIN_FAILS.pop(k, None)
+            limit = _LOGIN_MAX_ATTEMPTS if idx == 0 else _LOGIN_MAX_ATTEMPTS * 3
+            if len(recent) >= limit:
+                return True
+    return False
+
+
+def _record_login_failure(ip: str, username: str) -> None:
+    now = time.monotonic()
+    cutoff = now - _LOGIN_WINDOW_SEC
+    with _LOGIN_FAIL_LOCK:
+        for k in (f"{ip}|{username.lower()}", f"ip:{ip}"):
+            recent = [t for t in _LOGIN_FAILS.get(k, []) if t > cutoff]
+            recent.append(now)
+            _LOGIN_FAILS[k] = recent
+
+
+def _clear_login_failures(ip: str, username: str) -> None:
+    with _LOGIN_FAIL_LOCK:
+        _LOGIN_FAILS.pop(f"{ip}|{username.lower()}", None)
+
+
+@bp.before_app_request
+def enforce_active_session():
+    uid = session.get("user_id")
+    if not uid:
+        return
+    if request.path.startswith("/static/") or request.path in ("/health", "/login", "/logout", "/service-worker.js", "/manifest.webmanifest"):
+        return
+    with db_conn() as con:
+        u = con.execute(
+            "SELECT id, role, is_active, max_devices, session_version FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        device_ok = True
+        if u and int(u["max_devices"] or 0) > 0:
+            raw_tok = request.cookies.get("udaan_device", "")
+            if not raw_tok:
+                device_ok = False
+            else:
+                tok_hash = _hash_device_token(raw_tok)
+                found = con.execute(
+                    "SELECT 1 FROM user_devices WHERE user_id = ? AND token_hash = ? AND status = 'approved'",
+                    (uid, tok_hash),
+                ).fetchone()
+                if not found:
+                    device_ok = False
+    if (
+        not u
+        or not int(u["is_active"] if u["is_active"] is not None else 1)
+        or int(session.get("sv") or 1) != int(u["session_version"] or 1)
+        or not device_ok
+    ):
+        session.clear()
+        if _is_json_request():
+            return jsonify({"ok": False, "error": "Session revoked or unrecognized device. Sign in again."}), 401
+        flash("Your session expired or device access was revoked. Sign in again.", "error")
+        return redirect(url_for("main.login"))
+    session["role"] = (u["role"] if u["role"] else "admin")
+
+
 @bp.app_context_processor
 def inject_globals():
     _, port = get_server_host_port()
@@ -287,22 +391,108 @@ def login():
     if session.get("user_id") and request.method == "GET":
         return redirect(url_for("main.dashboard"))
     if request.method == "POST":
-        username = request.form.get("username", "").strip()
+        username = request.form.get("username", "").strip().lower()
         password = request.form.get("password", "")
+        ip = _client_ip()
+        ua_label = _device_label_from_ua(request.headers.get("User-Agent", ""))
+
+        if _is_login_rate_limited(ip, username):
+            record_audit(username or "unknown", "Rate-limited login", ip, ua_label)
+            flash("Too many failed sign-in attempts. Wait 15 minutes or ask Admin.", "error")
+            return render_template("login.html"), 429
+
         with db_conn() as con:
-            user = con.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
-        if user and check_password_hash(user["password_hash"], password):
-            session.clear()
-            session.permanent = True
-            session["user_id"] = user["id"]
-            session["username"] = user["username"]
-            session["role"] = (user["role"] if "role" in user.keys() and user["role"] else "admin")
-            session["csrf"] = secrets.token_urlsafe(24)
-            record_audit(user["username"], "Signed in", details=f"Role: {session['role']}")
-            nxt = request.args.get("next", "")
-            safe = nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt
-            return redirect(nxt if safe else url_for("main.dashboard"))
-        flash("Incorrect username or password.", "error")
+            user = con.execute(
+                "SELECT * FROM users WHERE LOWER(username) = LOWER(?)",
+                (username,),
+            ).fetchone()
+
+        if not user or not check_password_hash(user["password_hash"], password):
+            _record_login_failure(ip, username)
+            record_audit(username or "unknown", "Failed login attempt", ip, ua_label)
+            flash("Incorrect username or password.", "error")
+            return render_template("login.html")
+
+        if not int(user["is_active"] if "is_active" in user.keys() and user["is_active"] is not None else 1):
+            record_audit(user["username"], "Disabled account blocked", ip, ua_label)
+            flash("This account has been disabled by Admin.", "error")
+            return render_template("login.html")
+
+        _clear_login_failures(ip, username)
+        max_dev = int(user["max_devices"] if "max_devices" in user.keys() and user["max_devices"] is not None else 0)
+        raw_cookie = request.cookies.get("udaan_device", "")
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        issue_cookie: str | None = None
+
+        with db_conn() as con:
+            matched_dev = (
+                con.execute(
+                    "SELECT * FROM user_devices WHERE user_id = ? AND token_hash = ?",
+                    (user["id"], _hash_device_token(raw_cookie)),
+                ).fetchone()
+                if raw_cookie
+                else None
+            )
+            if matched_dev and matched_dev["status"] == "approved":
+                con.execute(
+                    "UPDATE user_devices SET last_seen_at = ?, ip_addr = ?, device_label = ? WHERE id = ?",
+                    (now_iso, ip, ua_label, matched_dev["id"]),
+                )
+            elif matched_dev and matched_dev["status"] == "blocked":
+                record_audit(user["username"], "Revoked phone blocked", ip, ua_label, con=con)
+                flash("This phone has been revoked. Ask Admin to restore or reset your device.", "error")
+                return render_template("login.html")
+            else:
+                approved_cnt = con.execute(
+                    "SELECT COUNT(*) FROM user_devices WHERE user_id = ? AND status = 'approved'",
+                    (user["id"],),
+                ).fetchone()[0]
+                if max_dev > 0 and approved_cnt >= max_dev:
+                    attempt_tok = f"blocked:{secrets.token_hex(12)}"
+                    con.execute(
+                        """
+                        INSERT INTO user_devices (user_id, token_hash, device_label, ip_addr, status, last_seen_at, created_at)
+                        VALUES (?, ?, ?, ?, 'blocked', ?, ?)
+                        """,
+                        (user["id"], attempt_tok, ua_label, ip, now_iso, now_iso),
+                    )
+                    record_audit(user["username"], "Blocked unrecognized phone", ip, f"{ua_label} (limit {max_dev})", con=con)
+                    flash(
+                        f"Account '{user['username']}' is locked to another registered phone ({approved_cnt}/{max_dev}). "
+                        "Ask Admin to tap 'Reset Phone' in Team settings.",
+                        "error",
+                    )
+                    return render_template("login.html")
+                issue_cookie = secrets.token_urlsafe(32)
+                con.execute(
+                    """
+                    INSERT INTO user_devices (user_id, token_hash, device_label, ip_addr, status, last_seen_at, created_at)
+                    VALUES (?, ?, ?, ?, 'approved', ?, ?)
+                    """,
+                    (user["id"], _hash_device_token(issue_cookie), ua_label, ip, now_iso, now_iso),
+                )
+
+        session.clear()
+        session.permanent = True
+        session["user_id"] = user["id"]
+        session["username"] = user["username"]
+        session["role"] = (user["role"] if "role" in user.keys() and user["role"] else "admin")
+        session["sv"] = int(user["session_version"] if "session_version" in user.keys() and user["session_version"] else 1)
+        session["csrf"] = secrets.token_urlsafe(24)
+        record_audit(user["username"], "Signed in", ua_label, f"Role: {session['role']} · IP: {ip}")
+        nxt = request.args.get("next", "")
+        safe = nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt
+        resp = make_response(redirect(nxt if safe else url_for("main.dashboard")))
+        if issue_cookie:
+            resp.set_cookie(
+                "udaan_device",
+                issue_cookie,
+                max_age=180 * 86400,
+                httponly=True,
+                samesite="Lax",
+                secure=request.is_secure,
+            )
+        return resp
     return render_template("login.html")
 
 
@@ -1980,55 +2170,162 @@ def account():
             if not is_admin:
                 flash("Only Admin accounts can add team members.", "error")
                 return redirect(url_for("main.account"))
-            uname = request.form.get("team_username", "").strip().lower()
+            uname = re.sub(r"\s+", "_", request.form.get("team_username", "").strip().lower())
             pw = request.form.get("team_password", "")
             role = request.form.get("team_role", "finance").strip()
+            max_dev = request.form.get("max_devices", default=1, type=int)
+            if max_dev not in (0, 1, 2, 3):
+                max_dev = 1
             if role not in ROLE_LABELS:
                 role = "finance"
-            if not uname or not re.fullmatch(r"[a-z0-9_.-]{3,30}", uname):
-                flash("Username must be 3–30 characters (letters, numbers, _, ., -).", "error")
+            if not uname or not re.fullmatch(r"[a-z0-9_.-]{2,32}", uname):
+                flash("Username must be 2–32 characters (letters, numbers, _, ., -).", "error")
             elif len(pw) < 6:
-                flash("Team password must be at least 6 characters.", "error")
+                flash("Password must be at least 6 characters.", "error")
             else:
                 added_user = False
                 with db_conn() as con:
-                    exists = con.execute("SELECT 1 FROM users WHERE username = ?", (uname,)).fetchone()
+                    exists = con.execute("SELECT 1 FROM users WHERE LOWER(username) = LOWER(?)", (uname,)).fetchone()
                     if exists:
                         flash(f"Username '{uname}' already exists.", "error")
                     else:
                         con.execute(
-                            "INSERT INTO users(username, password_hash, role) VALUES(?, ?, ?)",
-                            (uname, generate_password_hash(pw), role),
+                            "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, ?, 1, ?, 1)",
+                            (uname, generate_password_hash(pw), role, max_dev),
                         )
                         added_user = True
                 if added_user:
-                    record_audit(_actor_name(), "Added team member", uname, ROLE_LABELS[role])
-                    flash(f"Added {uname} ({ROLE_LABELS[role]}).", "success")
+                    lock_txt = "Unlocked" if max_dev == 0 else f"Locked to {max_dev} phone(s)"
+                    record_audit(_actor_name(), "Added team member", uname, f"{ROLE_LABELS[role]} · {lock_txt}")
+                    flash(f"Added '{uname}' ({ROLE_LABELS[role]} · {lock_txt}).", "success")
             return redirect(url_for("main.account"))
 
-        if form_kind == "team_role":
+        if form_kind == "team_bulk_create":
             if not is_admin:
-                flash("Only Admin accounts can change team roles.", "error")
+                flash("Only Admin accounts can import team members.", "error")
+                return redirect(url_for("main.account"))
+            roster_text = request.form.get("roster_text", "")
+            created_cnt = 0
+            updated_cnt = 0
+            skipped_cnt = 0
+            with db_conn() as con:
+                for raw_line in roster_text.splitlines():
+                    line = raw_line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = [p.strip() for p in re.split(r"[,\t|]+", line) if p.strip()]
+                    if len(parts) < 2:
+                        skipped_cnt += 1
+                        continue
+                    uname = re.sub(r"\s+", "_", parts[0].lower())
+                    pw = parts[1]
+                    role = parts[2].lower() if len(parts) >= 3 and parts[2].lower() in ROLE_LABELS else "finance"
+                    max_dev = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 1
+                    if not re.fullmatch(r"[a-z0-9_.-]{2,32}", uname) or len(pw) < 6:
+                        skipped_cnt += 1
+                        continue
+                    existing = con.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (uname,)).fetchone()
+                    if existing:
+                        con.execute(
+                            "UPDATE users SET password_hash = ?, role = ?, max_devices = ?, is_active = 1, session_version = session_version + 1 WHERE id = ?",
+                            (generate_password_hash(pw), role, max_dev, existing["id"]),
+                        )
+                        updated_cnt += 1
+                    else:
+                        con.execute(
+                            "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, ?, 1, ?, 1)",
+                            (uname, generate_password_hash(pw), role, max_dev),
+                        )
+                        created_cnt += 1
+            record_audit(_actor_name(), "Updated team roster", details=f"{created_cnt} added, {updated_cnt} updated, {skipped_cnt} skipped")
+            flash(f"Team roster saved: {created_cnt} added, {updated_cnt} updated ({skipped_cnt} skipped).", "success")
+            return redirect(url_for("main.account"))
+
+        if form_kind in ("team_role", "team_update"):
+            if not is_admin:
+                flash("Only Admin accounts can update team members.", "error")
                 return redirect(url_for("main.account"))
             uid = request.form.get("uid", type=int)
             new_role = request.form.get("team_role", "finance").strip()
-            if new_role in ROLE_LABELS and uid:
+            new_max_dev = request.form.get("max_devices", type=int)
+            new_active = request.form.get("is_active", type=int)
+            reset_pw = request.form.get("reset_password", "")
+            if reset_pw and len(reset_pw) < 6:
+                flash("New team password must be at least 6 characters.", "error")
+                return redirect(url_for("main.account"))
+            if uid:
                 changed_target = None
                 with db_conn() as con:
-                    target_u = con.execute("SELECT id, username, role FROM users WHERE id = ?", (uid,)).fetchone()
+                    target_u = con.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
                     if target_u:
-                        if target_u["role"] == "admin" and new_role != "admin":
-                            admin_cnt = con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+                        final_role = new_role if new_role in ROLE_LABELS else target_u["role"]
+                        final_active = target_u["is_active"] if new_active is None else (1 if new_active else 0)
+                        final_max = target_u["max_devices"] if new_max_dev is None else max(0, min(5, new_max_dev))
+                        if target_u["role"] == "admin" and (final_role != "admin" or not final_active):
+                            admin_cnt = con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1").fetchone()[0]
                             if admin_cnt <= 1:
-                                flash("At least one Admin account is required.", "error")
+                                flash("At least one active Admin account is required.", "error")
                                 return redirect(url_for("main.account"))
-                        con.execute("UPDATE users SET role = ? WHERE id = ?", (new_role, uid))
+                        pw_hash = generate_password_hash(reset_pw) if reset_pw else target_u["password_hash"]
+                        bump_sv = 1 if (reset_pw or not final_active or final_role != target_u["role"]) else 0
+                        con.execute(
+                            "UPDATE users SET role = ?, max_devices = ?, is_active = ?, password_hash = ?, session_version = session_version + ? WHERE id = ?",
+                            (final_role, final_max, final_active, pw_hash, bump_sv, uid),
+                        )
                         if uid == session.get("user_id"):
-                            session["role"] = new_role
+                            session["role"] = final_role
+                            if bump_sv:
+                                session["sv"] = int(session.get("sv") or 1) + 1
                         changed_target = target_u["username"]
                 if changed_target:
-                    record_audit(_actor_name(), "Changed team role", changed_target, ROLE_LABELS[new_role])
-                    flash(f"Updated {changed_target} role to {ROLE_LABELS[new_role]}.", "success")
+                    record_audit(_actor_name(), "Updated team member", changed_target, f"Role: {new_role} · Devices: {new_max_dev}")
+                    flash(f"Updated settings for '{changed_target}'.", "success")
+            return redirect(url_for("main.account"))
+
+        if form_kind == "team_reset_devices":
+            if not is_admin:
+                flash("Only Admin accounts can reset phone locks.", "error")
+                return redirect(url_for("main.account"))
+            uid = request.form.get("uid", type=int)
+            if uid:
+                target_name = ""
+                with db_conn() as con:
+                    tu = con.execute("SELECT username FROM users WHERE id = ?", (uid,)).fetchone()
+                    if tu:
+                        target_name = tu["username"]
+                        con.execute("DELETE FROM user_devices WHERE user_id = ?", (uid,))
+                        con.execute("UPDATE users SET session_version = session_version + 1 WHERE id = ?", (uid,))
+                        if uid == session.get("user_id"):
+                            session["sv"] = int(session.get("sv") or 1) + 1
+                if target_name:
+                    record_audit(_actor_name(), "Reset phone lock", target_name, "Cleared registered phones & signed out active sessions")
+                    flash(f"Cleared phone lock for '{target_name}'. Their next login will lock to that phone.", "success")
+            return redirect(url_for("main.account"))
+
+        if form_kind in ("device_revoke", "device_approve"):
+            if not is_admin:
+                flash("Only Admin accounts can manage registered devices.", "error")
+                return redirect(url_for("main.account"))
+            did = request.form.get("did", type=int)
+            if did:
+                info = ""
+                with db_conn() as con:
+                    dev = con.execute(
+                        "SELECT d.*, u.username FROM user_devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?",
+                        (did,),
+                    ).fetchone()
+                    if dev:
+                        info = f"{dev['username']} ({dev['device_label']})"
+                        if form_kind == "device_revoke":
+                            con.execute("UPDATE user_devices SET status = 'blocked' WHERE id = ?", (did,))
+                            con.execute("UPDATE users SET session_version = session_version + 1 WHERE id = ?", (dev["user_id"],))
+                        else:
+                            con.execute("DELETE FROM user_devices WHERE id = ?", (did,))
+                            con.execute("UPDATE users SET is_active = 1 WHERE id = ?", (dev["user_id"],))
+                if info:
+                    act = "Revoked device" if form_kind == "device_revoke" else "Cleared blocked device"
+                    record_audit(_actor_name(), act, info)
+                    flash(f"{act}: {info}.", "success")
             return redirect(url_for("main.account"))
 
         if form_kind == "team_delete":
@@ -2044,7 +2341,7 @@ def account():
                     target_u = con.execute("SELECT username, role FROM users WHERE id = ?", (uid,)).fetchone()
                     if target_u:
                         if target_u["role"] == "admin":
-                            admin_cnt = con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+                            admin_cnt = con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1").fetchone()[0]
                             if admin_cnt <= 1:
                                 flash("Cannot remove the only Admin account.", "error")
                                 return redirect(url_for("main.account"))
@@ -2061,13 +2358,14 @@ def account():
             u = con.execute("SELECT * FROM users WHERE id = ?", (session["user_id"],)).fetchone()
             if not u or not check_password_hash(u["password_hash"], request.form.get("old", "")):
                 flash("Current password is incorrect.", "error")
-            elif len(new_pw) < 8:
-                flash("New password must be at least 8 characters.", "error")
+            elif len(new_pw) < 6:
+                flash("New password must be at least 6 characters.", "error")
             else:
                 con.execute(
-                    "UPDATE users SET password_hash = ? WHERE id = ?",
+                    "UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?",
                     (generate_password_hash(new_pw), u["id"]),
                 )
+                session["sv"] = int(u["session_version"] or 1) + 1
                 pw_changed = True
         if pw_changed:
             record_audit(_actor_name(), "Changed account password")
@@ -2076,17 +2374,44 @@ def account():
 
     _, port = get_server_host_port()
     team_users = []
-    if is_admin:
-        with db_conn() as con:
-            team_users = [
-                dict(u)
-                for u in con.execute("SELECT id, username, role FROM users ORDER BY id").fetchall()
+    blocked_devices = []
+    using_default_pw = False
+    with db_conn() as con:
+        cur_u = con.execute("SELECT password_hash FROM users WHERE id = ?", (session["user_id"],)).fetchone()
+        if cur_u and check_password_hash(cur_u["password_hash"], "Udaan@123"):
+            using_default_pw = True
+        if is_admin:
+            raw_users = con.execute(
+                "SELECT id, username, role, is_active, max_devices FROM users ORDER BY id"
+            ).fetchall()
+            raw_devs = con.execute(
+                "SELECT id, user_id, device_label, ip_addr, status, last_seen_at FROM user_devices ORDER BY id DESC"
+            ).fetchall()
+            devs_by_user: dict[int, list[dict[str, Any]]] = {}
+            for d in raw_devs:
+                dd = dict(d)
+                devs_by_user.setdefault(int(dd["user_id"]), []).append(dd)
+            for u in raw_users:
+                ud = dict(u)
+                user_devs = devs_by_user.get(int(ud["id"]), [])
+                ud["approved_devices"] = [x for x in user_devs if x["status"] == "approved"]
+                ud["blocked_devices"] = [x for x in user_devs if x["status"] == "blocked"]
+                team_users.append(ud)
+            blocked_devices = [
+                {
+                    **dict(d),
+                    "username": next((tu["username"] for tu in team_users if int(tu["id"]) == int(d["user_id"])), ""),
+                }
+                for d in raw_devs
+                if d["status"] == "blocked"
             ]
     return render_template(
         "account.html",
         custom_public_url=get_setting("public_base_url", ""),
         server_port=port,
         team_users=team_users,
+        blocked_devices=blocked_devices,
+        using_default_pw=using_default_pw,
         role_labels=ROLE_LABELS,
     )
 
@@ -2112,6 +2437,8 @@ def pairing_qr():
         target = lan[0] if lan else f"http://127.0.0.1:{port}"
     else:
         target = get_public_base_url(request.url_root, port)
+    if request.args.get("target") == "login":
+        target = target.rstrip("/") + "/login"
     buf = _make_qr_png(target)
     return send_file(buf, mimetype="image/png")
 

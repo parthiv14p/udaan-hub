@@ -11,7 +11,7 @@
       </div>
     </div>
     <p class="card-subtitle" style="margin-bottom:18px">
-      Sign in to manage registrations, payments, and live check-ins across Desktop and iOS.
+      Authorized Committee Only · Accounts are locked to verified team phones.
     </p>
 
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -24,7 +24,7 @@
       <input type="hidden" name="_csrf" value="{{ csrf }}">
       <div class="field">
         <label for="login-username">Username</label>
-        <input id="login-username" name="username" autocomplete="username" required autofocus>
+        <input id="login-username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus>
       </div>
       <div class="field">
         <label for="login-password">Password</label>
@@ -33,9 +33,12 @@
       <button class="btn primary block" style="margin-top:4px">Sign in</button>
     </form>
 
-    <p class="card-subtitle" style="margin-top:18px;font-size:12px">
-      Default first-run credentials: <span class="mono">admin</span> / <span class="mono">Udaan@123</span>. Update under iOS, Remote & Backup.
-    </p>
+    <div style="margin-top:18px;padding:12px 14px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);font-size:12.5px;line-height:1.55;color:var(--ink-secondary)">
+      <strong style="display:block;color:var(--ink);margin-bottom:4px">Using an iPhone? Install as an App first:</strong>
+      1. Open this page in <strong>Safari</strong> → tap <strong>Share (↑)</strong> → <strong>Add to Home Screen</strong>.<br>
+      2. Open the new <strong>UDAAN HUB</strong> icon on your Home Screen.<br>
+      3. Sign in once — your account locks securely to this phone.
+    </div>
   </div>
 </div>
 {% endblock %}

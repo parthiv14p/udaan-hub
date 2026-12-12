@@ -177,7 +177,10 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             id INTEGER PRIMARY KEY,
             username TEXT UNIQUE NOT NULL,
             password_hash TEXT NOT NULL,
-            role TEXT NOT NULL DEFAULT 'admin'
+            role TEXT NOT NULL DEFAULT 'admin',
+            is_active INTEGER NOT NULL DEFAULT 1,
+            max_devices INTEGER NOT NULL DEFAULT 0,
+            session_version INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE IF NOT EXISTS slabs (
             id INTEGER PRIMARY KEY,
@@ -257,6 +260,17 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             details TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS user_devices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            token_hash TEXT UNIQUE NOT NULL,
+            device_label TEXT NOT NULL DEFAULT '',
+            ip_addr TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'approved',
+            last_seen_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
         CREATE TABLE IF NOT EXISTS uploaded_files (
             filename TEXT PRIMARY KEY,
             content_type TEXT NOT NULL,
@@ -294,8 +308,14 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
     existing_user_cols = {
         row["name"] for row in con.execute("PRAGMA table_info(users)").fetchall()
     }
-    if "role" not in existing_user_cols:
-        con.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'")
+    for col, definition in [
+        ("role", "TEXT NOT NULL DEFAULT 'admin'"),
+        ("is_active", "INTEGER NOT NULL DEFAULT 1"),
+        ("max_devices", "INTEGER NOT NULL DEFAULT 0"),
+        ("session_version", "INTEGER NOT NULL DEFAULT 1"),
+    ]:
+        if col not in existing_user_cols:
+            con.execute(f"ALTER TABLE users ADD COLUMN {col} {definition}")
 
     existing_slab_cols = {
         row["name"] for row in con.execute("PRAGMA table_info(slabs)").fetchall()
@@ -320,7 +340,10 @@ def _init_postgres_schema(con: _PgConn) -> None:
             id SERIAL PRIMARY KEY,
             username TEXT UNIQUE NOT NULL,
             password_hash TEXT NOT NULL,
-            role TEXT NOT NULL DEFAULT 'admin'
+            role TEXT NOT NULL DEFAULT 'admin',
+            is_active INTEGER NOT NULL DEFAULT 1,
+            max_devices INTEGER NOT NULL DEFAULT 0,
+            session_version INTEGER NOT NULL DEFAULT 1
         )
         """,
         """
@@ -415,6 +438,18 @@ def _init_postgres_schema(con: _PgConn) -> None:
         )
         """,
         """
+        CREATE TABLE IF NOT EXISTS user_devices (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            token_hash TEXT UNIQUE NOT NULL,
+            device_label TEXT NOT NULL DEFAULT '',
+            ip_addr TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'approved',
+            last_seen_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
         CREATE TABLE IF NOT EXISTS uploaded_files (
             filename TEXT PRIMARY KEY,
             content_type TEXT NOT NULL,
@@ -426,6 +461,9 @@ def _init_postgres_schema(con: _PgConn) -> None:
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_subject TEXT",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_body TEXT",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'admin'",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS max_devices INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS guest_count INTEGER NOT NULL DEFAULT 1",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS partner_name TEXT",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS partner_food TEXT",
@@ -476,9 +514,24 @@ def init_db() -> None:
             username = os.environ.get("UDAAN_ADMIN_USER", "admin")
             password = os.environ.get("UDAAN_ADMIN_PASSWORD", "Udaan@123")
             con.execute(
-                "INSERT INTO users(username, password_hash, role) VALUES(?, ?, 'admin')",
+                "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, 'admin', 1, 0, 1)",
                 (username, generate_password_hash(password)),
             )
+
+        team_seed = os.environ.get("UDAAN_TEAM_USERS", "").strip()
+        if team_seed:
+            for item in team_seed.split(";"):
+                parts = [p.strip() for p in item.split(",")]
+                if len(parts) >= 2 and parts[0] and parts[1]:
+                    t_user = parts[0].lower()
+                    t_pw = parts[1]
+                    t_role = parts[2] if len(parts) >= 3 and parts[2] in ("admin", "finance", "viewer") else "finance"
+                    t_max = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 1
+                    con.execute(
+                        "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, ?, 1, ?, 1) "
+                        "ON CONFLICT(username) DO NOTHING",
+                        (t_user, generate_password_hash(t_pw), t_role, t_max),
+                    )
 
         defaults = [("OG Gang", 6255), ("Slab 1", 6555), ("Slab 2", None), ("Couple", None)]
         for name, price in defaults:
