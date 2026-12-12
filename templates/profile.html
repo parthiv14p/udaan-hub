@@ -74,10 +74,17 @@
           <strong class="tnum">{{ actions_count }}</strong>
           <span>Actions</span>
         </button>
-        <button type="button" class="ig-stat" data-profile-tab-jump="team">
-          <strong class="tnum">{{ bod_team|length }}</strong>
-          <span>BoD Crew</span>
-        </button>
+        {% if current_role == 'admin' %}
+          <button type="button" class="ig-stat" data-profile-tab-jump="team">
+            <strong class="tnum">{{ bod_team|length }}</strong>
+            <span>BoD Crew</span>
+          </button>
+        {% else %}
+          <div class="ig-stat">
+            <strong>{{ 'Money' if profile.role == 'finance' else 'Read Only' }}</strong>
+            <span>Access</span>
+          </div>
+        {% endif %}
         {% if is_own %}
           <button type="button" class="ig-stat" data-profile-tab-jump="security">
             <strong class="tnum">{{ my_devices|length }}{% if profile.max_devices %}/{{ profile.max_devices }}{% endif %}</strong>
@@ -119,23 +126,25 @@
     </div>
   </div>
 
-  <!-- Instagram Highlights-style BoD Crew Strip -->
-  <div class="ig-highlights" aria-label="BoD Team Highlights">
-    {% for m in bod_team %}
-      <a class="ig-highlight-item {{ 'is-current' if m.id == profile.id else '' }}" href="{{ url_for('main.profile') if m.id == session.get('user_id') else url_for('main.member_profile', username=m.username) }}">
-        <span class="ig-hl-ring">
-          <span class="ig-hl-inner">
-            {% if m.avatar_url %}
-              <img src="{{ m.avatar_url }}" alt="{{ m.display_name }}">
-            {% else %}
-              <span>{{ m.initials }}</span>
-            {% endif %}
+  {% if current_role == 'admin' and bod_team %}
+    <!-- Instagram Highlights-style BoD Crew Strip (Admin Only) -->
+    <div class="ig-highlights" aria-label="BoD Team Highlights">
+      {% for m in bod_team %}
+        <a class="ig-highlight-item {{ 'is-current' if m.id == profile.id else '' }}" href="{{ url_for('main.profile') if m.id == session.get('user_id') else url_for('main.member_profile', username=m.username) }}">
+          <span class="ig-hl-ring">
+            <span class="ig-hl-inner">
+              {% if m.avatar_url %}
+                <img src="{{ m.avatar_url }}" alt="{{ m.display_name }}">
+              {% else %}
+                <span>{{ m.initials }}</span>
+              {% endif %}
+            </span>
           </span>
-        </span>
-        <span class="ig-hl-label">{{ 'You' if m.id == session.get('user_id') else '@' ~ m.username }}</span>
-      </a>
-    {% endfor %}
-  </div>
+          <span class="ig-hl-label">{{ 'You' if m.id == session.get('user_id') else '@' ~ m.username }}</span>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
 </section>
 
 <!-- Instagram-style Section Tabs -->
@@ -144,10 +153,12 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
     Activity ({{ actions_logs|length }})
   </button>
-  <button type="button" class="ig-tab" role="tab" data-profile-tab="team" aria-selected="false">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-    BoD Team ({{ bod_team|length }})
-  </button>
+  {% if current_role == 'admin' %}
+    <button type="button" class="ig-tab" role="tab" data-profile-tab="team" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      BoD Team ({{ bod_team|length }})
+    </button>
+  {% endif %}
   {% if is_own %}
     <button type="button" class="ig-tab" role="tab" data-profile-tab="security" aria-selected="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -181,45 +192,47 @@
   {% endif %}
 </section>
 
-<!-- Tab 2: BoD Team Directory Cards -->
-<section data-profile-panel="team" hidden>
-  <div class="ig-team-grid">
-    {% for m in bod_team %}
-      <article class="card ig-team-card">
-        <div style="display:flex;align-items:center;gap:12px">
-          <span class="ig-hl-ring" style="width:52px;height:52px">
-            <span class="ig-hl-inner">
-              {% if m.avatar_url %}
-                <img src="{{ m.avatar_url }}" alt="{{ m.display_name }}">
-              {% else %}
-                <span>{{ m.initials }}</span>
-              {% endif %}
+{% if current_role == 'admin' %}
+  <!-- Tab 2: BoD Team Directory Cards (Admin Only) -->
+  <section data-profile-panel="team" hidden>
+    <div class="ig-team-grid">
+      {% for m in bod_team %}
+        <article class="card ig-team-card">
+          <div style="display:flex;align-items:center;gap:12px">
+            <span class="ig-hl-ring" style="width:52px;height:52px">
+              <span class="ig-hl-inner">
+                {% if m.avatar_url %}
+                  <img src="{{ m.avatar_url }}" alt="{{ m.display_name }}">
+                {% else %}
+                  <span>{{ m.initials }}</span>
+                {% endif %}
+              </span>
             </span>
-          </span>
-          <div style="min-width:0;flex:1">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <strong>{{ m.display_name }}</strong>
-              <span class="pill {{ 'paid' if m.role == 'admin' else ('pending' if m.role == 'finance' else 'neutral') }}" style="padding:1px 7px;font-size:10.5px">{{ m.role|title }}</span>
+            <div style="min-width:0;flex:1">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <strong>{{ m.display_name }}</strong>
+                <span class="pill {{ 'paid' if m.role == 'admin' else ('pending' if m.role == 'finance' else 'neutral') }}" style="padding:1px 7px;font-size:10.5px">{{ m.role|title }}</span>
+              </div>
+              <div class="sub-text mono" style="margin:1px 0 0">@{{ m.username }} · {{ m.designation }}</div>
             </div>
-            <div class="sub-text mono" style="margin:1px 0 0">@{{ m.username }} · {{ m.designation }}</div>
           </div>
-        </div>
-        {% if m.bio %}
-          <p class="sub-text" style="margin:10px 0 0;color:var(--ink-secondary)">{{ m.bio }}</p>
-        {% endif %}
-        <div class="actions-row" style="margin-top:12px">
-          <a class="btn small primary" href="{{ url_for('main.profile') if m.id == session.get('user_id') else url_for('main.member_profile', username=m.username) }}">{{ 'Your Profile' if m.id == session.get('user_id') else 'View Profile' }}</a>
-          {% if m.instagram_url %}
-            <a class="btn small" target="_blank" rel="noopener" href="{{ m.instagram_url }}">@{{ m.instagram_handle }}</a>
+          {% if m.bio %}
+            <p class="sub-text" style="margin:10px 0 0;color:var(--ink-secondary)">{{ m.bio }}</p>
           {% endif %}
-          {% if m.wa_phone %}
-            <a class="btn small ghost" target="_blank" rel="noopener" href="https://wa.me/{{ m.wa_phone }}">WhatsApp</a>
-          {% endif %}
-        </div>
-      </article>
-    {% endfor %}
-  </div>
-</section>
+          <div class="actions-row" style="margin-top:12px">
+            <a class="btn small primary" href="{{ url_for('main.profile') if m.id == session.get('user_id') else url_for('main.member_profile', username=m.username) }}">{{ 'Your Profile' if m.id == session.get('user_id') else 'View Profile' }}</a>
+            {% if m.instagram_url %}
+              <a class="btn small" target="_blank" rel="noopener" href="{{ m.instagram_url }}">@{{ m.instagram_handle }}</a>
+            {% endif %}
+            {% if m.wa_phone %}
+              <a class="btn small ghost" target="_blank" rel="noopener" href="https://wa.me/{{ m.wa_phone }}">WhatsApp</a>
+            {% endif %}
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
 
 <!-- Tab 3: Account Security & Change Password (Own Profile) -->
 {% if is_own %}

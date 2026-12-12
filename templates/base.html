@@ -23,7 +23,7 @@
       document.documentElement.setAttribute("data-theme", "dark");
     }
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=20">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=21">
 </head>
 <body data-authenticated="{{ '1' if session.get('user_id') else '0' }}">
   <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
@@ -64,6 +64,9 @@
               {% if current_role == 'admin' %}
                 <a class="top-nav-link {{ 'active' if request.endpoint == 'main.google_sync' else '' }}" href="{{ url_for('main.google_sync') }}">
                   Google Sync
+                </a>
+                <a class="top-nav-link {{ 'active' if request.endpoint == 'main.account' else '' }}" href="{{ url_for('main.account') }}">
+                  iOS &amp; BoD
                 </a>
               {% endif %}
             </nav>

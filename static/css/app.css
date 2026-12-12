@@ -227,11 +227,12 @@ button, input, select, textarea {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 12px;
+  gap: 5px;
+  padding: 6px 10px;
   border-radius: 9px;
   font-size: 13px;
   font-weight: 550;
+  white-space: nowrap;
   color: rgba(226, 232, 240, 0.8);
   transition: background-color 0.16s ease, color 0.16s ease;
 }

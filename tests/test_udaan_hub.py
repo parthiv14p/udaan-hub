@@ -1880,7 +1880,19 @@ class UdaanHubTestCase(unittest.TestCase):
         )
         self.assertIn("Profile photo must be PNG, JPG, JPEG, or WEBP", bad_res.get_data(as_text=True))
 
-        # 2. Viewer views /profile AND views Admin's public BoD profile (/profile/admin)
+        # 2. Admin can browse BoD directory & view Finance/Viewer profiles; non-admin CANNOT view BoD team or other users
+        admin_dir = self.client.get("/profile").get_data(as_text=True)
+        self.assertIn("BoD Team", admin_dir)
+        self.assertIn("iOS &amp; BoD", admin_dir)
+        self.assertIn("Google Sync", admin_dir)
+        a_fin = self.client.get("/profile/fin_prof")
+        self.assertEqual(a_fin.status_code, 200)
+        a_fin_html = a_fin.get_data(as_text=True)
+        self.assertIn("@fin_prof", a_fin_html)
+        self.assertNotIn("Change My Password", a_fin_html)
+        self.assertNotIn("Edit Profile", a_fin_html)
+        self.assertEqual(self.client.get("/profile/does_not_exist").status_code, 404)
+
         vc = self.app.test_client()
         vc_csrf = self._get_csrf(vc.get("/login").get_data(as_text=True))
         vc_home = vc.post("/login", data={"_csrf": vc_csrf, "username": "view_prof", "password": "ViewProf@1"}, follow_redirects=True)
@@ -1889,20 +1901,38 @@ class UdaanHubTestCase(unittest.TestCase):
         v_own = vc.get("/profile").get_data(as_text=True)
         self.assertIn("@view_prof", v_own)
         self.assertIn("Change My Password", v_own)
+        self.assertNotIn("BoD Team", v_own)
+        self.assertNotIn("BoD Crew", v_own)
 
-        v_admin = vc.get("/profile/admin").get_data(as_text=True)
-        self.assertIn("Parthiv Patel", v_admin)
-        self.assertIn("Software Architect · Admin", v_admin)
-        self.assertIn("@parthiv.udaan", v_admin)
-        self.assertNotIn("Change My Password", v_admin)
-        self.assertNotIn("Edit Profile", v_admin)
-        self.assertEqual(vc.get("/profile/does_not_exist").status_code, 404)
+        # Strict check: Google Sync, iOS/BoD Access & other BoD profiles are completely hidden & blocked for non-admin
+        self.assertEqual(vc.get("/profile/admin").status_code, 403)
+        self.assertEqual(vc.get("/google-sync").status_code, 403)
+        self.assertEqual(vc.get("/account").status_code, 403)
+        self.assertEqual(vc.get("/api/pairing-qr").status_code, 403)
+        self.assertEqual(vc.get("/backup.zip").status_code, 403)
+        for path in ("/", "/registrations", "/payments", "/expenses", "/sponsorships", "/profile"):
+            html = vc.get(path).get_data(as_text=True)
+            self.assertNotIn("/google-sync", html)
+            self.assertNotIn('href="/account"', html)
+            self.assertNotIn("iOS &amp; BoD", html)
+            self.assertNotIn("BoD Access", html)
+            self.assertNotIn("Sync Forms", html)
 
-        # 3. Finance can change their own password via /profile/password
+        # 3. Finance can change their own password via /profile/password, and also never sees Google Sync or iOS/BoD Access
         fc = self.app.test_client()
         fc_csrf = self._get_csrf(fc.get("/login").get_data(as_text=True))
         fc_home = fc.post("/login", data={"_csrf": fc_csrf, "username": "fin_prof", "password": "FinProf@1"}, follow_redirects=True)
         f_tok = self._get_csrf(fc_home.get_data(as_text=True))
+        self.assertEqual(fc.get("/profile/admin").status_code, 403)
+        self.assertEqual(fc.get("/google-sync").status_code, 403)
+        self.assertEqual(fc.get("/account").status_code, 403)
+        for path in ("/", "/registrations", "/payments", "/expenses", "/sponsorships", "/profile"):
+            html = fc.get(path).get_data(as_text=True)
+            self.assertNotIn("/google-sync", html)
+            self.assertNotIn('href="/account"', html)
+            self.assertNotIn("iOS &amp; BoD", html)
+            self.assertNotIn("BoD Access", html)
+            self.assertNotIn("Sync Forms", html)
         pw_res = fc.post(
             "/profile/password",
             data={"_csrf": f_tok, "old": "FinProf@1", "new": "FinNew@999", "confirm": "FinNew@999"},

@@ -1,22 +1,19 @@
 {% extends "base.html" %}
 {% block title %}iOS, Remote & Backup — UDAAN HUB{% endblock %}
-{% block heading %}{{ 'iOS App, Remote Access & Backup' if current_role == 'admin' else 'Account & Role Permissions' }}{% endblock %}
-{% block subheading %}Signed in as {{ current_user }} ({{ current_role|upper }}) · Sync across iPhone &amp; Desktop{% endblock %}
+{% block heading %}iOS App, BoD Access &amp; Backup{% endblock %}
+{% block subheading %}Admin Only ({{ current_user }}) · iPhone Pairing, Team Allowlist &amp; Cloud Sync{% endblock %}
 {% block header_actions %}
-  {% if current_role == 'admin' %}
-    <div class="actions-row">
-      <a class="hero-cta-ghost" href="{{ url_for('main.activity') }}">Activity Audit Log</a>
-      <a class="hero-cta-white" href="{{ url_for('main.backup') }}">Download Backup (.zip)</a>
-    </div>
-  {% endif %}
+  <div class="actions-row">
+    <a class="hero-cta-ghost" href="{{ url_for('main.activity') }}">Activity Audit Log</a>
+    <a class="hero-cta-white" href="{{ url_for('main.backup') }}">Download Backup (.zip)</a>
+  </div>
 {% endblock %}
 {% block content %}
-{% if using_default_pw and current_role == 'admin' %}
+{% if using_default_pw %}
   <div class="flash error" style="margin-bottom:16px">
     <strong>Security Action Required:</strong> You are still signed in with the starter password (<span class="mono">Udaan@123</span>). Update your password below and lock your team list so nobody else can log in.
   </div>
 {% endif %}
-{% if current_role == 'admin' %}
 <div class="grid-2" style="margin-bottom:16px">
   <div class="card">
     <div class="card-header">
@@ -126,10 +123,8 @@
     </form>
   </div>
 </div>
-{% endif %}
 
 <div class="grid-equal">
-  {% if current_role == 'admin' %}
     <div class="card" style="display:grid;gap:14px;align-content:start">
       <div class="card-header" style="margin-bottom:0">
         <div>
@@ -162,35 +157,6 @@
         <button type="button" class="btn small" data-copy-text="{{ public_url }}/health">Copy /health URL</button>
       </div>
     </div>
-  {% else %}
-    <div class="card" style="display:grid;gap:12px;align-content:start">
-      <div class="card-header" style="margin-bottom:0">
-        <div>
-          <h3 class="card-title">Your Role &amp; Access Permissions</h3>
-          <p class="card-subtitle">{{ role_labels.get(current_role, current_role|title) }}</p>
-        </div>
-        <span class="pill {{ 'pending' if current_role == 'finance' else 'neutral' }}">{{ 'Financer' if current_role == 'finance' else 'Viewer (Read-Only)' }}</span>
-      </div>
-      {% if current_role == 'finance' %}
-        <div class="flash success" style="margin:0">
-          <strong>Allowed (Money Only):</strong> Approve / reject payments, update payment amount / mode / UTR, log unclaimed money, run OCR &amp; Bank CSV Match, send payment confirmation emails, and add/update expenses &amp; category budgets.
-        </div>
-        <div class="flash info" style="margin:0">
-          <strong>Restricted to Admin:</strong> Editing participant names, phones, zones, or food preferences, deleting records, changing slab pricing/emails, Google Sync, backups/restore, and BoD user management.
-        </div>
-      {% else %}
-        <div class="flash info" style="margin:0">
-          <strong>Allowed (Read-Only):</strong> View live Dashboard analytics, browse Registrations &amp; export CSV, view Payment proofs &amp; Pass Cards, and inspect Expenses &amp; export CSV.
-        </div>
-        <div class="flash warn" style="margin:0">
-          <strong>Read-Only Account:</strong> You cannot add, edit, approve, reject, or delete any participant or financial record. Contact Parthiv (Creator &amp; Developer) or Admin for role changes.
-        </div>
-      {% endif %}
-      <p class="sub-text" style="margin:0">
-        <strong>iPhone Quick App:</strong> In Safari on your iPhone, tap <strong>Share (↑) → Add to Home Screen</strong> to keep UDAAN HUB as an icon.
-      </p>
-    </div>
-  {% endif %}
 
   <div class="card">
     <div class="card-header">
@@ -217,8 +183,7 @@
   </div>
 </div>
 
-{% if current_role == 'admin' %}
-  <div class="card" style="margin-top:16px">
+<div class="card" style="margin-top:16px">
     <div class="card-header">
       <div>
         <h3 class="card-title">BoD Members, Roles &amp; iPhone Sharing</h3>
@@ -398,5 +363,4 @@
       {% endfor %}
     </div>
   </div>
-{% endif %}
 {% endblock %}

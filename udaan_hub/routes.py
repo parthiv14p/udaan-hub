@@ -274,7 +274,7 @@ def role_required(*allowed_roles: str):
     def decorator(fn):
         @wraps(fn)
         def wrapper(*args, **kwargs):
-            role = str(session.get("role") or "admin")
+            role = str(session.get("role") or "viewer").strip().lower()
             if role not in allowed_roles:
                 msg = "You do not have permission for this action."
                 if _is_json_request():
@@ -466,7 +466,7 @@ def enforce_active_session():
             ).fetchone()
         if u:
             u_row = (
-                str(u["role"] or "admin"),
+                str(u["role"] or "viewer").strip().lower(),
                 int(u["is_active"] if u["is_active"] is not None else 1),
                 int(u["session_version"] or 1),
             )
@@ -613,8 +613,10 @@ def inject_globals():
             except Exception:
                 pass
 
+    cur_role = str(session.get("role") or "viewer").strip().lower() if session.get("user_id") else "viewer"
+    is_admin = cur_role == "admin"
     need_network_meta = (
-        str(session.get("role") or "admin") == "admin"
+        is_admin
         and request.endpoint in ("main.account", "main.google_sync", "main.passes", "main.desk")
     )
     return {
@@ -622,11 +624,11 @@ def inject_globals():
         "now": datetime.now().strftime("%d %b %Y, %I:%M %p"),
         "badges": badges,
         "current_user": session.get("username", "admin"),
-        "current_role": session.get("role", "admin"),
+        "current_role": cur_role,
         "current_profile": current_profile,
-        "last_sync_at": get_setting("last_sync_at", ""),
-        "last_sync_status": get_setting("last_sync_status", ""),
-        "last_sync_message": get_setting("last_sync_message", ""),
+        "last_sync_at": get_setting("last_sync_at", "") if is_admin else "",
+        "last_sync_status": get_setting("last_sync_status", "") if is_admin else "",
+        "last_sync_message": get_setting("last_sync_message", "") if is_admin else "",
         "tunnel_state": tunnel_manager.state(include_available=need_network_meta),
         "lan_urls": get_lan_urls(port) if need_network_meta else [],
         "public_url": get_public_base_url(request.url_root, port) if need_network_meta else "",
@@ -744,7 +746,7 @@ def login():
         session.permanent = True
         session["user_id"] = user["id"]
         session["username"] = user["username"]
-        session["role"] = (user["role"] if "role" in user.keys() and user["role"] else "admin")
+        session["role"] = str(user["role"] if "role" in user.keys() and user["role"] else "viewer").strip().lower()
         session["sv"] = int(user["session_version"] if "session_version" in user.keys() and user["session_version"] else 1)
         session["csrf"] = secrets.token_urlsafe(24)
         record_audit(user["username"], "Signed in", ua_label, f"Role: {session['role']} · IP: {ip}")
@@ -3327,6 +3329,11 @@ def account():
 
 def _render_profile_page(target_username: str | None = None):
     uid = int(session["user_id"])
+    cur_username = str(session.get("username") or "").strip().lower()
+    is_admin = str(session.get("role") or "viewer").strip().lower() == "admin"
+    if target_username and target_username.strip().lower() != cur_username and not is_admin:
+        abort(403)
+
     with db_conn() as con:
         if target_username:
             user_row = con.execute(
@@ -3351,15 +3358,17 @@ def _render_profile_page(target_username: str | None = None):
         ).fetchone()
         actions_count = int(actions_count_row["n"] or 0) if actions_count_row else 0
 
-        team_rows = con.execute(
-            """
-            SELECT id, username, role, is_active, max_devices, display_name, designation, bio, phone, instagram_handle, avatar_file
-            FROM users
-            WHERE COALESCE(is_active, 1) = 1
-            ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'finance' THEN 1 ELSE 2 END, id ASC
-            """
-        ).fetchall()
-        bod_team = [_format_user_profile(r) for r in team_rows]
+        bod_team = []
+        if is_admin:
+            team_rows = con.execute(
+                """
+                SELECT id, username, role, is_active, max_devices, display_name, designation, bio, phone, instagram_handle, avatar_file
+                FROM users
+                WHERE COALESCE(is_active, 1) = 1
+                ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'finance' THEN 1 ELSE 2 END, id ASC
+                """
+            ).fetchall()
+            bod_team = [_format_user_profile(r) for r in team_rows]
 
         my_devices = []
         using_default_pw = False
@@ -3591,6 +3600,7 @@ def api_tunnel_stop():
 @bp.get("/api/state")
 @login_required
 def api_state():
+    is_admin = str(session.get("role") or "viewer").strip().lower() == "admin"
     if request.args.get("light") == "1":
         with db_conn() as con:
             row = con.execute(
@@ -3607,22 +3617,21 @@ def api_state():
                 "version": broker.version,
                 "total": int(row["total"] or 0) if row else 0,
                 "pending": int(row["pending"] or 0) if row else 0,
-                "last_sync_at": get_setting("last_sync_at", ""),
-                "last_sync_status": get_setting("last_sync_status", ""),
-                "last_sync_message": get_setting("last_sync_message", ""),
+                "last_sync_at": get_setting("last_sync_at", "") if is_admin else "",
+                "last_sync_status": get_setting("last_sync_status", "") if is_admin else "",
+                "last_sync_message": get_setting("last_sync_message", "") if is_admin else "",
             }
         )
 
     data = _fetch_dashboard_payload()
     _, port = get_server_host_port()
-    is_admin = str(session.get("role") or "admin") == "admin"
     data.update(
         {
             "ok": True,
             "version": broker.version,
-            "last_sync_at": get_setting("last_sync_at", ""),
-            "last_sync_status": get_setting("last_sync_status", ""),
-            "last_sync_message": get_setting("last_sync_message", ""),
+            "last_sync_at": get_setting("last_sync_at", "") if is_admin else "",
+            "last_sync_status": get_setting("last_sync_status", "") if is_admin else "",
+            "last_sync_message": get_setting("last_sync_message", "") if is_admin else "",
             "tunnel": tunnel_manager.state() if is_admin else {},
             "lan_urls": get_lan_urls(port) if is_admin else [],
             "public_url": get_public_base_url(request.url_root, port) if is_admin else "",
