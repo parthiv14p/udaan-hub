@@ -11,7 +11,7 @@
       </div>
     </div>
     <p class="card-subtitle" style="margin-bottom:18px">
-      Authorized Committee Only · Accounts are locked to verified team phones.
+      Authorized BoD Members Only · Created &amp; Maintained by <strong>Parthiv</strong>
     </p>
 
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -24,21 +24,24 @@
       <input type="hidden" name="_csrf" value="{{ csrf }}">
       <div class="field">
         <label for="login-username">Username</label>
-        <input id="login-username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus>
+        <input id="login-username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus placeholder="Enter your BoD username">
       </div>
       <div class="field">
         <label for="login-password">Password</label>
-        <input id="login-password" type="password" name="password" autocomplete="current-password" required>
+        <input id="login-password" type="password" name="password" autocomplete="current-password" required placeholder="Enter your password">
       </div>
       <button class="btn primary block" style="margin-top:4px">Sign in</button>
     </form>
 
     <div style="margin-top:18px;padding:12px 14px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);font-size:12.5px;line-height:1.55;color:var(--ink-secondary)">
-      <strong style="display:block;color:var(--ink);margin-bottom:4px">Using an iPhone? Install as an App first:</strong>
-      1. Open this page in <strong>Safari</strong> → tap <strong>Share (↑)</strong> → <strong>Add to Home Screen</strong>.<br>
-      2. Open the new <strong>UDAAN HUB</strong> icon on your Home Screen.<br>
-      3. Sign in once — your account locks securely to this phone.
+      <strong style="display:block;color:var(--ink);margin-bottom:4px">Download on iPhone (App Mode):</strong>
+      1. Open this link in <strong>Safari</strong> → tap <strong>Share (↑)</strong> → <strong>Add to Home Screen</strong>.<br>
+      2. Open the <strong>UDAAN HUB</strong> icon from your Home Screen and sign in with your BoD login.
     </div>
+
+    <p class="sub-text" style="margin-top:14px;text-align:center;font-size:11.5px">
+      Private Event System built by <strong>Parthiv</strong>. Not listed yet? Contact <strong>Parthiv</strong> or Admin for access.
+    </p>
   </div>
 </div>
 {% endblock %}

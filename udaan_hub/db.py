@@ -526,7 +526,7 @@ def init_db() -> None:
                     t_user = parts[0].lower()
                     t_pw = parts[1]
                     t_role = parts[2] if len(parts) >= 3 and parts[2] in ("admin", "finance", "viewer") else "finance"
-                    t_max = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 1
+                    t_max = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
                     con.execute(
                         "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, ?, 1, ?, 1) "
                         "ON CONFLICT(username) DO NOTHING",

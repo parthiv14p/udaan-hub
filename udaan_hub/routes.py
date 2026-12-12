@@ -254,32 +254,18 @@ def enforce_active_session():
         return
     with db_conn() as con:
         u = con.execute(
-            "SELECT id, role, is_active, max_devices, session_version FROM users WHERE id = ?",
+            "SELECT id, role, is_active, session_version FROM users WHERE id = ?",
             (uid,),
         ).fetchone()
-        device_ok = True
-        if u and int(u["max_devices"] or 0) > 0:
-            raw_tok = request.cookies.get("udaan_device", "")
-            if not raw_tok:
-                device_ok = False
-            else:
-                tok_hash = _hash_device_token(raw_tok)
-                found = con.execute(
-                    "SELECT 1 FROM user_devices WHERE user_id = ? AND token_hash = ? AND status = 'approved'",
-                    (uid, tok_hash),
-                ).fetchone()
-                if not found:
-                    device_ok = False
     if (
         not u
         or not int(u["is_active"] if u["is_active"] is not None else 1)
         or int(session.get("sv") or 1) != int(u["session_version"] or 1)
-        or not device_ok
     ):
         session.clear()
         if _is_json_request():
-            return jsonify({"ok": False, "error": "Session revoked or unrecognized device. Sign in again."}), 401
-        flash("Your session expired or device access was revoked. Sign in again.", "error")
+            return jsonify({"ok": False, "error": "Session expired or access paused. Sign in again."}), 401
+        flash("Your session expired or access was updated. Contact Parthiv (Creator & Developer of this software) or Admin if needed.", "error")
         return redirect(url_for("main.login"))
     session["role"] = (u["role"] if u["role"] else "admin")
 
@@ -398,7 +384,7 @@ def login():
 
         if _is_login_rate_limited(ip, username):
             record_audit(username or "unknown", "Rate-limited login", ip, ua_label)
-            flash("Too many failed sign-in attempts. Wait 15 minutes or ask Admin.", "error")
+            flash("Too many failed attempts. Please wait 15 minutes or contact Parthiv (Creator & Developer of this software).", "error")
             return render_template("login.html"), 429
 
         with db_conn() as con:
@@ -407,71 +393,31 @@ def login():
                 (username,),
             ).fetchone()
 
-        if not user or not check_password_hash(user["password_hash"], password):
+        if not user:
             _record_login_failure(ip, username)
-            record_audit(username or "unknown", "Failed login attempt", ip, ua_label)
-            flash("Incorrect username or password.", "error")
+            record_audit(username or "unknown", "Unauthorized user denied", ip, ua_label)
+            flash(
+                f"Access Denied: '{username or 'this username'}' is not on the authorized BoD list. "
+                "Please contact Parthiv (Creator & Developer of this software) or Admin for access.",
+                "error",
+            )
             return render_template("login.html")
 
         if not int(user["is_active"] if "is_active" in user.keys() and user["is_active"] is not None else 1):
-            record_audit(user["username"], "Disabled account blocked", ip, ua_label)
-            flash("This account has been disabled by Admin.", "error")
+            record_audit(user["username"], "Disabled BoD account blocked", ip, ua_label)
+            flash("Access paused for this account. Contact Parthiv (Creator & Developer of this software) or Admin for access.", "error")
+            return render_template("login.html")
+
+        if not check_password_hash(user["password_hash"], password):
+            _record_login_failure(ip, username)
+            record_audit(user["username"], "Wrong password attempt", ip, ua_label)
+            flash(
+                "Incorrect password. Double-check your password or contact Parthiv (Creator & Developer of this software) or Admin to reset it.",
+                "error",
+            )
             return render_template("login.html")
 
         _clear_login_failures(ip, username)
-        max_dev = int(user["max_devices"] if "max_devices" in user.keys() and user["max_devices"] is not None else 0)
-        raw_cookie = request.cookies.get("udaan_device", "")
-        now_iso = datetime.now().isoformat(timespec="seconds")
-        issue_cookie: str | None = None
-
-        with db_conn() as con:
-            matched_dev = (
-                con.execute(
-                    "SELECT * FROM user_devices WHERE user_id = ? AND token_hash = ?",
-                    (user["id"], _hash_device_token(raw_cookie)),
-                ).fetchone()
-                if raw_cookie
-                else None
-            )
-            if matched_dev and matched_dev["status"] == "approved":
-                con.execute(
-                    "UPDATE user_devices SET last_seen_at = ?, ip_addr = ?, device_label = ? WHERE id = ?",
-                    (now_iso, ip, ua_label, matched_dev["id"]),
-                )
-            elif matched_dev and matched_dev["status"] == "blocked":
-                record_audit(user["username"], "Revoked phone blocked", ip, ua_label, con=con)
-                flash("This phone has been revoked. Ask Admin to restore or reset your device.", "error")
-                return render_template("login.html")
-            else:
-                approved_cnt = con.execute(
-                    "SELECT COUNT(*) FROM user_devices WHERE user_id = ? AND status = 'approved'",
-                    (user["id"],),
-                ).fetchone()[0]
-                if max_dev > 0 and approved_cnt >= max_dev:
-                    attempt_tok = f"blocked:{secrets.token_hex(12)}"
-                    con.execute(
-                        """
-                        INSERT INTO user_devices (user_id, token_hash, device_label, ip_addr, status, last_seen_at, created_at)
-                        VALUES (?, ?, ?, ?, 'blocked', ?, ?)
-                        """,
-                        (user["id"], attempt_tok, ua_label, ip, now_iso, now_iso),
-                    )
-                    record_audit(user["username"], "Blocked unrecognized phone", ip, f"{ua_label} (limit {max_dev})", con=con)
-                    flash(
-                        f"Account '{user['username']}' is locked to another registered phone ({approved_cnt}/{max_dev}). "
-                        "Ask Admin to tap 'Reset Phone' in Team settings.",
-                        "error",
-                    )
-                    return render_template("login.html")
-                issue_cookie = secrets.token_urlsafe(32)
-                con.execute(
-                    """
-                    INSERT INTO user_devices (user_id, token_hash, device_label, ip_addr, status, last_seen_at, created_at)
-                    VALUES (?, ?, ?, ?, 'approved', ?, ?)
-                    """,
-                    (user["id"], _hash_device_token(issue_cookie), ua_label, ip, now_iso, now_iso),
-                )
-
         session.clear()
         session.permanent = True
         session["user_id"] = user["id"]
@@ -482,17 +428,7 @@ def login():
         record_audit(user["username"], "Signed in", ua_label, f"Role: {session['role']} · IP: {ip}")
         nxt = request.args.get("next", "")
         safe = nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt
-        resp = make_response(redirect(nxt if safe else url_for("main.dashboard")))
-        if issue_cookie:
-            resp.set_cookie(
-                "udaan_device",
-                issue_cookie,
-                max_age=180 * 86400,
-                httponly=True,
-                samesite="Lax",
-                secure=request.is_secure,
-            )
-        return resp
+        return redirect(nxt if safe else url_for("main.dashboard"))
     return render_template("login.html")
 
 
@@ -2173,9 +2109,6 @@ def account():
             uname = re.sub(r"\s+", "_", request.form.get("team_username", "").strip().lower())
             pw = request.form.get("team_password", "")
             role = request.form.get("team_role", "finance").strip()
-            max_dev = request.form.get("max_devices", default=1, type=int)
-            if max_dev not in (0, 1, 2, 3):
-                max_dev = 1
             if role not in ROLE_LABELS:
                 role = "finance"
             if not uname or not re.fullmatch(r"[a-z0-9_.-]{2,32}", uname):
@@ -2190,19 +2123,18 @@ def account():
                         flash(f"Username '{uname}' already exists.", "error")
                     else:
                         con.execute(
-                            "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, ?, 1, ?, 1)",
-                            (uname, generate_password_hash(pw), role, max_dev),
+                            "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, ?, 1, 0, 1)",
+                            (uname, generate_password_hash(pw), role),
                         )
                         added_user = True
                 if added_user:
-                    lock_txt = "Unlocked" if max_dev == 0 else f"Locked to {max_dev} phone(s)"
-                    record_audit(_actor_name(), "Added team member", uname, f"{ROLE_LABELS[role]} · {lock_txt}")
-                    flash(f"Added '{uname}' ({ROLE_LABELS[role]} · {lock_txt}).", "success")
+                    record_audit(_actor_name(), "Added BoD member", uname, ROLE_LABELS[role])
+                    flash(f"Added BoD member '{uname}' ({ROLE_LABELS[role]}).", "success")
             return redirect(url_for("main.account"))
 
         if form_kind == "team_bulk_create":
             if not is_admin:
-                flash("Only Admin accounts can import team members.", "error")
+                flash("Only Admin accounts can import BoD members.", "error")
                 return redirect(url_for("main.account"))
             roster_text = request.form.get("roster_text", "")
             created_cnt = 0
@@ -2220,25 +2152,24 @@ def account():
                     uname = re.sub(r"\s+", "_", parts[0].lower())
                     pw = parts[1]
                     role = parts[2].lower() if len(parts) >= 3 and parts[2].lower() in ROLE_LABELS else "finance"
-                    max_dev = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 1
                     if not re.fullmatch(r"[a-z0-9_.-]{2,32}", uname) or len(pw) < 6:
                         skipped_cnt += 1
                         continue
                     existing = con.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (uname,)).fetchone()
                     if existing:
                         con.execute(
-                            "UPDATE users SET password_hash = ?, role = ?, max_devices = ?, is_active = 1, session_version = session_version + 1 WHERE id = ?",
-                            (generate_password_hash(pw), role, max_dev, existing["id"]),
+                            "UPDATE users SET password_hash = ?, role = ?, max_devices = 0, is_active = 1, session_version = session_version + 1 WHERE id = ?",
+                            (generate_password_hash(pw), role, existing["id"]),
                         )
                         updated_cnt += 1
                     else:
                         con.execute(
-                            "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, ?, 1, ?, 1)",
-                            (uname, generate_password_hash(pw), role, max_dev),
+                            "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, ?, 1, 0, 1)",
+                            (uname, generate_password_hash(pw), role),
                         )
                         created_cnt += 1
-            record_audit(_actor_name(), "Updated team roster", details=f"{created_cnt} added, {updated_cnt} updated, {skipped_cnt} skipped")
-            flash(f"Team roster saved: {created_cnt} added, {updated_cnt} updated ({skipped_cnt} skipped).", "success")
+            record_audit(_actor_name(), "Updated BoD roster", details=f"{created_cnt} added, {updated_cnt} updated, {skipped_cnt} skipped")
+            flash(f"BoD roster saved: {created_cnt} added, {updated_cnt} updated ({skipped_cnt} skipped).", "success")
             return redirect(url_for("main.account"))
 
         if form_kind in ("team_role", "team_update"):
