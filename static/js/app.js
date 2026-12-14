@@ -47,6 +47,33 @@
     initApexDashboardCharts();
   });
 
+  // ---------- Sidebar Drawer & Desktop Collapse Toggle ----------
+  document.addEventListener("click", (e) => {
+    const burger = e.target.closest("#sidebar-toggle-btn");
+    const shell = document.getElementById("app-shell");
+    const backdrop = document.getElementById("sidebar-backdrop");
+    if (burger && shell) {
+      if (window.innerWidth <= 960) {
+        const nextOpen = !shell.classList.contains("mobile-sidebar-open");
+        shell.classList.toggle("mobile-sidebar-open", nextOpen);
+        if (backdrop) backdrop.hidden = !nextOpen;
+      } else {
+        shell.classList.toggle("sidebar-collapsed");
+        setTimeout(() => initApexDashboardCharts(), 220);
+      }
+      return;
+    }
+    if (e.target && e.target.id === "sidebar-backdrop" && shell) {
+      shell.classList.remove("mobile-sidebar-open");
+      if (backdrop) backdrop.hidden = true;
+      return;
+    }
+    if (e.target.closest(".sidebar-link") && shell && window.innerWidth <= 960) {
+      shell.classList.remove("mobile-sidebar-open");
+      if (backdrop) backdrop.hidden = true;
+    }
+  });
+
   // ---------- iOS More Sheet (Delegated so soft-nav preserves handlers) ----------
   const moreSheet = document.getElementById("more-sheet");
   function toggleSheet(open) {
@@ -241,15 +268,17 @@
     }
   });
 
-  // ---------- Option 3 Executive Dual-Chart & Ledger Engine ----------
+  // ---------- Event Management Dashboard Dual-Line, Donut & Violet Bar Charts ----------
   let activePrimaryChart = null;
   let activeDonutChart = null;
+  let activeBarsChart = null;
   let activeAnalyticsTab = sessionStorage.getItem("udaan-analytics-tab") || "slab";
   let activeDistTab = sessionStorage.getItem("udaan-dist-tab") || "slab";
+  let activeBarsTab = sessionStorage.getItem("udaan-bars-tab") || "revenue";
   let activeLedgerTab = sessionStorage.getItem("udaan-ledger-tab") || "regs";
 
   function destroyApexCharts() {
-    [activePrimaryChart, activeDonutChart].forEach((inst) => {
+    [activePrimaryChart, activeDonutChart, activeBarsChart].forEach((inst) => {
       if (!inst) return;
       try {
         inst.destroy();
@@ -259,6 +288,7 @@
     });
     activePrimaryChart = null;
     activeDonutChart = null;
+    activeBarsChart = null;
   }
 
   function formatInr(n) {
@@ -497,8 +527,8 @@
         { name: "Verified Paid", data: slabs.map((s) => s.paid) },
         { name: "Pending", data: slabs.map((s) => s.pending) },
       ],
-      colors: ["#2563eb", "#f59e0b"],
-      stroke: useArea ? { curve: "smooth", width: [3.2, 2.6], dashArray: [0, 5] } : { width: 0 },
+      colors: ["#4f6df5", "#10b981"],
+      stroke: useArea ? { curve: "smooth", width: [3, 2.8] } : { width: 0 },
       markers: useArea ? { size: [5, 4], strokeWidth: 2, hover: { size: 7 } } : { size: 0 },
       fill: useArea
         ? {
@@ -581,8 +611,8 @@
     if (!items.length || (payload.total || 0) === 0) return;
 
     const palette = activeDistTab === "food"
-      ? items.map((x, idx) => (String(x.label).toLowerCase().includes("jain") ? "#f59e0b" : ["#10b981", "#2563eb", "#0ea5e9"][idx % 3]))
-      : ["#1d4ed8", "#0ea5e9", "#10b981", "#f59e0b", "#6366f1"];
+      ? items.map((x, idx) => (String(x.label).toLowerCase().includes("jain") ? "#f59e0b" : ["#10b981", "#4f6df5", "#0ea5e9"][idx % 3]))
+      : ["#4f6df5", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"];
 
     activeDonutChart = new window.ApexCharts(el, {
       chart: {
@@ -636,6 +666,88 @@
     activeDonutChart.render();
   }
 
+  function renderVerticalBarsChart(payload) {
+    const el = document.getElementById("apex-exec-bars");
+    if (!el || !payload) return;
+    if (activeBarsChart) {
+      try {
+        activeBarsChart.destroy();
+      } catch {
+        // Ignore unmounted node.
+      }
+      activeBarsChart = null;
+    }
+
+    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+    const textColor = isDark ? "#f8fafc" : "#111827";
+    const mutedColor = isDark ? "#94a3b8" : "#64748b";
+    const gridColor = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(15, 23, 42, 0.07)";
+    const fontFamily = '"Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+    const themeMode = isDark ? "dark" : "light";
+
+    let items = [];
+    if (activeBarsTab === "expenses" && Array.isArray(payload.expense_categories) && payload.expense_categories.length) {
+      items = payload.expense_categories.slice(0, 7).map((c) => ({ label: c.category, value: Number(c.total || 0) }));
+    } else if (activeBarsTab === "expenses") {
+      items = [{ label: "No Expenses Yet", value: 0 }];
+    } else {
+      items = (payload.slabs || []).map((s) => ({ label: s.name, value: Number(s.revenue || 0) }));
+    }
+    if (!items.length) return;
+    const maxVal = Math.max(1000, ...items.map((i) => i.value || 0));
+
+    activeBarsChart = new window.ApexCharts(el, {
+      chart: {
+        type: "bar",
+        height: 245,
+        background: "transparent",
+        fontFamily,
+        toolbar: { show: false },
+      },
+      theme: { mode: themeMode },
+      series: [{ name: activeBarsTab === "expenses" ? "Expense (INR)" : "Revenue (INR)", data: items.map((i) => i.value) }],
+      colors: ["#8b5cf6"],
+      fill: {
+        type: "gradient",
+        gradient: { shade: "light", type: "vertical", shadeIntensity: 0.25, gradientToColors: ["#a78bfa"], opacityFrom: 0.96, opacityTo: 0.85 },
+      },
+      plotOptions: {
+        bar: {
+          columnWidth: items.length <= 3 ? "42px" : "52%",
+          borderRadius: 7,
+          borderRadiusApplication: "end",
+        },
+      },
+      dataLabels: { enabled: false },
+      xaxis: {
+        categories: items.map((i) => i.label),
+        labels: { style: { colors: textColor, fontSize: "11px", fontWeight: 600 } },
+        axisBorder: { show: false },
+        axisTicks: { show: false },
+      },
+      yaxis: {
+        min: 0,
+        max: Math.ceil(maxVal * 1.15),
+        tickAmount: 4,
+        labels: { style: { colors: mutedColor, fontSize: "10.5px" }, formatter: (v) => formatInr(Math.round(v)) },
+      },
+      grid: { borderColor: gridColor, strokeDashArray: 4 },
+      legend: { show: false },
+      tooltip: { y: { formatter: (v) => formatInr(Math.round(v)) } },
+    });
+    activeBarsChart.render();
+  }
+
+  function applyBarsTab(tabName) {
+    activeBarsTab = tabName || "revenue";
+    sessionStorage.setItem("udaan-bars-tab", activeBarsTab);
+    document.querySelectorAll("[data-bars-tab]").forEach((btn) => {
+      btn.setAttribute("aria-selected", btn.dataset.barsTab === activeBarsTab ? "true" : "false");
+    });
+    const payload = parseChartPayload();
+    if (payload && typeof window.ApexCharts !== "undefined") renderVerticalBarsChart(payload);
+  }
+
   function applyAnalyticsTab(tabName) {
     activeAnalyticsTab = tabName || "slab";
     sessionStorage.setItem("udaan-analytics-tab", activeAnalyticsTab);
@@ -685,6 +797,27 @@
     return apexPromise;
   }
 
+  function renderChartsFallbackSvg(payload) {
+    const primEl = document.getElementById("apex-exec-primary");
+    const barsEl = document.getElementById("apex-exec-bars");
+    if (primEl && !primEl.children.length) {
+      const slabs = payload.slabs || [];
+      const maxS = Math.max(1, ...slabs.map((s) => Number(s.count || 0)));
+      const ptsPaid = slabs.map((s, idx) => `${40 + (idx * 340) / Math.max(1, slabs.length - 1)},${160 - (Number(s.paid || 0) / maxS) * 120}`).join(" ");
+      const ptsPend = slabs.map((s, idx) => `${40 + (idx * 340) / Math.max(1, slabs.length - 1)},${160 - (Number(s.pending || 0) / maxS) * 120}`).join(" ");
+      primEl.innerHTML = `<svg viewBox="0 0 420 190" style="width:100%;height:220px"><polyline fill="none" stroke="#4f6df5" stroke-width="3" points="${ptsPaid || "40,140 380,140"}"/><polyline fill="none" stroke="#10b981" stroke-width="3" points="${ptsPend || "40,155 380,155"}"/></svg>`;
+    }
+    if (barsEl && !barsEl.children.length) {
+      const items = (payload.slabs || []).slice(0, 6);
+      const maxR = Math.max(1, ...items.map((s) => Number(s.revenue || 0)));
+      const rects = items.map((s, idx) => {
+        const h = Math.max(8, Math.round((Number(s.revenue || 0) / maxR) * 130));
+        return `<rect x="${24 + idx * 54}" y="${155 - h}" width="28" height="${h}" rx="6" fill="#8b5cf6"/>`;
+      }).join("");
+      barsEl.innerHTML = `<svg viewBox="0 0 360 180" style="width:100%;height:210px">${rects}</svg>`;
+    }
+  }
+
   function initApexDashboardCharts() {
     const payload = parseChartPayload();
     if (!payload) {
@@ -698,13 +831,17 @@
           if (parseChartPayload()) {
             applyAnalyticsTab(activeAnalyticsTab);
             applyDistTab(activeDistTab);
+            applyBarsTab(activeBarsTab);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          renderChartsFallbackSvg(payload);
+        });
       return;
     }
     applyAnalyticsTab(activeAnalyticsTab);
     applyDistTab(activeDistTab);
+    applyBarsTab(activeBarsTab);
   }
 
   // ---------- Bulk Approve Selection State ----------
@@ -768,6 +905,11 @@
     const distBtn = e.target.closest("[data-dist-tab]");
     if (distBtn) {
       applyDistTab(distBtn.dataset.distTab);
+      return;
+    }
+    const barsBtn = e.target.closest("[data-bars-tab]");
+    if (barsBtn) {
+      applyBarsTab(barsBtn.dataset.barsTab);
       return;
     }
     const ledgerBtn = e.target.closest("[data-ledger-tab]");
@@ -850,9 +992,9 @@
       if (!fresh) return;
 
       root.innerHTML = fresh.innerHTML;
-      const freshHero = doc.querySelector(".hero-inner");
-      const curHero = document.querySelector(".hero-inner");
-      if (freshHero && curHero) curHero.innerHTML = freshHero.innerHTML;
+      const freshHdr = doc.querySelector(".page-header-row");
+      const curHdr = document.querySelector(".page-header-row");
+      if (freshHdr && curHdr) curHdr.innerHTML = freshHdr.innerHTML;
 
       // Restore search query, focus & filter chips cleanly.
       const newSearch = document.querySelector("[data-live-search]");
