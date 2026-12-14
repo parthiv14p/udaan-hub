@@ -931,6 +931,7 @@
 
   // ---------- Soft Page Refresh (Real-Time Cross-Device Sync) ----------
   let lastKnownVersion = null;
+  let lastKnownAuditId = null;
   function isUserEditing() {
     const active = document.activeElement;
     if (!active) return false;
@@ -945,11 +946,19 @@
       const res = await fetch("/api/state?light=1", { headers: { Accept: "application/json" } });
       if (!res.ok) return;
       const data = await res.json();
-      if (lastKnownVersion !== null && checkCatchup && data.version !== lastKnownVersion) {
-        lastKnownVersion = data.version;
+      const onActivity = Boolean(document.querySelector("[data-activity-page]"));
+      const versionChanged = lastKnownVersion !== null && data.version !== lastKnownVersion;
+      const auditChanged =
+        onActivity &&
+        lastKnownAuditId !== null &&
+        typeof data.latest_audit_id === "number" &&
+        data.latest_audit_id > lastKnownAuditId;
+      lastKnownVersion = data.version;
+      if (typeof data.latest_audit_id === "number") {
+        lastKnownAuditId = data.latest_audit_id;
+      }
+      if (checkCatchup && (versionChanged || auditChanged)) {
         await softRefreshView();
-      } else {
-        lastKnownVersion = data.version;
       }
       document.querySelectorAll("[data-badge-pending]").forEach((el) => {
         el.textContent = data.pending;
@@ -1316,6 +1325,11 @@
     setInterval(() => {
       if (document.visibilityState === "visible") refreshLiveBadges(true);
     }, 20000);
+    setInterval(() => {
+      if (document.visibilityState === "visible" && document.querySelector("[data-activity-page]")) {
+        refreshLiveBadges(true);
+      }
+    }, 4500);
   }
 
   // ---------- Desk Camera QR Scanner (Native BarcodeDetector + iOS jsQR Fallback) ----------
@@ -1531,6 +1545,10 @@
         curMain.innerHTML = freshMain.innerHTML;
       }
 
+      const freshSidebarNav = doc.querySelector(".sidebar-nav");
+      const curSidebarNav = document.querySelector(".sidebar-nav");
+      if (freshSidebarNav && curSidebarNav) curSidebarNav.innerHTML = freshSidebarNav.innerHTML;
+
       const freshTopNav = doc.querySelector(".top-nav");
       const curTopNav = document.querySelector(".top-nav");
       if (freshTopNav && curTopNav) curTopNav.innerHTML = freshTopNav.innerHTML;
@@ -1542,6 +1560,8 @@
       const freshProfilePill = doc.querySelector(".profile-nav-pill");
       const curProfilePill = document.querySelector(".profile-nav-pill");
       if (freshProfilePill && curProfilePill) curProfilePill.className = freshProfilePill.className;
+
+      document.querySelector(".workspace-shell")?.classList.remove("mobile-sidebar-open");
 
       if (doc.title) document.title = doc.title;
       if (pushHistory && url !== window.location.href) {
@@ -1572,6 +1592,7 @@
 
   function prefetchHref(link) {
     if (!link || !isFastNavEligible(link)) return;
+    if (new URL(link.href, window.location.origin).pathname === "/activity") return;
     const href = link.href;
     if (href === window.location.href) return;
     const prev = navPrefetchCache.get(href);
@@ -1585,7 +1606,7 @@
   }
 
   document.addEventListener("pointerenter", (e) => {
-    const link = e.target.closest?.(".top-nav-link, .tab-item, .dist-pill, .kpi-card, .sheet-link");
+    const link = e.target.closest?.(".sidebar-link, .top-nav-link, .tab-item, .dist-pill, .kpi-card, .sheet-link");
     prefetchHref(link);
   }, true);
 
@@ -1964,7 +1985,7 @@
         const ts = document.createElement("span");
         ts.className = "sub-text mono";
         ts.style.margin = "0";
-        ts.textContent = (a.created_at || "").replace("T", " ").slice(0, 16);
+        ts.textContent = a.created_at_display || (a.created_at || "").replace("T", " ").slice(0, 19);
         head.appendChild(strong);
         head.appendChild(ts);
 

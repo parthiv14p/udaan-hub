@@ -1,13 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Activity Audit Log — UDAAN HUB{% endblock %}
 {% block heading %}Activity Audit Log{% endblock %}
-{% block subheading %}Full history of BoD logins, Finance money changes, approvals, expenses, sponsorships &amp; sync{% endblock %}
+{% block subheading %}Full live history of BoD logins, Finance money changes, approvals, expenses, sponsorships &amp; sync (Original IST Time){% endblock %}
 {% block content %}
-<div class="toolbar">
+<div class="toolbar" data-activity-page="1">
   <div class="search-form" style="max-width:460px">
     <input type="search" class="input" data-live-search placeholder="Search BoD member, action, participant, UTR or amount...">
   </div>
-  <span class="sub-text mono">{{ logs|length }} recent entries</span>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <span class="live-pill" title="Updates automatically in real time in Indian Standard Time (+05:30)"><span class="live-dot"></span> Live · Original Time (IST)</span>
+    <span class="sub-text mono">{{ logs|length }} recent entries</span>
+  </div>
 </div>
 
 <div class="chips" data-chips>
@@ -36,7 +39,7 @@
           {% for log in logs %}
             {% set search_blob = (log.actor ~ ' ' ~ log.category ~ ' ' ~ log.action ~ ' ' ~ (log.target or '') ~ ' ' ~ (log.details or ''))|lower %}
             <tr data-filter-item data-status="{{ log.category }}" data-search="{{ search_blob }}">
-              <td class="mono" style="font-size:12px;white-space:nowrap">{{ log.created_at }}</td>
+              <td class="mono" style="font-size:12px;white-space:nowrap" title="{{ log.created_at }}">{{ log.created_at_ist or log.created_at }}</td>
               <td><span class="pill neutral">{{ log.actor }}</span></td>
               <td><span class="pill {{ 'paid' if log.category in ('Payments', 'Sponsorships') else ('pending' if log.category == 'Expenses' else 'neutral') }}">{{ log.category }}</span></td>
               <td><strong>{{ log.action }}</strong></td>
@@ -55,7 +58,7 @@
           <div class="m-card-head">
             <div>
               <strong>{{ log.action }}</strong>
-              <span class="sub-text mono">{{ log.created_at }}</span>
+              <span class="sub-text mono" title="{{ log.created_at }}">{{ log.created_at_ist or log.created_at }}</span>
             </div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
               <span class="pill {{ 'paid' if log.category in ('Payments', 'Sponsorships') else ('pending' if log.category == 'Expenses' else 'neutral') }}">{{ log.category }}</span>

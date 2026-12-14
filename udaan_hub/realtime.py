@@ -6,7 +6,7 @@ import threading
 from datetime import datetime
 from typing import Any
 
-from .db import get_setting, register_audit_listener
+from .db import format_ist_display, get_setting, now_ist_iso, register_audit_listener
 
 
 def format_admin_alert(entry: dict[str, Any]) -> dict[str, Any]:
@@ -75,7 +75,8 @@ def format_admin_alert(entry: dict[str, Any]) -> dict[str, Any]:
         "category": category,
         "url": url,
         "is_warn": is_warn,
-        "created_at": str(entry.get("created_at") or datetime.now().isoformat(timespec="seconds")),
+        "created_at": str(entry.get("created_at") or now_ist_iso()),
+        "created_at_display": format_ist_display(entry.get("created_at") or now_ist_iso()),
     }
 
 

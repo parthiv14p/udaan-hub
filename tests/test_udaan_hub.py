@@ -2125,6 +2125,33 @@ class UdaanHubTestCase(unittest.TestCase):
             sp = self.client.get("/api/bridge/sponsors", headers={"X-Bridge-Token": "bridge-secret-123"}).get_json()
             self.assertEqual(sp["sponsors"][0]["name"], "Marwar Palace")
 
+    def test_sidebar_active_sync_and_live_ist_activity_log(self) -> None:
+        self._login()
+        # Server renders sidebar-link active on the matching subpage
+        reg_html = self.client.get("/registrations").get_data(as_text=True)
+        pay_html = self.client.get("/payments").get_data(as_text=True)
+        self.assertIn('<a class="sidebar-link active" href="/registrations">', reg_html)
+        self.assertIn('<a class="sidebar-link active" href="/payments">', pay_html)
+
+        # softNavigate syncs .sidebar-nav so the blue highlight moves across pages
+        js_src = self.client.get("/static/js/app.js?v=20").get_data(as_text=True)
+        self.assertIn('doc.querySelector(".sidebar-nav")', js_src)
+
+        # Audit logs record explicit IST offset (+05:30) and /activity renders live IST timestamps
+        db_mod.record_audit("parthiv", "Checked live IST", "AuditRow", "Timestamp check")
+        with db_mod.db_conn() as con:
+            row = con.execute("SELECT created_at FROM audit_logs ORDER BY id DESC LIMIT 1").fetchone()
+        self.assertIsNotNone(row)
+        self.assertTrue(str(row["created_at"]).endswith("+05:30"))
+
+        act_html = self.client.get("/activity").get_data(as_text=True)
+        self.assertIn('data-activity-page="1"', act_html)
+        self.assertIn("Live · Original Time (IST)", act_html)
+        self.assertIn(" IST<", act_html)
+
+        state_data = self.client.get("/api/state?light=1").get_json()
+        self.assertGreater(state_data["latest_audit_id"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

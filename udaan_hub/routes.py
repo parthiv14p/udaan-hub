@@ -47,6 +47,7 @@ from .db import (
     DB_PATH,
     db_conn,
     delete_setting,
+    format_ist_display,
     get_database_url,
     get_setting,
     init_db,
@@ -3521,6 +3522,7 @@ def activity():
         for r in con.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200").fetchall():
             item = dict(r)
             item["category"] = _classify_audit_category(item.get("action") or "")
+            item["created_at_ist"] = format_ist_display(item.get("created_at"))
             logs.append(item)
     return render_template("activity.html", logs=logs)
 
@@ -3620,10 +3622,15 @@ def api_state():
                 FROM registrations
                 """
             ).fetchone()
+            audit_max_id = 0
+            if is_admin:
+                arow = con.execute("SELECT COALESCE(MAX(id), 0) AS max_id FROM audit_logs").fetchone()
+                audit_max_id = int(arow["max_id"] or 0) if arow else 0
         return jsonify(
             {
                 "ok": True,
                 "version": broker.version,
+                "latest_audit_id": audit_max_id,
                 "total": int(row["total"] or 0) if row else 0,
                 "pending": int(row["pending"] or 0) if row else 0,
                 "last_sync_at": get_setting("last_sync_at", "") if is_admin else "",

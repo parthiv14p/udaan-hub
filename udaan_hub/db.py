@@ -6,7 +6,37 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def now_ist_iso() -> str:
+    """Return current timestamp in Indian Standard Time (+05:30) down to seconds."""
+    return datetime.now(IST).isoformat(timespec="seconds")
+
+
+def format_ist_display(raw: Any) -> str:
+    """Format any stored timestamp string into explicit local IST (14 Dec 2026, 08:40:15 PM IST)."""
+    txt = str(raw or "").strip()
+    if not txt:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(txt.replace("Z", "+00:00"))
+    except ValueError:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                dt = datetime.strptime(txt[:19], fmt)
+                break
+            except ValueError:
+                dt = None
+        if dt is None:
+            return txt
+    if dt.tzinfo is None:
+        host_tz = datetime.now().astimezone().tzinfo or timezone.utc
+        dt = dt.replace(tzinfo=host_tz)
+    return dt.astimezone(IST).strftime("%d %b %Y, %I:%M:%S %p IST")
 
 from werkzeug.security import generate_password_hash
 
@@ -737,13 +767,11 @@ def record_audit(
 ) -> None:
     """Persist an audit trail event cleanly, reusing an open connection when provided."""
     try:
-        from datetime import datetime
-
         clean_actor = (actor or "system")[:80]
         clean_action = (action or "event")[:120]
         clean_target = (target or "")[:160]
         clean_details = (details or "")[:500]
-        created_at = datetime.now().isoformat(timespec="seconds")
+        created_at = now_ist_iso()
         params = (clean_actor, clean_action, clean_target, clean_details, created_at)
         sql = "INSERT INTO audit_logs (actor, action, target, details, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id"
         audit_id = 0
