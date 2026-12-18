@@ -105,6 +105,9 @@
   <button type="button" class="chip" data-value="Pending" aria-pressed="false">Pending ({{ counts.get('Pending', 0) }})</button>
   <button type="button" class="chip" data-value="Paid" aria-pressed="false">Paid ({{ counts.get('Paid', 0) }})</button>
   <button type="button" class="chip" data-value="Rejected" aria-pressed="false">Rejected ({{ counts.get('Rejected', 0) }})</button>
+  {% if dup_count %}
+    <button type="button" class="chip" data-value="Duplicates" aria-pressed="false">Duplicates ({{ dup_count }})</button>
+  {% endif %}
 </div>
 
 <div class="review-split">
@@ -113,7 +116,7 @@
       {% set ocr_low = (r.ocr_status or '')|lower %}
       {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
       {% set is_sel = (r.id == sel_id) if sel_ns.found else loop.first %}
-      <button type="button" class="queue-item {{ 'selected' if is_sel else '' }}" data-filter-item data-status="{{ r.payment_status }}" data-target="p{{ r.id }}">
+      <button type="button" class="queue-item {{ 'selected' if is_sel else '' }}" data-filter-item data-status="{{ r.payment_status }}" data-dup="{{ '1' if (r.dup_phone or r.dup_utr) else '0' }}" data-target="p{{ r.id }}">
         <div class="person-cell">
           <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ initials or 'U' }}</span>
           <div style="min-width:0">
@@ -293,6 +296,12 @@
                 <button class="btn small primary">Send confirmation email</button>
               </form>
             {% endif %}
+          {% endif %}
+          {% if current_role == 'admin' %}
+            <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Permanently delete {{ r.name }} (UDAAN-{{ '%04d'|format(r.id) }})? Google Sync will not re-import it.">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small danger">Delete entry</button>
+            </form>
           {% endif %}
         </div>
 

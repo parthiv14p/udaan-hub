@@ -2152,6 +2152,69 @@ class UdaanHubTestCase(unittest.TestCase):
         state_data = self.client.get("/api/state?light=1").get_json()
         self.assertGreater(state_data["latest_audit_id"], 0)
 
+    def test_delete_and_bulk_delete_duplicate_or_fake_entries(self) -> None:
+        csrf = self._login()
+        with db_mod.db_conn() as con:
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, source_key, qr_token, created_at)
+                VALUES
+                    ('Real Member', 'real@example.com', '9829012345', 2, 6555, 'Paid', 'manual:1', 'tok-del-1', '2026-12-18T10:00:00'),
+                    ('Dup Entry', 'dup@example.com', '9829012345', 2, 6555, 'Pending', 'google:slab_1:2026-12-18|9829012345', 'tok-del-2', '2026-12-18T10:01:00'),
+                    ('Fake Bot Entry', 'fake@example.com', '9999900000', 2, 6555, 'Pending', 'google:slab_1:2026-12-18|9999900000', 'tok-del-3', '2026-12-18T10:02:00')
+                """
+            )
+            ids = [int(r["id"]) for r in con.execute("SELECT id FROM registrations ORDER BY id").fetchall()]
+        real_id, dup_id, fake_id = ids
+
+        reg_html = self.client.get("/registrations").get_data(as_text=True)
+        self.assertIn("Delete selected", reg_html)
+        self.assertIn("Duplicates (2)", reg_html)
+
+        pay_html = self.client.get("/payments").get_data(as_text=True)
+        self.assertIn("Delete entry", pay_html)
+        self.assertIn("Duplicates (2)", pay_html)
+
+        # Single delete on Payments/Registrations removes entry + records Google Sync tombstone
+        del_one = self.client.post(
+            f"/registrations/{dup_id}/delete",
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(del_one.status_code, 200)
+        self.assertTrue(del_one.get_json()["ok"])
+
+        # Bulk delete removes selected fake entries + records tombstones
+        bulk_del = self.client.post(
+            "/registrations/bulk-delete",
+            data={"_csrf": csrf, "rids": [str(fake_id)]},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(bulk_del.status_code, 200)
+        self.assertEqual(bulk_del.get_json()["deleted"], 1)
+
+        with db_mod.db_conn() as con:
+            rem = [int(r["id"]) for r in con.execute("SELECT id FROM registrations").fetchall()]
+            tombstones = {str(r["key"]) for r in con.execute("SELECT key FROM deleted_sources").fetchall()}
+        self.assertEqual(rem, [real_id])
+        self.assertIn("2026-12-18|9829012345", tombstones)
+        self.assertIn("2026-12-18|9999900000", tombstones)
+
+        # Finance role must NOT be permitted to bulk-delete
+        self.client.post(
+            "/account",
+            data={"_csrf": csrf, "form_kind": "team_bulk_create", "roster_text": "fin_del,Finance@123,finance"},
+        )
+        fin_c = self.app.test_client()
+        f_csrf = self._get_csrf(fin_c.get("/login").get_data(as_text=True))
+        fin_c.post("/login", data={"_csrf": f_csrf, "username": "fin_del", "password": "Finance@123"})
+        fin_pay = fin_c.get("/payments").get_data(as_text=True)
+        self.assertNotIn("Delete entry", fin_pay)
+        fin_bulk_res = fin_c.post(
+            "/registrations/bulk-delete",
+            data={"_csrf": self._get_csrf(fin_pay), "rids": [str(real_id)]},
+        )
+        self.assertEqual(fin_bulk_res.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -75,6 +75,9 @@
   <button type="button" class="chip" data-value="Pending" aria-pressed="false">Pending</button>
   <button type="button" class="chip" data-value="Paid" aria-pressed="false">Paid</button>
   <button type="button" class="chip" data-value="Rejected" aria-pressed="false">Rejected</button>
+  {% if dup_count %}
+    <button type="button" class="chip" data-value="Duplicates" aria-pressed="false">Duplicates ({{ dup_count }})</button>
+  {% endif %}
 </div>
 
 {% if current_role in ('admin', 'finance') %}
@@ -83,11 +86,14 @@
     <div data-bulk-inputs hidden></div>
     <div class="actions-row">
       <strong class="tnum"><span data-bulk-count>0</span> selected</strong>
-      <span class="sub-text" style="margin:0">Approve selected registrations &amp; mark Paid</span>
+      <span class="sub-text" style="margin:0">{{ 'Approve or permanently delete selected entries' if current_role == 'admin' else 'Approve selected registrations & mark Paid' }}</span>
     </div>
     <div class="actions-row">
       <button type="button" class="btn small" data-bulk-clear>Clear</button>
-      <button class="btn small primary">Approve selected</button>
+      <button type="submit" class="btn small primary">Approve selected</button>
+      {% if current_role == 'admin' %}
+        <button type="submit" class="btn small danger" formaction="{{ url_for('main.bulk_delete_registrations') }}" data-confirm="Permanently delete selected duplicate/fake entries? Google Sync will not re-import them.">Delete selected</button>
+      {% endif %}
     </div>
   </form>
 {% endif %}
@@ -112,7 +118,7 @@
         </thead>
         <tbody>
           {% for r in items %}
-            <tr data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
+            <tr data-filter-item data-status="{{ r.payment_status }}" data-dup="{{ '1' if (r.dup_phone or r.dup_utr) else '0' }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
               {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
               {% if current_role in ('admin', 'finance') %}
                 <td>
@@ -198,7 +204,7 @@
 {% macro render_mobile_cards(items) %}
   <div class="mobile-cards">
     {% for r in items %}
-      <article class="m-card" data-filter-item data-status="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
+      <article class="m-card" data-filter-item data-status="{{ r.payment_status }}" data-dup="{{ '1' if (r.dup_phone or r.dup_utr) else '0' }}" data-search="{{ r.name }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
         <div class="m-card-head">
           <div style="display:flex;align-items:flex-start;gap:10px;min-width:0">
             {% if current_role in ('admin', 'finance') %}
@@ -245,6 +251,12 @@
           {% endif %}
           {% if current_role in ('admin', 'finance') and (r.is_unclaimed or (current_role == 'admin' and (r.dup_phone or r.dup_utr))) %}
             <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
+          {% endif %}
+          {% if current_role == 'admin' %}
+            <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Permanently delete {{ r.name }} (UDAAN-{{ '%04d'|format(r.id) }})?">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small danger">Delete</button>
+            </form>
           {% endif %}
         </div>
       </article>

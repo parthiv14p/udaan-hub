@@ -1016,6 +1016,7 @@ def registrations():
         and (not food_filter or item["food_label"].lower() == food_filter.lower())
         and (not slab_filter or str(item["slab_name"]).lower() == slab_filter.lower())
     ]
+    dup_count = sum(1 for item in filtered_rows if item.get("dup_phone") or item.get("dup_utr"))
 
     grouped_sections: list[dict[str, Any]] = []
     if group_by:
@@ -1074,6 +1075,7 @@ def registrations():
         zone_food_matrix=breakdowns["matrix"],
         catering_copy_text=catering_copy_text,
         upi_vpa=upi["upi_vpa"],
+        dup_count=dup_count,
     )
 
 
@@ -1607,31 +1609,86 @@ def catering_sheet():
     )
 
 
+def _delete_registrations_by_ids(con: Any, rids: list[int]) -> list[tuple[int, str]]:
+    """Permanently delete registrations and record Google Sync tombstones so they do not re-import."""
+    clean_ids = sorted({int(rid) for rid in rids if rid and int(rid) > 0})
+    if not clean_ids:
+        return []
+    placeholders = ", ".join("?" for _ in clean_ids)
+    rows = con.execute(
+        f"SELECT id, name, phone, created_at, source_key FROM registrations WHERE id IN ({placeholders})",
+        tuple(clean_ids),
+    ).fetchall()
+    deleted: list[tuple[int, str]] = []
+    for r in rows:
+        deleted.append((int(r["id"]), str(r["name"] or f"UDAAN-{int(r['id']):04d}")))
+        source_key = r["source_key"] or ""
+        if source_key.startswith("google:"):
+            parts = source_key.split(":", 2)
+            keys = {f"{r['created_at']}|{r['phone']}"}
+            if len(parts) == 3 and parts[2]:
+                keys.add(parts[2])
+            for k in keys:
+                con.execute("INSERT INTO deleted_sources(key) VALUES(?) ON CONFLICT(key) DO NOTHING", (k,))
+    if deleted:
+        del_ids = [item[0] for item in deleted]
+        ph_del = ", ".join("?" for _ in del_ids)
+        con.execute(f"DELETE FROM registrations WHERE id IN ({ph_del})", tuple(del_ids))
+    return deleted
+
+
 @bp.post("/registrations/<int:rid>/delete")
 @login_required
 @role_required("admin")
 def delete_registration(rid: int):
-    deleted_name = ""
     with db_conn() as con:
-        r = con.execute("SELECT * FROM registrations WHERE id = ?", (rid,)).fetchone()
-        if r:
-            deleted_name = r["name"]
-            source_key = r["source_key"] or ""
-            if source_key.startswith("google:"):
-                parts = source_key.split(":", 2)
-                keys = {f"{r['created_at']}|{r['phone']}"}
-                if len(parts) == 3 and parts[2]:
-                    keys.add(parts[2])
-                for k in keys:
-                    con.execute("INSERT INTO deleted_sources(key) VALUES(?) ON CONFLICT(key) DO NOTHING", (k,))
-            con.execute("DELETE FROM registrations WHERE id = ?", (rid,))
+        deleted = _delete_registrations_by_ids(con, [rid])
 
+    deleted_name = deleted[0][1] if deleted else ""
     if deleted_name:
         record_audit(_actor_name(), "Deleted registration", f"UDAAN-{rid:04d} · {deleted_name}")
         publish_event("registration_deleted", f"Deleted registration: {deleted_name}", scope="all", extra={"id": rid})
+    msg = f"Permanently deleted {deleted_name}." if deleted_name else "Registration already removed."
     if _is_json_request():
-        return jsonify({"ok": True, "id": rid})
-    flash("Registration deleted.", "success")
+        return jsonify({"ok": True, "id": rid, "message": msg})
+    flash(msg, "success")
+    return redirect(_safe_next_url(request.form.get("next"), url_for("main.registrations")))
+
+
+@bp.post("/registrations/bulk-delete")
+@login_required
+@role_required("admin")
+def bulk_delete_registrations():
+    raw_ids = request.form.getlist("rids")
+    if not raw_ids and request.is_json:
+        raw_ids = (request.get_json(silent=True) or {}).get("rids") or []
+    rids: list[int] = []
+    for val in raw_ids:
+        try:
+            rids.append(int(val))
+        except (TypeError, ValueError):
+            pass
+    if not rids:
+        msg = "Select at least one duplicate or fake registration to delete."
+        if _is_json_request():
+            return jsonify({"ok": False, "error": msg}), 400
+        flash(msg, "error")
+        return redirect(url_for("main.registrations"))
+
+    with db_conn() as con:
+        deleted = _delete_registrations_by_ids(con, rids)
+
+    count = len(deleted)
+    if count:
+        sample = ", ".join(f"UDAAN-{rid:04d}" for rid, _ in deleted[:5])
+        if count > 5:
+            sample += f" +{count - 5} more"
+        record_audit(_actor_name(), "Bulk deleted registrations", f"{count} removed", sample)
+        publish_event("registrations_deleted", f"Deleted {count} duplicate/fake registration(s).", scope="all")
+    msg = f"Permanently deleted {count} registration(s)." if count else "No matching registrations found."
+    if _is_json_request():
+        return jsonify({"ok": True, "deleted": count, "message": msg})
+    flash(msg, "success")
     return redirect(url_for("main.registrations"))
 
 
@@ -1770,6 +1827,7 @@ def payments():
     upi = _get_upi_settings()
     rows = _attach_duplicate_flags([dict(r) for r in raw_rows])
     _attach_action_metadata(rows, upi)
+    dup_count = sum(1 for r in rows if r.get("dup_phone") or r.get("dup_utr"))
     unscanned_count = sum(
         1
         for r in rows
@@ -1793,6 +1851,7 @@ def payments():
         missing_emails_count=missing_emails_count,
         upi_vpa=upi["upi_vpa"],
         upi_payee_name=upi["upi_payee_name"],
+        dup_count=dup_count,
     )
 
 

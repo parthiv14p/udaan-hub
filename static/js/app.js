@@ -155,7 +155,10 @@
 
     items.forEach((el) => {
       const itemStatus = (el.dataset.status || "").toLowerCase();
-      const statusMatch = !activeStatusFilter || itemStatus === activeStatusFilter.toLowerCase();
+      const isDup = el.dataset.dup === "1";
+      const statusMatch =
+        !activeStatusFilter ||
+        (activeStatusFilter === "Duplicates" ? isDup : itemStatus === activeStatusFilter.toLowerCase());
       const textMatch = !query || (el.dataset.search || el.textContent || "").toLowerCase().includes(query);
       const show = statusMatch && textMatch;
       el.hidden = !show;
@@ -169,7 +172,7 @@
     document.querySelectorAll("[data-export-filtered-csv]").forEach((exportLink) => {
       try {
         const u = new URL(exportLink.href, window.location.origin);
-        if (activeStatusFilter) u.searchParams.set("status", activeStatusFilter);
+        if (activeStatusFilter && activeStatusFilter !== "Duplicates") u.searchParams.set("status", activeStatusFilter);
         else u.searchParams.delete("status");
         if (query) u.searchParams.set("q", query);
         exportLink.href = u.pathname + u.search;
@@ -1209,7 +1212,8 @@
     const form = e.target;
     if (!(form instanceof HTMLFormElement)) return;
 
-    const confirmText = form.dataset.confirm;
+    const submitBtn = e.submitter || form.querySelector('button[type="submit"], button:not([type])');
+    const confirmText = (submitBtn && submitBtn.dataset && submitBtn.dataset.confirm) || form.dataset.confirm;
     if (confirmText && !window.confirm(confirmText)) {
       e.preventDefault();
       return;
@@ -1228,7 +1232,7 @@
     }
 
     e.preventDefault();
-    const submitBtn = e.submitter || form.querySelector('button[type="submit"], button:not([type])');
+    const actionUrl = (submitBtn && submitBtn.getAttribute("formaction")) || form.action || window.location.href;
     const origHtml = submitBtn ? submitBtn.innerHTML : "";
     if (submitBtn) {
       submitBtn.disabled = true;
@@ -1238,7 +1242,7 @@
     try {
       const formData = new FormData(form);
       lastLocalActionAt = Date.now();
-      const res = await fetch(form.action || window.location.href, {
+      const res = await fetch(actionUrl, {
         method: (form.method || "POST").toUpperCase(),
         headers: {
           "X-Requested-With": "XMLHttpRequest",
@@ -1258,6 +1262,9 @@
       } else {
         navPrefetchCache.clear();
         showToast(data.message || "Saved.", data.category === "error" ? "error" : "success");
+        document.querySelectorAll("[data-bulk-check], #bulk-select-all").forEach((cb) => {
+          cb.checked = false;
+        });
         await refreshLiveBadges();
         await softRefreshView();
       }
