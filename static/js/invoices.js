@@ -1,0 +1,962 @@
+(() => {
+  const STEPS = [
+    "Open any UPI payment application (Google Pay, PhonePe, Paytm, etc.).",
+    "Scan the UPI QR code displayed on this invoice.",
+    "Enter the exact amount mentioned in this invoice.",
+    "Verify the amount and recipient before completing the payment.",
+    "Complete the UPI transaction.",
+    "Take a screenshot of the successful payment.",
+    "Share the payment screenshot with the UDAAN organising team on WhatsApp.",
+    "Mention your name and invoice number while sharing the screenshot.",
+  ];
+
+  let assetsCache = { logo: null, qr: null };
+  let fontsInjected = false;
+  let pdfLibsPromise = null;
+  let currentInv = null;
+  let resizeObs = null;
+
+  function esc(val) {
+    return String(val ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    }[ch]));
+  }
+
+  function inr(num) {
+    const n = Number(num || 0);
+    return "₹" + (Number.isInteger(n) ? n.toLocaleString("en-IN") : n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  }
+
+  function formatPdfFilename(inv) {
+    const clean = String(inv.delegate_name || "Delegate")
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 28)
+      .replace(/_+$/, "");
+    return (clean || "Delegate") + "-Udaan.pdf";
+  }
+
+  function getCsrf() {
+    return document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+  }
+
+  function toast(msg, kind = "info") {
+    if (window.UDAAN && typeof window.UDAAN.toast === "function") {
+      window.UDAAN.toast(msg, kind);
+      return;
+    }
+    const stack = document.getElementById("toast-stack");
+    if (!stack) return;
+    const el = document.createElement("div");
+    el.className = `toast ${kind}`;
+    el.textContent = msg;
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.classList.add("fade-out");
+      setTimeout(() => el.remove(), 220);
+    }, 3600);
+  }
+
+  function fortSvg(color, opacity) {
+    let s = `<svg viewBox="0 -24 1200 58" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"><g fill="${color}" fill-opacity="${opacity}"><rect x="0" y="22" width="1200" height="12"/>`;
+    for (let x = 0; x < 1200; x += 10) s += `<rect x="${x}" y="17" width="6" height="6"/>`;
+    for (let i = 0, x = 14; x < 1160; i++, x += 52 + ((i * 37) % 26)) {
+      const y = [10, 0, 12, -6, 8, 2][i % 6];
+      s += `<rect x="${x}" y="${y}" width="32" height="${23 - y}"/>`;
+      for (let m = 0; m < 3; m++) s += `<rect x="${x + m * 13}" y="${y - 6}" width="6" height="6"/>`;
+      s += `<path d="M${x + 10} ${y - 6}l6-12 6 12z"/>`;
+    }
+    return s + "</g></svg>";
+  }
+
+  function starsSvg() {
+    let s = "<svg viewBox='0 0 794 70' xmlns='http://www.w3.org/2000/svg' style='position:absolute;left:0;top:0;width:794px;height:70px' fill='#fff'>";
+    for (let i = 0; i < 34; i++) {
+      s += `<circle cx='${(i * 211 + 37) % 794}' cy='${(i * 97 + 13) % 62}' r='${0.7 + (i % 3) * 0.45}' fill-opacity='${0.35 + (i % 4) * 0.18}'/>`;
+    }
+    return s + "</svg>";
+  }
+
+  function injectFontsOnce() {
+    if (fontsInjected || document.getElementById("udaan-inv-fonts")) return;
+    fontsInjected = true;
+    const link = document.createElement("link");
+    link.id = "udaan-inv-fonts";
+    link.rel = "stylesheet";
+    link.href = "https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Hind:wght@400;500;600&family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&display=swap";
+    document.head.appendChild(link);
+  }
+
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[src="${src}"]`);
+      if (existing && existing.dataset.loaded === "1") return resolve();
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = () => {
+        s.dataset.loaded = "1";
+        resolve();
+      };
+      s.onerror = () => reject(new Error(`Could not load ${src}`));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function ensurePdfLibs() {
+    if (window.html2canvas && window.jspdf) return;
+    if (!pdfLibsPromise) {
+      pdfLibsPromise = Promise.all([
+        loadScript("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"),
+        loadScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"),
+      ]).catch((err) => {
+        pdfLibsPromise = null;
+        throw err;
+      });
+    }
+    await pdfLibsPromise;
+  }
+
+  async function loadImageAsAsset(url) {
+    const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) throw new Error("Failed loading invoice image asset");
+    const blob = await res.blob();
+    const dataUrl = await new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = reject;
+      fr.readAsDataURL(blob);
+    });
+    const fmt = /^data:image\/(jpe?g)/i.test(dataUrl) ? "JPEG" : "PNG";
+    return { data: dataUrl, fmt };
+  }
+
+  async function ensureAssets(root) {
+    const logoUrl = root.dataset.logoUrl || "/invoices/asset/logo";
+    const qrUrl = root.dataset.qrUrl || "/invoices/asset/qr";
+    if (!assetsCache.logo) assetsCache.logo = await loadImageAsAsset(logoUrl);
+    if (!assetsCache.qr) assetsCache.qr = await loadImageAsAsset(qrUrl);
+    return assetsCache;
+  }
+
+  function getCfg(root) {
+    return {
+      singleLabel: root.dataset.singleLabel || "Not Early Slab",
+      singlePrice: Number(root.dataset.singlePrice || 6555),
+      coupleLabel: root.dataset.coupleLabel || "Do Dil, Ek Bill",
+      couplePrice: Number(root.dataset.couplePrice || 14555),
+      upiVpa: root.dataset.upiVpa || "paytm.s2ueqzc@pty",
+      upiPayee: root.dataset.upiPayee || "Paytm",
+      organizer: root.dataset.organizer || "Rotaract Club of Patan",
+      dates: root.dataset.dates || "8–10 January 2027",
+      venue: root.dataset.venue || "SKK The Fern Jaisal, Jaisalmer, Rajasthan, India",
+    };
+  }
+
+  function buildBoardingPassHtml(inv, cfg, assets) {
+    const name = String(inv.delegate_name || "Delegate");
+    const fs = name.length <= 18 ? 50 : name.length <= 26 ? 42 : name.length <= 36 ? 33 : 26;
+    const isPaid = String(inv.invoice_status || "Pending") === "Paid";
+    const isCouple = String(inv.slab_key || "").includes("couple") || String(inv.slab_label || "").toLowerCase().includes("couple") || String(inv.slab_label || "").toLowerCase().includes("do dil");
+    const qty = Math.max(1, Number(inv.entry_count || 1));
+    const unitAmt = Number(inv.unit_price || inv.total_amount || 0);
+    const totalAmt = Number(inv.total_amount || 0);
+    const rs = '<span class="rs">₹</span>';
+    const amtHtml = rs + inr(totalAmt).slice(1);
+    const unitHtml = rs + unitAmt.toLocaleString("en-IN") + "/-";
+    const dateTxt = esc(inv.created_at_ist || (inv.created_at || "").slice(0, 10));
+    const regRef = inv.registration_id ? `UDAAN-${String(inv.registration_id).padStart(4, "0")}` : inv.invoice_no;
+
+    const stubBody = isPaid
+      ? `
+        <div class="inv-pf"><i class="inv-nl"></i><i class="inv-nr"></i><span>Official Payment Receipt</span></div>
+        <div class="inv-ph">VERIFIED TRANSACTION &amp; PASS SUMMARY</div>
+        <div class="inv-stub">
+          <div class="inv-sa">
+            <div class="inv-qf">
+              <img data-keep="qr" src="${assets.qr.data}" alt="Official UPI / Verification QR">
+              <small>Verified Receipt</small>
+            </div>
+            <div style="margin-top:6px">
+              <div class="inv-pdr"><span>Ref ID</span><b>${esc(regRef)}</b></div>
+              <div class="inv-pdr"><span>Mode</span><b>${esc(inv.payment_method || "UPI")}</b></div>
+              <div class="inv-pdr"><span>Amount Paid</span><b class="hi paid">${amtHtml}</b></div>
+            </div>
+          </div>
+          <div class="inv-pr">
+            <div class="inv-pdr"><span>Delegate Status</span><b style="color:#047857">CONFIRMED · PAID</b></div>
+            <div class="inv-pdr"><span>UTR / Reference</span><b>${esc(inv.utr_ref || "Verified by Admin")}</b></div>
+            <div class="inv-pdr"><span>Pass Category</span><b>${esc(inv.slab_label || cfg.singleLabel)}</b></div>
+            <div class="inv-pdr"><span>Venue</span><b>SKK The Fern Jaisal</b></div>
+            <div class="inv-pdr"><span>Email Delivery</span><b>${esc(inv.emailed_to || inv.email || "Ready for Email")}</b></div>
+            <div class="inv-co paid">
+              <b>Payment verified by Team UDAAN : HIGH FIVE.</b> Thank you for completing your registration payment of <b>${amtHtml}</b>. Present your Pass ID <b>${esc(regRef)}</b> at the welcome desk in Jaisalmer.
+            </div>
+          </div>
+        </div>`
+      : `
+        <div class="inv-pf"><i class="inv-nl"></i><i class="inv-nr"></i><span>Payment stub</span></div>
+        <div class="inv-ph">HOW TO COMPLETE YOUR PAYMENT</div>
+        <div class="inv-stub">
+          <div class="inv-sa">
+            <div class="inv-qf">
+              <img data-keep="qr" src="${assets.qr.data}" alt="UPI payment QR code">
+              <small>Scan to pay</small>
+            </div>
+            <div style="margin-top:6px">
+              <div class="inv-pdr"><span>UPI ID</span><b>${esc(cfg.upiVpa)}</b></div>
+              <div class="inv-pdr"><span>Payee name</span><b>${esc(cfg.upiPayee)}</b></div>
+              <div class="inv-pdr"><span>Payment amount</span><b class="hi">${amtHtml}</b></div>
+            </div>
+          </div>
+          <div class="inv-pr">
+            <ol>${STEPS.map((step, idx) => `<li><span class="n">${idx + 1}</span><span>${esc(step)}</span></li>`).join("")}</ol>
+            <div class="inv-co"><b>This is a static QR code.</b> The amount is not filled in when you scan. Enter exactly <b>${amtHtml}</b> yourself.</div>
+          </div>
+        </div>`;
+
+    const noticeBar = isPaid
+      ? `<div class="inv-nb paid"><i>“Thank you! Your registration payment for UDAAN : HIGH FIVE has been verified by the organising team. Carry a valid photo ID at conference check-in.”</i><b>Payment status: PAID · VERIFIED</b></div>`
+      : `<div class="inv-nb"><i>“Please complete your payment using the QR code provided above. Your conference registration will be confirmed only after successful payment verification by the UDAAN organising team.”</i><b>Payment status: PENDING</b></div>`;
+
+    return `
+      <div class="inv-paper">
+        <div class="inv-sky">
+          ${starsSvg()}
+          <i class="inv-sun"></i>
+          <div class="inv-fortbg">${fortSvg("#15183b", 1)}</div>
+          <div class="inv-lgp"><img data-keep="logo" src="${assets.logo.data}" alt="UDAAN: HIGH FIVE logo"></div>
+          <div class="inv-hr">
+            <div class="inv-it">${isPaid ? "Paid Invoice" : "Payment invoice"}</div>
+            <div class="inv-kv"><span>Invoice no.</span><b>${esc(inv.invoice_no)}</b></div>
+            <div class="inv-kv"><span>Invoice date</span><b>${dateTxt}</b></div>
+          </div>
+        </div>
+        <div class="inv-pass">
+          <div class="inv-cap">
+            <span>UDAAN: HIGH FIVE</span>
+            <span>Conference Delegate</span>
+            <span>${esc(cfg.organizer)}</span>
+          </div>
+          <div class="inv-rt">
+            <div class="inv-city">Patan</div>
+            <svg class="inv-fp" viewBox="0 0 300 56" xmlns="http://www.w3.org/2000/svg">
+              <path d="M6 50Q150 -18 294 50" fill="none" stroke="#b9a98a" stroke-width="2.5" stroke-dasharray="2 7" stroke-linecap="round"/>
+              <circle cx="6" cy="50" r="4.5" fill="#15183b"/>
+              <circle cx="294" cy="50" r="4.5" fill="#e9a93a"/>
+              <path transform="translate(172 17) rotate(6) scale(1.15)" fill="#e9a93a" d="M2 0L-8-3L-12-12H-16L-14-3L-22-2L-24-6H-27L-25 0L-27 6H-24L-22 2L-14 3L-16 12H-12L-8 3Z"/>
+            </svg>
+            <div class="inv-city">Jaisalmer</div>
+          </div>
+          <div class="inv-sub">
+            <b>${esc(cfg.dates)}</b>
+            <span>${esc(cfg.venue).replace(", Jaisalmer", "<br>Jaisalmer")}</span>
+          </div>
+          <div>
+            <div class="inv-lab">${isCouple ? "Delegates" : "Delegate"}</div>
+            <div class="inv-dn" style="font-size:${fs}px">${esc(name)}</div>
+          </div>
+          <div class="inv-sb">
+            <div>
+              <div class="inv-lab">Slab</div>
+              <div class="inv-sx">${esc(inv.slab_label || cfg.singleLabel)}</div>
+            </div>
+            <div>
+              <div class="inv-lab">Price${isCouple ? " per couple" : ""}</div>
+              <div class="inv-sx">${unitHtml}</div>
+            </div>
+            <div>
+              <div class="inv-lab">No. of entries</div>
+              <div class="inv-enn"><b>${qty}</b><small>${isCouple ? (qty > 1 ? "couples" : "couple") : (qty > 1 ? "delegates" : "delegate")}</small></div>
+            </div>
+          </div>
+          <div class="inv-amr">
+            <div>
+              <div class="inv-lab">${isPaid ? "Amount paid" : "Amount payable"}</div>
+              <div class="inv-amn${isPaid ? " paid" : ""}">${amtHtml}</div>
+            </div>
+            <div class="inv-stamp${isPaid ? " paid" : ""}">
+              <small>Payment status</small>
+              <b>${isPaid ? "PAID · VERIFIED" : "PAYMENT PENDING"}</b>
+            </div>
+          </div>
+          ${stubBody}
+        </div>
+        ${noticeBar}
+        <div class="inv-ft2">
+          <span>${esc(cfg.organizer)}</span>
+          <span>${isPaid ? "Official Paid Tax / Registration Receipt" : "Payment invoice, not a payment receipt"}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function fitPreviewStage() {
+    const pvb = document.getElementById("inv-pvb");
+    const stage = document.getElementById("inv-stage");
+    if (!pvb || !stage) return;
+    const w = pvb.clientWidth;
+    if (!w) return;
+    const s = Math.min(1, w / 794);
+    stage.style.transform = `scale(${s})`;
+    pvb.style.height = `${Math.round(1123 * s)}px`;
+  }
+
+  async function renderPreview(inv, scrollToIt = true) {
+    const root = document.getElementById("invoice-desk-root");
+    const card = document.getElementById("inv-preview-card");
+    const stage = document.getElementById("inv-stage");
+    if (!root || !card || !stage) return;
+
+    currentInv = inv;
+    sessionStorage.setItem("udaan-selected-invoice", String(inv.id || inv.invoice_no));
+    const cfg = getCfg(root);
+    const assets = await ensureAssets(root);
+
+    document.getElementById("inv-preview-title").textContent = `Invoice ${inv.invoice_no}`;
+    document.getElementById("inv-preview-sub").textContent = `${inv.delegate_name} · ${inv.invoice_status} · ${inr(inv.total_amount)}`;
+    stage.innerHTML = buildBoardingPassHtml(inv, cfg, assets);
+    card.hidden = false;
+    fitPreviewStage();
+    stage.querySelectorAll("img").forEach((im) => {
+      im.decode?.().then(() => {
+        const paper = stage.firstElementChild;
+        if (paper && paper.scrollHeight > paper.clientHeight + 1) paper.classList.add("tight");
+      }).catch(() => {});
+    });
+    if (scrollToIt) card.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function buildPdfBlob(inv) {
+    const root = document.getElementById("invoice-desk-root");
+    const host = document.getElementById("inv-pdf-render-host");
+    if (!root || !host) throw new Error("Invoice workspace missing");
+    await ensurePdfLibs();
+    try {
+      await Promise.all([
+        '800 40px "Bricolage Grotesque"',
+        '700 40px "Cormorant Garamond"',
+        '600 14px Hind',
+        '400 14px Hind',
+      ].map((f) => document.fonts.load(f)));
+      await document.fonts.ready;
+    } catch {}
+
+    const cfg = getCfg(root);
+    const assets = await ensureAssets(root);
+    host.innerHTML = buildBoardingPassHtml(inv, cfg, assets);
+    const el = host.firstElementChild;
+    try {
+      await Promise.all(Array.from(el.querySelectorAll("img")).map((i) => i.decode?.().catch(() => {})));
+      if (el.scrollHeight > el.clientHeight + 1) el.classList.add("tight");
+      const rr = el.getBoundingClientRect();
+      const k = 210 / 794;
+      const keeps = Array.from(el.querySelectorAll("[data-keep]")).map((node) => {
+        const b = node.getBoundingClientRect();
+        return {
+          asset: assets[node.dataset.keep],
+          x: (b.left - rr.left) * k,
+          y: (b.top - rr.top) * k,
+          w: b.width * k,
+          h: b.height * k,
+        };
+      });
+      const cv = await window.html2canvas(el, {
+        scale: 3,
+        backgroundColor: "#15183b",
+        logging: false,
+        onclone: (clonedDoc) => {
+          const h = clonedDoc.getElementById("inv-pdf-render-host");
+          if (h) {
+            h.style.left = "0";
+            h.style.position = "absolute";
+          }
+          clonedDoc.querySelectorAll("[data-keep]").forEach((node) => {
+            node.style.visibility = "hidden";
+          });
+        },
+      });
+      const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
+      pdf.addImage(cv.toDataURL("image/jpeg", 0.94), "JPEG", 0, 0, 210, 297);
+      keeps.forEach((o) => {
+        if (o.asset?.data) pdf.addImage(o.asset.data, o.asset.fmt, o.x, o.y, o.w, o.h);
+      });
+      pdf.setProperties({ title: `UDAAN: HIGH FIVE invoice ${inv.invoice_no}`, author: cfg.organizer });
+      return pdf.output("blob");
+    } finally {
+      host.innerHTML = "";
+    }
+  }
+
+  function downloadBlob(blob, filename) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast(`Saved ${filename}`, "success");
+  }
+
+  async function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const str = String(fr.result || "");
+        resolve(str.includes(",") ? str.split(",", 2)[1] : str);
+      };
+      fr.onerror = reject;
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  async function shareInvoiceWhatsApp(inv, triggerBtn) {
+    if (triggerBtn) triggerBtn.disabled = true;
+    try {
+      const blob = await buildPdfBlob(inv);
+      const fn = formatPdfFilename(inv);
+      const f = new File([blob], fn, { type: "application/pdf" });
+      const amtTxt = inr(inv.total_amount);
+      const msg = inv.invoice_status === "Paid"
+        ? `Hello ${inv.delegate_name}, here is your UDAAN: HIGH FIVE Official Paid Invoice (${inv.invoice_no}) for ${amtTxt}. Thank you for confirming your seat!`
+        : `Hello ${inv.delegate_name}, here is your UDAAN: HIGH FIVE payment invoice (No. ${inv.invoice_no}) for ${amtTxt}. Please pay using the UPI QR code on the invoice and share the payment screenshot with the UDAAN team.`;
+
+      try {
+        if (navigator.canShare && navigator.canShare({ files: [f] })) {
+          await navigator.share({ files: [f], text: msg, title: `Invoice ${inv.invoice_no}` });
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+
+      downloadBlob(blob, fn);
+      const digits = String(inv.phone || "").replace(/\D+/g, "");
+      const waDigits = digits.length === 10 ? "91" + digits : digits;
+      const waUrl = waDigits
+        ? `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`
+        : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+      window.open(waUrl, "_blank", "noopener");
+      toast("PDF downloaded — attach it in WhatsApp!", "info");
+    } catch (err) {
+      toast(err?.message || "Could not prepare PDF for WhatsApp share.", "error");
+    } finally {
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
+  }
+
+  async function emailInvoiceWithOptionalPdf(inv, triggerBtn) {
+    let targetEmail = (inv.email || "").trim();
+    if (!targetEmail || !targetEmail.includes("@")) {
+      const entered = window.prompt(`Enter delegate email address to send Invoice ${inv.invoice_no}:`, targetEmail || "");
+      if (!entered || !entered.includes("@")) {
+        toast("Cancelled — a valid email address is required.", "error");
+        return;
+      }
+      targetEmail = entered.trim();
+    }
+
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = "Mailing…";
+    }
+    let pdfBase64 = "";
+    try {
+      const blob = await buildPdfBlob(inv);
+      pdfBase64 = await blobToBase64(blob);
+    } catch {
+      pdfBase64 = "";
+    }
+
+    try {
+      const res = await fetch(`/invoices/${inv.id}/email`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+          "X-CSRF-Token": getCsrf(),
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          email: targetEmail,
+          pdf_base64: pdfBase64,
+          pdf_filename: formatPdfFilename(inv),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        toast(data.error || "Could not email invoice.", "error");
+        return;
+      }
+      inv.email = targetEmail;
+      inv.emailed_to = data.emailed_to || targetEmail;
+      inv.emailed_at_ist = data.emailed_at_ist || "Just now";
+      renderHistoryList();
+      updateKpis();
+      toast(data.message || `Emailed invoice to ${targetEmail}`, "success");
+    } catch {
+      toast("Network error while sending invoice mail.", "error");
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = inv.id === currentInv?.id ? "Send Invoice Mail" : "Mail Invoice";
+      }
+    }
+  }
+
+  function getHistory() {
+    return Array.isArray(window.__udaanInvHistory) ? window.__udaanInvHistory : [];
+  }
+
+  function setHistory(list) {
+    window.__udaanInvHistory = list;
+  }
+
+  function updateKpis() {
+    const hist = getHistory();
+    const pending = hist.filter((x) => x.invoice_status !== "Paid");
+    const paid = hist.filter((x) => x.invoice_status === "Paid");
+    const sum = (arr) => arr.reduce((acc, x) => acc + Number(x.total_amount || 0), 0);
+    const mailed = hist.filter((x) => Boolean((x.emailed_at || x.emailed_at_ist || "").trim())).length;
+
+    const kTotal = document.getElementById("inv-kpi-total");
+    const kPend = document.getElementById("inv-kpi-pending");
+    const kPendCnt = document.getElementById("inv-kpi-pending-cnt");
+    const kPaid = document.getElementById("inv-kpi-paid");
+    const kPaidCnt = document.getElementById("inv-kpi-paid-cnt");
+    const kMail = document.getElementById("inv-kpi-emailed");
+    const hCount = document.getElementById("inv-hist-count");
+    if (kTotal) kTotal.textContent = String(hist.length);
+    if (kPend) kPend.textContent = inr(sum(pending));
+    if (kPendCnt) kPendCnt.textContent = `${pending.length} pending bill(s)`;
+    if (kPaid) kPaid.textContent = inr(sum(paid));
+    if (kPaidCnt) kPaidCnt.textContent = `${paid.length} verified receipt(s)`;
+    if (kMail) kMail.textContent = String(mailed);
+    if (hCount) hCount.textContent = `(${hist.length})`;
+
+    const chips = document.querySelectorAll("#inv-hist-chips button[data-inv-filter]");
+    chips.forEach((btn) => {
+      const val = btn.dataset.invFilter || "";
+      if (!val) btn.textContent = `All (${hist.length})`;
+      else if (val === "Pending") btn.textContent = `Pending (${pending.length})`;
+      else if (val === "Paid") btn.textContent = `Paid (${paid.length})`;
+    });
+  }
+
+  function renderHistoryList() {
+    const listEl = document.getElementById("inv-hist-list");
+    if (!listEl) return;
+    const hist = getHistory();
+    const q = (document.getElementById("inv-hist-search")?.value || "").trim().toLowerCase();
+    const activeChip = document.querySelector('#inv-hist-chips button[aria-pressed="true"]');
+    const statusFilter = activeChip ? (activeChip.dataset.invFilter || "") : "";
+
+    const filtered = hist.filter((item) => {
+      if (statusFilter && item.invoice_status !== statusFilter) return false;
+      if (!q) return true;
+      const hay = `${item.invoice_no} ${item.delegate_name} ${item.email || ""} ${item.phone || ""} ${item.slab_label} ${item.utr_ref || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="empty-state" style="padding:24px">${hist.length ? "No invoices match your filter." : "No invoices created yet. Generate your first Pending or Paid invoice above."}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map((item) => {
+      const isPaid = item.invoice_status === "Paid";
+      const isCouple = String(item.slab_key || "").includes("couple") || String(item.slab_label || "").toLowerCase().includes("couple") || String(item.slab_label || "").toLowerCase().includes("do dil");
+      const entryTxt = `${item.entry_count || 1} ${isCouple ? (item.entry_count > 1 ? "couples" : "couple") : (item.entry_count > 1 ? "delegates" : "delegate")}`;
+      const regBadge = item.registration_id ? ` · UDAAN-${String(item.registration_id).padStart(4, "0")}` : "";
+      const mailInfo = item.emailed_to ? `<span class="pill paid">Mailed → ${esc(item.emailed_to)}</span>` : "";
+      const utrInfo = item.utr_ref ? `<span class="pill neutral mono">UTR ${esc(item.utr_ref)}</span>` : "";
+      return `
+        <article class="inv-hist-row ${isPaid ? "is-paid" : ""}" data-inv-id="${item.id}">
+          <div class="inv-hist-top">
+            <div style="min-width:0">
+              <strong style="font-size:15px">${esc(item.delegate_name)}</strong>
+              <div class="sub-text mono" style="margin:2px 0 0">${esc(item.invoice_no)}${esc(regBadge)} · ${esc(item.slab_label)} (${esc(entryTxt)})</div>
+              <div class="sub-text" style="margin:2px 0 0">${esc(item.created_at_ist || item.created_at)}${item.email ? ` · ${esc(item.email)}` : ""}</div>
+            </div>
+            <div style="text-align:right;flex-shrink:0">
+              <div class="tnum" style="font-size:17px;font-weight:800">${esc(inr(item.total_amount))}</div>
+              <span class="pill ${isPaid ? "paid" : "pending"}">${esc(item.invoice_status)}</span>
+            </div>
+          </div>
+          ${(mailInfo || utrInfo) ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${mailInfo}${utrInfo}</div>` : ""}
+          <div class="actions-row">
+            <button type="button" class="btn small primary" data-inv-act="open">Preview</button>
+            <button type="button" class="btn small" data-inv-act="dl">PDF</button>
+            <button type="button" class="btn small" data-inv-act="wa">WhatsApp</button>
+            <button type="button" class="btn small success" data-inv-act="mail">${item.emailed_to ? "Resend Mail" : "Mail Invoice"}</button>
+            <button type="button" class="btn small ghost" data-inv-act="toggle">${isPaid ? "Mark Pending" : "Mark Paid"}</button>
+            <button type="button" class="btn small danger" data-inv-act="del">Delete</button>
+          </div>
+        </article>
+      `;
+    }).join("");
+  }
+
+  function initInvoicesPage() {
+    const root = document.getElementById("invoice-desk-root");
+    if (!root) return;
+
+    injectFontsOnce();
+    assetsCache = { logo: null, qr: null };
+
+    const heroFort = document.getElementById("inv-hero-fort");
+    if (heroFort) heroFort.innerHTML = fortSvg("#15183b", 0.92);
+
+    try {
+      const histJson = document.getElementById("inv-history-json")?.textContent || "[]";
+      setHistory(JSON.parse(histJson));
+    } catch {
+      setHistory([]);
+    }
+
+    let participants = [];
+    try {
+      const pJson = document.getElementById("inv-participants-json")?.textContent || "[]";
+      participants = JSON.parse(pJson);
+    } catch {
+      participants = [];
+    }
+
+    const cfg = getCfg(root);
+    let selStatus = document.querySelector('[data-inv-status][aria-checked="true"]')?.dataset.invStatus || "Pending";
+    let selSlab = document.querySelector('[data-inv-slab][aria-checked="true"]')?.dataset.invSlab || "single";
+
+    function syncFormCalc() {
+      const entriesWrap = document.getElementById("inv-entries-wrap");
+      const customWrap = document.getElementById("inv-custom-slab-wrap");
+      const paidWrap = document.getElementById("inv-paid-fields");
+      const cntInput = document.getElementById("inv-entry-count");
+      const nameLbl = document.getElementById("inv-name-label");
+      const nameInp = document.getElementById("inv-delegate-name");
+      const sumSlab = document.getElementById("inv-sum-slab");
+      const sumSub = document.getElementById("inv-sum-sub");
+      const sumTot = document.getElementById("inv-sum-total");
+      const cnt = Math.max(1, Math.min(20, parseInt(cntInput?.value || "1", 10) || 1));
+
+      if (paidWrap) paidWrap.hidden = selStatus !== "Paid";
+      if (customWrap) customWrap.hidden = selSlab !== "custom";
+      if (entriesWrap) entriesWrap.hidden = selSlab === "single";
+
+      let label = cfg.singleLabel;
+      let unit = cfg.singlePrice;
+      const qty = selSlab === "single" ? 1 : cnt;
+      if (selSlab === "couple") {
+        label = cfg.coupleLabel;
+        unit = cfg.couplePrice;
+      } else if (selSlab === "custom") {
+        label = (document.getElementById("inv-custom-slab-name")?.value || "").trim() || "Custom Pass";
+        unit = Math.max(1, parseInt(document.getElementById("inv-custom-unit-price")?.value || String(cfg.singlePrice), 10) || cfg.singlePrice);
+      }
+
+      if (nameLbl) nameLbl.textContent = selSlab === "couple" ? "Delegate names (couple)" : "Delegate name";
+      if (nameInp) nameInp.placeholder = selSlab === "couple" ? "Both delegates' names" : "Parthiv Patel";
+      if (document.getElementById("inv-entries-label")) {
+        document.getElementById("inv-entries-label").textContent = selSlab === "couple" ? "Number of couples" : "Number of delegates";
+      }
+      if (sumSlab) sumSlab.textContent = `${label} · ${selStatus === "Paid" ? "PAID RECEIPT" : "PENDING BILL"}`;
+      if (sumSub) {
+        const unitLabel = selSlab === "couple" ? `per couple${qty > 1 ? `, ${qty} couples` : ""}` : "per delegate";
+        sumSub.textContent = `${inr(unit)}/- ${unitLabel}`;
+      }
+      if (sumTot) sumTot.textContent = inr(unit * qty);
+    }
+
+    function setSlab(val) {
+      selSlab = val;
+      root.querySelectorAll("[data-inv-slab]").forEach((b) => {
+        b.setAttribute("aria-checked", b.dataset.invSlab === val ? "true" : "false");
+      });
+      syncFormCalc();
+    }
+
+    function setStatus(val) {
+      selStatus = val === "Paid" ? "Paid" : "Pending";
+      root.querySelectorAll("[data-inv-status]").forEach((b) => {
+        b.setAttribute("aria-checked", b.dataset.invStatus === selStatus ? "true" : "false");
+      });
+      syncFormCalc();
+    }
+
+    root.querySelectorAll("[data-inv-status]").forEach((btn) => {
+      btn.onclick = () => setStatus(btn.dataset.invStatus);
+    });
+    root.querySelectorAll("[data-inv-slab]").forEach((btn) => {
+      btn.onclick = () => setSlab(btn.dataset.invSlab);
+    });
+
+    const pickSel = document.getElementById("inv-participant-pick");
+    if (pickSel) {
+      pickSel.onchange = () => {
+        const pid = parseInt(pickSel.value || "0", 10);
+        const match = participants.find((p) => p.id === pid);
+        if (!match) {
+          document.getElementById("inv-reg-id").value = "";
+          return;
+        }
+        document.getElementById("inv-reg-id").value = String(match.id);
+        document.getElementById("inv-delegate-name").value = match.name || "";
+        document.getElementById("inv-delegate-email").value = match.email || "";
+        document.getElementById("inv-delegate-phone").value = match.phone || "";
+        document.getElementById("inv-utr-ref").value = match.utr_ref || "";
+        document.getElementById("inv-pay-mode").value = match.payment_method || "UPI";
+        setStatus(match.payment_status === "Paid" ? "Paid" : "Pending");
+        const stdUnit = match.slab_key === "couple" ? cfg.couplePrice : cfg.singlePrice;
+        if (match.amount && match.amount !== stdUnit) {
+          document.getElementById("inv-custom-slab-name").value = match.slab_name || "";
+          document.getElementById("inv-custom-unit-price").value = String(match.amount);
+          setSlab("custom");
+        } else {
+          setSlab(match.slab_key === "couple" ? "couple" : "single");
+        }
+      };
+    }
+
+    document.getElementById("inv-cnt-dec")?.addEventListener("click", () => {
+      const inp = document.getElementById("inv-entry-count");
+      if (inp) inp.value = String(Math.max(1, (parseInt(inp.value, 10) || 1) - 1));
+      syncFormCalc();
+    });
+    document.getElementById("inv-cnt-inc")?.addEventListener("click", () => {
+      const inp = document.getElementById("inv-entry-count");
+      if (inp) inp.value = String(Math.min(20, (parseInt(inp.value, 10) || 1) + 1));
+      syncFormCalc();
+    });
+    document.getElementById("inv-entry-count")?.addEventListener("input", syncFormCalc);
+    document.getElementById("inv-custom-slab-name")?.addEventListener("input", syncFormCalc);
+    document.getElementById("inv-custom-unit-price")?.addEventListener("input", syncFormCalc);
+
+    async function createAndSaveInvoice(andMail = false) {
+      const name = (document.getElementById("inv-delegate-name")?.value || "").replace(/\s+/g, " ").trim();
+      if (!name) {
+        document.getElementById("inv-delegate-name")?.focus();
+        toast("Enter the delegate's name first.", "error");
+        return;
+      }
+      const email = (document.getElementById("inv-delegate-email")?.value || "").trim();
+      if (andMail && (!email || !email.includes("@"))) {
+        document.getElementById("inv-delegate-email")?.focus();
+        toast("Enter a valid delegate email address to mail the invoice.", "error");
+        return;
+      }
+
+      const cnt = selSlab === "single" ? 1 : Math.max(1, Math.min(20, parseInt(document.getElementById("inv-entry-count")?.value || "1", 10) || 1));
+      const payload = {
+        registration_id: parseInt(document.getElementById("inv-reg-id")?.value || "0", 10) || null,
+        delegate_name: name,
+        email,
+        phone: (document.getElementById("inv-delegate-phone")?.value || "").trim(),
+        invoice_status: selStatus,
+        slab_key: selSlab,
+        slab_label: selSlab === "couple"
+          ? cfg.coupleLabel
+          : selSlab === "custom"
+            ? (document.getElementById("inv-custom-slab-name")?.value || "").trim() || "Custom Pass"
+            : cfg.singleLabel,
+        entry_count: cnt,
+        unit_price: selSlab === "couple"
+          ? cfg.couplePrice
+          : selSlab === "custom"
+            ? Math.max(1, parseInt(document.getElementById("inv-custom-unit-price")?.value || String(cfg.singlePrice), 10) || cfg.singlePrice)
+            : cfg.singlePrice,
+        payment_method: (document.getElementById("inv-pay-mode")?.value || "UPI").trim(),
+        utr_ref: (document.getElementById("inv-utr-ref")?.value || "").trim(),
+      };
+
+      const genBtn = document.getElementById("inv-btn-generate");
+      const mailBtn = document.getElementById("inv-btn-gen-mail");
+      if (genBtn) genBtn.disabled = true;
+      if (mailBtn) mailBtn.disabled = true;
+
+      try {
+        const res = await fetch("/invoices", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            "X-CSRF-Token": getCsrf(),
+            Accept: "application/json",
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok || !data.invoice) {
+          toast(data.error || "Could not create invoice.", "error");
+          return;
+        }
+        const created = data.invoice;
+        setHistory([created, ...getHistory().filter((x) => x.id !== created.id)]);
+        updateKpis();
+        renderHistoryList();
+        await renderPreview(created, true);
+        toast(data.message || `Created ${created.invoice_no}`, "success");
+        if (andMail) {
+          await emailInvoiceWithOptionalPdf(created, mailBtn);
+        }
+      } catch {
+        toast("Network error while saving invoice.", "error");
+      } finally {
+        if (genBtn) genBtn.disabled = false;
+        if (mailBtn) {
+          mailBtn.disabled = false;
+          mailBtn.textContent = "Generate & Mail";
+        }
+      }
+    }
+
+    const form = document.getElementById("inv-create-form");
+    if (form) {
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        createAndSaveInvoice(false);
+      };
+    }
+    document.getElementById("inv-btn-gen-mail")?.addEventListener("click", () => createAndSaveInvoice(true));
+
+    document.getElementById("inv-act-dl")?.addEventListener("click", async (e) => {
+      if (!currentInv) return;
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Building PDF…";
+      try {
+        const blob = await buildPdfBlob(currentInv);
+        downloadBlob(blob, formatPdfFilename(currentInv));
+      } catch (err) {
+        toast(err?.message || "Could not generate PDF.", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Download PDF";
+      }
+    });
+
+    document.getElementById("inv-act-wa")?.addEventListener("click", (e) => {
+      if (currentInv) shareInvoiceWhatsApp(currentInv, e.currentTarget);
+    });
+
+    document.getElementById("inv-act-mail")?.addEventListener("click", (e) => {
+      if (currentInv) emailInvoiceWithOptionalPdf(currentInv, e.currentTarget);
+    });
+
+    document.getElementById("inv-hist-search")?.addEventListener("input", renderHistoryList);
+    document.querySelectorAll("#inv-hist-chips button[data-inv-filter]").forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll("#inv-hist-chips button[data-inv-filter]").forEach((b) => {
+          b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+        });
+        renderHistoryList();
+      };
+    });
+
+    const histList = document.getElementById("inv-hist-list");
+    if (histList) {
+      histList.onclick = async (e) => {
+        const btn = e.target.closest("button[data-inv-act]");
+        if (!btn) return;
+        const rowEl = btn.closest("[data-inv-id]");
+        const iid = parseInt(rowEl?.dataset.invId || "0", 10);
+        const inv = getHistory().find((x) => Number(x.id) === iid);
+        if (!inv) return;
+
+        const act = btn.dataset.invAct;
+        if (act === "open") {
+          await renderPreview(inv, true);
+        } else if (act === "dl") {
+          btn.disabled = true;
+          try {
+            const blob = await buildPdfBlob(inv);
+            downloadBlob(blob, formatPdfFilename(inv));
+          } catch (err) {
+            toast(err?.message || "Could not build PDF.", "error");
+          } finally {
+            btn.disabled = false;
+          }
+        } else if (act === "wa") {
+          await shareInvoiceWhatsApp(inv, btn);
+        } else if (act === "mail") {
+          await emailInvoiceWithOptionalPdf(inv, btn);
+        } else if (act === "toggle") {
+          const nextStatus = inv.invoice_status === "Paid" ? "Pending" : "Paid";
+          btn.disabled = true;
+          try {
+            const res = await fetch(`/invoices/${inv.id}/status`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Requested-With": "XMLHttpRequest",
+                "X-CSRF-Token": getCsrf(),
+                Accept: "application/json",
+              },
+              body: JSON.stringify({ status: nextStatus }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.ok) {
+              inv.invoice_status = data.invoice_status;
+              updateKpis();
+              renderHistoryList();
+              if (currentInv && currentInv.id === inv.id) renderPreview(inv, false);
+              toast(data.message || `Updated to ${nextStatus}`, "success");
+            } else {
+              toast(data.error || "Could not update status.", "error");
+            }
+          } finally {
+            btn.disabled = false;
+          }
+        } else if (act === "del") {
+          if (!window.confirm(`Permanently delete invoice ${inv.invoice_no} (${inv.delegate_name})?`)) return;
+          btn.disabled = true;
+          try {
+            const res = await fetch(`/invoices/${inv.id}/delete`, {
+              method: "POST",
+              headers: {
+                "X-Requested-With": "XMLHttpRequest",
+                "X-CSRF-Token": getCsrf(),
+                Accept: "application/json",
+              },
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.ok) {
+              setHistory(getHistory().filter((x) => Number(x.id) !== iid));
+              if (currentInv && currentInv.id === iid) {
+                currentInv = null;
+                document.getElementById("inv-preview-card").hidden = true;
+              }
+              updateKpis();
+              renderHistoryList();
+              toast(data.message || "Invoice deleted.", "success");
+            } else {
+              toast(data.error || "Could not delete invoice.", "error");
+            }
+          } finally {
+            btn.disabled = false;
+          }
+        }
+      };
+    }
+
+    const pvb = document.getElementById("inv-pvb");
+    if (pvb && "ResizeObserver" in window) {
+      if (resizeObs) resizeObs.disconnect();
+      resizeObs = new ResizeObserver(fitPreviewStage);
+      resizeObs.observe(pvb);
+    }
+
+    syncFormCalc();
+    renderHistoryList();
+
+    const savedId = sessionStorage.getItem("udaan-selected-invoice");
+    if (savedId) {
+      const match = getHistory().find((x) => String(x.id) === savedId || x.invoice_no === savedId);
+      if (match) renderPreview(match, false).catch(() => {});
+    }
+  }
+
+  window.__udaanInitInvoicesPage = initInvoicesPage;
+  document.addEventListener("DOMContentLoaded", initInvoicesPage);
+})();

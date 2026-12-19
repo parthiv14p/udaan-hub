@@ -381,6 +381,27 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             receipt_file TEXT,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS invoices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            invoice_no TEXT UNIQUE NOT NULL,
+            registration_id INTEGER,
+            delegate_name TEXT NOT NULL,
+            email TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            slab_key TEXT NOT NULL DEFAULT 'single',
+            slab_label TEXT NOT NULL DEFAULT 'Not Early Slab',
+            entry_count INTEGER NOT NULL DEFAULT 1,
+            unit_price INTEGER NOT NULL DEFAULT 0,
+            total_amount INTEGER NOT NULL DEFAULT 0,
+            invoice_status TEXT NOT NULL DEFAULT 'Pending',
+            payment_method TEXT NOT NULL DEFAULT '',
+            utr_ref TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            emailed_at TEXT,
+            emailed_to TEXT,
+            created_by TEXT NOT NULL DEFAULT 'admin',
+            created_at TEXT NOT NULL
+        );
         """
     )
 
@@ -445,6 +466,8 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
     con.execute("CREATE INDEX IF NOT EXISTS idx_expenses_status ON expenses(payment_status)")
     con.execute("CREATE INDEX IF NOT EXISTS idx_expenses_category ON expenses(category)")
     con.execute("CREATE INDEX IF NOT EXISTS idx_sponsors_status ON sponsorships(payment_status)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_invoices_reg_id ON invoices(registration_id)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(invoice_status)")
 
 
 def _init_postgres_schema(con: _PgConn) -> None:
@@ -594,6 +617,31 @@ def _init_postgres_schema(con: _PgConn) -> None:
             created_at TEXT NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS invoices (
+            id SERIAL PRIMARY KEY,
+            invoice_no TEXT UNIQUE NOT NULL,
+            registration_id INTEGER,
+            delegate_name TEXT NOT NULL,
+            email TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            slab_key TEXT NOT NULL DEFAULT 'single',
+            slab_label TEXT NOT NULL DEFAULT 'Not Early Slab',
+            entry_count INTEGER NOT NULL DEFAULT 1,
+            unit_price INTEGER NOT NULL DEFAULT 0,
+            total_amount INTEGER NOT NULL DEFAULT 0,
+            invoice_status TEXT NOT NULL DEFAULT 'Pending',
+            payment_method TEXT NOT NULL DEFAULT '',
+            utr_ref TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            emailed_at TEXT,
+            emailed_to TEXT,
+            created_by TEXT NOT NULL DEFAULT 'admin',
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_invoices_reg_id ON invoices(registration_id)",
+        "CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(invoice_status)",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_badge TEXT",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_subject TEXT",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_body TEXT",

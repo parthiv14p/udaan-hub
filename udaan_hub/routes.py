@@ -51,6 +51,7 @@ from .db import (
     get_database_url,
     get_setting,
     init_db,
+    now_ist_iso,
     record_audit,
     release_request_pg_conn,
     set_setting,
@@ -66,6 +67,8 @@ from .services import (
     format_catering_report,
     format_food_label,
     format_zone_label,
+    generate_invoice_number,
+    get_invoice_settings,
     get_lan_urls,
     get_public_base_url,
     get_uploaded_file,
@@ -73,12 +76,14 @@ from .services import (
     legacy_connection_info,
     normalize_phone_digits,
     reconcile_bank_statement_csv,
+    render_invoice_static_qr_png,
     render_pass_receipt_png,
     render_upi_qr_png,
     restore_backup_zip_file,
     run_payment_ocr,
     save_avatar_upload,
     save_upload,
+    send_invoice_email,
     send_payment_confirmation,
     source_config,
     sync_google_sheets,
@@ -236,7 +241,7 @@ def _classify_audit_category(action: str) -> str:
         return "Sponsorships"
     if "expense" in al or "budget" in al:
         return "Expenses"
-    if any(k in al for k in ("payment", "ocr", "unclaimed", "confirmation", "emailed", "approved")):
+    if any(k in al for k in ("payment", "ocr", "unclaimed", "confirmation", "emailed", "approved", "invoice")):
         return "Payments"
     if any(k in al for k in ("bod", "team", "phone", "password", "signed", "login", "unauthorized", "backup", "url", "upi", "slab")):
         return "Team"
@@ -3812,6 +3817,440 @@ def bridge_sponsors():
             "ok": True,
             "sponsors": [{"name": r["sponsor_name"], "tier": r["tier"]} for r in rows],
         }
+    )
+
+
+@bp.get("/invoices")
+@login_required
+@role_required("admin")
+def invoices_desk():
+    cfg = get_invoice_settings()
+    prefill_rid = request.args.get("rid", type=int)
+    prefill_status = request.args.get("status", "").strip()
+    with db_conn() as con:
+        inv_rows = [dict(r) for r in con.execute("SELECT * FROM invoices ORDER BY id DESC LIMIT 300").fetchall()]
+        reg_rows = con.execute(
+            """
+            SELECT r.id, r.name, r.email, r.phone, r.amount, r.payment_status, r.payment_method,
+                   r.ocr_reference, r.guest_count, r.partner_name, r.home_club,
+                   s.name AS slab_name, s.price AS slab_price
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY CASE r.payment_status WHEN 'Pending' THEN 0 ELSE 1 END, r.id DESC
+            """
+        ).fetchall()
+
+    for item in inv_rows:
+        item["created_at_ist"] = format_ist_display(item.get("created_at"))
+        item["emailed_at_ist"] = format_ist_display(item.get("emailed_at")) if item.get("emailed_at") else ""
+
+    participants: list[dict[str, Any]] = []
+    prefill: dict[str, Any] | None = None
+    for rr in reg_rows:
+        d = dict(rr)
+        is_couple = "couple" in str(d.get("slab_name") or "").lower() or int(d.get("guest_count") or 1) > 1
+        display_delegate = str(d.get("name") or "").strip()
+        if is_couple and (d.get("partner_name") or "").strip():
+            display_delegate = f"{display_delegate} & {str(d['partner_name']).strip()}"
+        eff_amt = d.get("amount") if d.get("amount") is not None else d.get("slab_price")
+        p_obj = {
+            "id": int(d["id"]),
+            "tag": f"UDAAN-{int(d['id']):04d}",
+            "name": display_delegate,
+            "email": d.get("email") or "",
+            "phone": d.get("phone") or "",
+            "slab_name": d.get("slab_name") or "",
+            "slab_key": "couple" if is_couple else "single",
+            "entry_count": 1,
+            "amount": int(eff_amt) if eff_amt is not None else (cfg["couple_price"] if is_couple else cfg["single_price"]),
+            "payment_status": "Paid" if d.get("payment_status") == "Paid" else "Pending",
+            "payment_method": d.get("payment_method") or "UPI",
+            "utr_ref": d.get("ocr_reference") or "",
+        }
+        participants.append(p_obj)
+        if prefill_rid and int(d["id"]) == prefill_rid:
+            prefill = dict(p_obj)
+            if prefill_status in {"Pending", "Paid"}:
+                prefill["payment_status"] = prefill_status
+
+    pending_invs = [x for x in inv_rows if str(x.get("invoice_status") or "Pending") != "Paid"]
+    paid_invs = [x for x in inv_rows if str(x.get("invoice_status") or "") == "Paid"]
+    stats = {
+        "total_count": len(inv_rows),
+        "pending_count": len(pending_invs),
+        "pending_amount": sum(int(x.get("total_amount") or 0) for x in pending_invs),
+        "paid_count": len(paid_invs),
+        "paid_amount": sum(int(x.get("total_amount") or 0) for x in paid_invs),
+        "emailed_count": sum(1 for x in inv_rows if (x.get("emailed_at") or "").strip()),
+    }
+    return render_template(
+        "invoices.html",
+        invoices=inv_rows,
+        participants=participants,
+        prefill=prefill,
+        cfg=cfg,
+        stats=stats,
+    )
+
+
+@bp.post("/invoices")
+@login_required
+@role_required("admin")
+def create_invoice():
+    body = request.get_json(silent=True) or {}
+    raw_name = str(request.form.get("delegate_name") or body.get("delegate_name") or "").strip()
+    delegate_name = " ".join(raw_name.split())[:140]
+    if not delegate_name:
+        return jsonify({"ok": False, "error": "Enter the delegate name first."}), 400
+
+    cfg = get_invoice_settings()
+    slab_key = str(request.form.get("slab_key") or body.get("slab_key") or "single").strip().lower()[:40]
+    slab_label = str(request.form.get("slab_label") or body.get("slab_label") or "").strip()[:80]
+    inv_status = str(request.form.get("invoice_status") or body.get("invoice_status") or "Pending").strip()
+    inv_status = "Paid" if inv_status == "Paid" else "Pending"
+
+    raw_entries = request.form.get("entry_count") or body.get("entry_count") or 1
+    try:
+        entry_count = max(1, min(20, int(raw_entries)))
+    except (TypeError, ValueError):
+        entry_count = 1
+
+    raw_unit = request.form.get("unit_price") or body.get("unit_price")
+    try:
+        unit_price = int(raw_unit) if raw_unit not in (None, "") else None
+    except (TypeError, ValueError):
+        unit_price = None
+
+    if slab_key == "couple":
+        slab_label = slab_label or cfg["couple_label"]
+        if unit_price is None or unit_price <= 0:
+            unit_price = int(cfg["couple_price"])
+    elif slab_key == "single":
+        slab_label = slab_label or cfg["single_label"]
+        if unit_price is None or unit_price <= 0:
+            unit_price = int(cfg["single_price"])
+    else:
+        slab_label = slab_label or "Custom Pass"
+        if unit_price is None or unit_price <= 0:
+            unit_price = int(cfg["single_price"])
+
+    raw_total = request.form.get("total_amount") or body.get("total_amount")
+    try:
+        total_amount = int(raw_total) if raw_total not in (None, "") and int(raw_total) > 0 else unit_price * entry_count
+    except (TypeError, ValueError):
+        total_amount = unit_price * entry_count
+
+    reg_id_raw = request.form.get("registration_id") or body.get("registration_id")
+    try:
+        registration_id = int(reg_id_raw) if reg_id_raw not in (None, "") and int(reg_id_raw) > 0 else None
+    except (TypeError, ValueError):
+        registration_id = None
+
+    email = str(request.form.get("email") or body.get("email") or "").strip()[:160]
+    phone = str(request.form.get("phone") or body.get("phone") or "").strip()[:40]
+    payment_method = str(request.form.get("payment_method") or body.get("payment_method") or "UPI").strip()[:60]
+    utr_ref = str(request.form.get("utr_ref") or body.get("utr_ref") or "").strip()[:60]
+    notes = str(request.form.get("notes") or body.get("notes") or "").strip()[:300]
+    created_at = now_ist_iso()
+
+    with db_conn() as con:
+        max_row = con.execute("SELECT COALESCE(MAX(id), 0) AS mx FROM invoices").fetchone()
+        invoice_no = generate_invoice_number(int(max_row["mx"] or 0) if max_row else 0)
+        if registration_id and (not email or not phone):
+            reg_row = con.execute("SELECT email, phone FROM registrations WHERE id = ?", (registration_id,)).fetchone()
+            if reg_row:
+                email = email or str(reg_row["email"] or "")
+                phone = phone or str(reg_row["phone"] or "")
+        con.execute(
+            """
+            INSERT INTO invoices (
+                invoice_no, registration_id, delegate_name, email, phone,
+                slab_key, slab_label, entry_count, unit_price, total_amount,
+                invoice_status, payment_method, utr_ref, notes, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                invoice_no,
+                registration_id,
+                delegate_name,
+                email,
+                phone,
+                slab_key,
+                slab_label,
+                entry_count,
+                unit_price,
+                total_amount,
+                inv_status,
+                payment_method,
+                utr_ref,
+                notes,
+                _actor_name(),
+                created_at,
+            ),
+        )
+        created_row = dict(con.execute("SELECT * FROM invoices WHERE invoice_no = ?", (invoice_no,)).fetchone())
+
+    created_row["created_at_ist"] = format_ist_display(created_row.get("created_at"))
+    record_audit(_actor_name(), f"Created {inv_status} invoice", f"{invoice_no} · {delegate_name}", f"₹{total_amount:,} ({slab_label})")
+    publish_event("invoice_created", f"Created invoice {invoice_no} for {delegate_name}", scope="admin")
+    return jsonify({"ok": True, "invoice": created_row, "message": f"Created invoice {invoice_no} ({inv_status})."})
+
+
+@bp.post("/invoices/settings")
+@login_required
+@role_required("admin")
+def save_invoice_settings():
+    try:
+        logo_file = request.files.get("invoice_logo")
+        qr_file = request.files.get("invoice_qr")
+        if logo_file and getattr(logo_file, "filename", ""):
+            saved_logo = save_upload(logo_file)
+            if saved_logo:
+                set_setting("invoice_logo_file", saved_logo)
+        if qr_file and getattr(qr_file, "filename", ""):
+            saved_qr = save_upload(qr_file)
+            if saved_qr:
+                set_setting("invoice_qr_file", saved_qr)
+
+        if request.form.get("reset_logo") == "1":
+            delete_setting("invoice_logo_file")
+        if request.form.get("reset_qr") == "1":
+            delete_setting("invoice_qr_file")
+
+        for form_key, setting_key, maxlen in (
+            ("upi_vpa", "invoice_upi_vpa", 120),
+            ("upi_payee", "invoice_upi_payee", 80),
+            ("single_label", "invoice_single_label", 80),
+            ("couple_label", "invoice_couple_label", 80),
+            ("organizer", "invoice_organizer", 100),
+            ("dates", "invoice_dates", 80),
+            ("venue", "invoice_venue", 160),
+        ):
+            if form_key in request.form:
+                val = request.form.get(form_key, "").strip()[:maxlen]
+                if val:
+                    set_setting(setting_key, val)
+
+        for price_key, setting_key in (
+            ("single_price", "invoice_single_price"),
+            ("couple_price", "invoice_couple_price"),
+        ):
+            raw_p = request.form.get(price_key, "").strip()
+            if raw_p.isdigit() and int(raw_p) > 0:
+                set_setting(setting_key, raw_p)
+
+        record_audit(_actor_name(), "Updated invoice branding/settings", "Invoice Desk", "Logo/QR/UPI defaults updated")
+        publish_event("invoice_settings_updated", "Updated Invoice Desk branding", scope="admin")
+        if _is_json_request():
+            return jsonify({"ok": True, "cfg": get_invoice_settings(), "message": "Invoice Desk settings saved."})
+        flash("Invoice Desk logo, QR, and pricing saved.", "success")
+    except Exception as exc:
+        if _is_json_request():
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        flash(str(exc), "error")
+    return redirect(url_for("main.invoices_desk"))
+
+
+@bp.get("/invoices/asset/<kind>")
+@login_required
+@role_required("admin")
+def invoice_asset(kind: str):
+    cfg = get_invoice_settings()
+    if kind == "logo":
+        fname = cfg.get("logo_file") or ""
+        if fname:
+            loaded = get_uploaded_file(fname)
+            if loaded:
+                resp = make_response(send_file(io.BytesIO(loaded[0]), mimetype=loaded[1]))
+                resp.headers["Cache-Control"] = "no-store"
+                return resp
+        resp = make_response(send_from_directory(STATIC_DIR, "udaan-logo.png"))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    if kind == "qr":
+        fname = cfg.get("qr_file") or ""
+        if fname:
+            loaded = get_uploaded_file(fname)
+            if loaded:
+                resp = make_response(send_file(io.BytesIO(loaded[0]), mimetype=loaded[1]))
+                resp.headers["Cache-Control"] = "no-store"
+                return resp
+        buf = render_invoice_static_qr_png(cfg["upi_vpa"], cfg["upi_payee"])
+        resp = make_response(send_file(buf, mimetype="image/png"))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    abort(404)
+
+
+@bp.post("/invoices/<int:iid>/status")
+@login_required
+@role_required("admin")
+def toggle_invoice_status(iid: int):
+    body = request.get_json(silent=True) or {}
+    req_status = str(request.form.get("status") or body.get("status") or "").strip()
+    utr_ref = str(request.form.get("utr_ref") or body.get("utr_ref") or "").strip()[:60]
+    with db_conn() as con:
+        row = con.execute("SELECT * FROM invoices WHERE id = ?", (iid,)).fetchone()
+        if not row:
+            return jsonify({"ok": False, "error": "Invoice not found."}), 404
+        next_status = req_status if req_status in {"Pending", "Paid"} else ("Pending" if row["invoice_status"] == "Paid" else "Paid")
+        next_utr = utr_ref or str(row["utr_ref"] or "")
+        con.execute("UPDATE invoices SET invoice_status = ?, utr_ref = ? WHERE id = ?", (next_status, next_utr, iid))
+    record_audit(_actor_name(), f"Marked invoice {next_status}", f"{row['invoice_no']} · {row['delegate_name']}", f"₹{int(row['total_amount'] or 0):,}")
+    publish_event("invoice_updated", f"Invoice {row['invoice_no']} marked {next_status}", scope="admin")
+    return jsonify({"ok": True, "id": iid, "invoice_status": next_status, "utr_ref": next_utr, "message": f"Invoice marked {next_status}."})
+
+
+@bp.post("/invoices/<int:iid>/email")
+@login_required
+@role_required("admin")
+def email_invoice(iid: int):
+    body = request.get_json(silent=True) or {}
+    to_email = str(request.form.get("email") or body.get("email") or "").strip()[:160]
+    pdf_b64 = body.get("pdf_base64") or request.form.get("pdf_base64") or ""
+    pdf_name = body.get("pdf_filename") or request.form.get("pdf_filename") or ""
+    try:
+        res = send_invoice_email(iid, to_email=to_email or None, pdf_base64=pdf_b64 or None, pdf_filename=pdf_name or None)
+        with db_conn() as con:
+            inv_row = con.execute("SELECT invoice_no, delegate_name, invoice_status FROM invoices WHERE id = ?", (iid,)).fetchone()
+        inv_tag = inv_row["invoice_no"] if inv_row else f"INV-{iid}"
+        inv_st = inv_row["invoice_status"] if inv_row else "Invoice"
+        record_audit(_actor_name(), f"Emailed {inv_st} invoice", f"{inv_tag} → {res['emailed_to']}", res["subject"])
+        publish_event("invoice_emailed", f"Emailed {inv_tag} to {res['emailed_to']}", scope="admin")
+        return jsonify({
+            "ok": True,
+            "emailed_at": res["emailed_at"],
+            "emailed_at_ist": format_ist_display(res["emailed_at"]),
+            "emailed_to": res["emailed_to"],
+            "message": f"Invoice sent to {res['emailed_to']}.",
+        })
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@bp.post("/invoices/<int:iid>/delete")
+@login_required
+@role_required("admin")
+def delete_invoice(iid: int):
+    with db_conn() as con:
+        row = con.execute("SELECT invoice_no, delegate_name FROM invoices WHERE id = ?", (iid,)).fetchone()
+        if row:
+            con.execute("DELETE FROM invoices WHERE id = ?", (iid,))
+    if row:
+        record_audit(_actor_name(), "Deleted invoice", f"{row['invoice_no']} · {row['delegate_name']}")
+        publish_event("invoice_deleted", f"Deleted invoice {row['invoice_no']}", scope="admin")
+    msg = f"Deleted invoice {row['invoice_no']}." if row else "Invoice already removed."
+    if _is_json_request():
+        return jsonify({"ok": True, "id": iid, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.invoices_desk"))
+
+
+@bp.post("/registrations/<int:rid>/email-invoice")
+@login_required
+@role_required("admin")
+def email_registration_invoice(rid: int):
+    """One-click Admin action: generate (or reuse latest matching) invoice for a participant & email it."""
+    cfg = get_invoice_settings()
+    with db_conn() as con:
+        reg = con.execute(
+            "SELECT r.*, s.name AS slab_name, s.price AS slab_price FROM registrations r JOIN slabs s ON s.id = r.slab_id WHERE r.id = ?",
+            (rid,),
+        ).fetchone()
+        if not reg:
+            return jsonify({"ok": False, "error": "Registration not found."}), 404
+        target_status = "Paid" if reg["payment_status"] == "Paid" else "Pending"
+        existing = con.execute(
+            "SELECT * FROM invoices WHERE registration_id = ? AND invoice_status = ? ORDER BY id DESC LIMIT 1",
+            (rid, target_status),
+        ).fetchone()
+        if existing:
+            iid = int(existing["id"])
+            inv_no = str(existing["invoice_no"])
+        else:
+            is_couple = "couple" in str(reg["slab_name"] or "").lower() or int(reg["guest_count"] or 1) > 1
+            delegate_name = str(reg["name"] or "Delegate").strip()
+            if is_couple and (reg["partner_name"] or "").strip():
+                delegate_name = f"{delegate_name} & {str(reg['partner_name']).strip()}"
+            eff_amt = reg["amount"] if reg["amount"] is not None else reg["slab_price"]
+            total_amt = int(eff_amt) if eff_amt is not None else (cfg["couple_price"] if is_couple else cfg["single_price"])
+            max_row = con.execute("SELECT COALESCE(MAX(id), 0) AS mx FROM invoices").fetchone()
+            inv_no = generate_invoice_number(int(max_row["mx"] or 0) if max_row else 0)
+            created_at = now_ist_iso()
+            con.execute(
+                """
+                INSERT INTO invoices (
+                    invoice_no, registration_id, delegate_name, email, phone,
+                    slab_key, slab_label, entry_count, unit_price, total_amount,
+                    invoice_status, payment_method, utr_ref, notes, created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    inv_no,
+                    rid,
+                    delegate_name,
+                    str(reg["email"] or "").strip(),
+                    str(reg["phone"] or "").strip(),
+                    "couple" if is_couple else "single",
+                    str(reg["slab_name"] or (cfg["couple_label"] if is_couple else cfg["single_label"])),
+                    total_amt,
+                    total_amt,
+                    target_status,
+                    str(reg["payment_method"] or "UPI"),
+                    str(reg["ocr_reference"] or ""),
+                    f"Auto-issued for UDAAN-{rid:04d}",
+                    _actor_name(),
+                    created_at,
+                ),
+            )
+            iid = int(con.execute("SELECT id FROM invoices WHERE invoice_no = ?", (inv_no,)).fetchone()["id"])
+
+    try:
+        res = send_invoice_email(iid)
+        record_audit(_actor_name(), f"Emailed {target_status} invoice", f"{inv_no} · {reg['name']}", f"Sent to {res['emailed_to']}")
+        publish_event("invoice_emailed", f"Emailed {target_status} invoice to {res['emailed_to']}", scope="admin")
+        msg = f"{target_status} invoice ({inv_no}) emailed to {res['emailed_to']}!"
+        if _is_json_request():
+            return jsonify({"ok": True, "invoice_no": inv_no, "emailed_to": res["emailed_to"], "message": msg})
+        flash(msg, "success")
+    except Exception as exc:
+        msg = f"Invoice {inv_no} created, but email failed: {exc}"
+        if _is_json_request():
+            return jsonify({"ok": False, "error": msg}), 400
+        flash(msg, "error")
+    return redirect(request.referrer or url_for("main.payments", selected=rid))
+
+
+@bp.get("/invoices/export.csv")
+@login_required
+@role_required("admin")
+def export_invoices_csv():
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM invoices ORDER BY id DESC").fetchall()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Invoice No", "Date (IST)", "Delegate", "Email", "Phone", "Slab", "Entries", "Total INR", "Status", "UTR Ref", "Emailed To", "Emailed At"])
+    for r in rows:
+        writer.writerow([
+            r["invoice_no"],
+            format_ist_display(r["created_at"]),
+            r["delegate_name"],
+            r["email"] or "",
+            r["phone"] or "",
+            r["slab_label"],
+            r["entry_count"],
+            r["total_amount"],
+            r["invoice_status"],
+            r["utr_ref"] or "",
+            r["emailed_to"] or "",
+            format_ist_display(r["emailed_at"]) if r["emailed_at"] else "",
+        ])
+    out = ("\ufeff" + buf.getvalue()).encode("utf-8")
+    return Response(
+        out,
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="UDAAN-invoices.csv"'},
     )
 
 

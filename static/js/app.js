@@ -1028,6 +1028,7 @@
       syncBulkSelection();
       restorePaymentPane();
       initApexDashboardCharts();
+      if (typeof window.__udaanInitInvoicesPage === "function") window.__udaanInitInvoicesPage();
       window.scrollTo({ top: scrollY });
     } catch {
       // Ignore transient network hiccup.
@@ -1588,6 +1589,7 @@
       applyFilters();
       syncBulkSelection();
       initApexDashboardCharts();
+      if (typeof window.__udaanInitInvoicesPage === "function") window.__udaanInitInvoicesPage();
       window.scrollTo({ top: 0, behavior: "auto" });
     } catch (err) {
       if (err && err.name === "AbortError") return;

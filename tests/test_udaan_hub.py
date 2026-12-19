@@ -129,6 +129,7 @@ class UdaanHubTestCase(unittest.TestCase):
             "/announcements",
             "/google-sync",
             "/account",
+            "/invoices",
         ]
         for path in pages:
             res = self.client.get(path)
@@ -2214,6 +2215,123 @@ class UdaanHubTestCase(unittest.TestCase):
             data={"_csrf": self._get_csrf(fin_pay), "rids": [str(real_id)]},
         )
         self.assertEqual(fin_bulk_res.status_code, 403)
+
+    def test_admin_only_invoice_desk_pending_paid_email_and_delete(self) -> None:
+        csrf = self._login()
+        with db_mod.db_conn() as con:
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, payment_method, ocr_reference, qr_token, created_at)
+                VALUES
+                    ('Paid Delegate', 'paid@example.com', '9829011122', 2, 6555, 'Paid', 'UPI', '671009445980', 'tok-inv-1', '2026-12-19T09:00:00'),
+                    ('Pending Delegate', 'pending@example.com', '9829033344', 4, 14555, 'Pending', 'UPI', NULL, 'tok-inv-2', '2026-12-19T09:05:00')
+                """
+            )
+            paid_rid = int(con.execute("SELECT id FROM registrations WHERE email = 'paid@example.com'").fetchone()["id"])
+        db_mod.set_setting("google_source_slab_1_url", "https://script.google.com/macros/s/test/exec")
+        db_mod.set_setting("google_source_slab_1_token", "tok-secret-1")
+
+        desk_html = self.client.get(f"/invoices?rid={paid_rid}").get_data(as_text=True)
+        self.assertIn("Invoice Desk", desk_html)
+        self.assertIn("Paid Delegate", desk_html)
+        self.assertIn("Pending Bill", desk_html)
+        self.assertIn("Paid Receipt", desk_html)
+
+        # Asset endpoints serve logo and fallback static UPI QR cleanly
+        logo_res = self.client.get("/invoices/asset/logo")
+        self.assertEqual(logo_res.status_code, 200)
+        logo_res.close()
+        qr_res = self.client.get("/invoices/asset/qr")
+        self.assertEqual(qr_res.status_code, 200)
+        qr_res.close()
+
+        # 1. Create standalone Couple Pending Bill
+        pend_res = self.client.post(
+            "/invoices",
+            json={
+                "delegate_name": "Karan & Riya",
+                "email": "karan@example.com",
+                "phone": "9876543210",
+                "invoice_status": "Pending",
+                "slab_key": "couple",
+                "slab_label": "Do Dil, Ek Bill",
+                "entry_count": 2,
+                "unit_price": 14555,
+            },
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(pend_res.status_code, 200)
+        pend_inv = pend_res.get_json()["invoice"]
+        self.assertEqual(pend_inv["total_amount"], 29110)
+        self.assertEqual(pend_inv["invoice_status"], "Pending")
+        self.assertTrue(pend_inv["invoice_no"].startswith("UH5-"))
+
+        # 2. Create Paid Invoice & email it (including PDF attachment payload)
+        with patch("requests.post") as mock_post:
+            mock_post.return_value.ok = True
+            mock_post.return_value.json.return_value = {"ok": True, "message": "Sent"}
+
+            mail_reg = self.client.post(
+                f"/registrations/{paid_rid}/email-invoice",
+                headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+            )
+            self.assertEqual(mail_reg.status_code, 200)
+            mail_data = mail_reg.get_json()
+            self.assertTrue(mail_data["ok"])
+            self.assertEqual(mail_data["emailed_to"], "paid@example.com")
+            sent_payload = mock_post.call_args.kwargs["json"]
+            self.assertEqual(sent_payload["to"], "paid@example.com")
+            self.assertIn("Paid Invoice", sent_payload["subject"])
+            self.assertIn("671009445980", sent_payload["htmlBody"])
+
+            # Direct email with PDF attachment from Invoice Desk
+            mail_direct = self.client.post(
+                f"/invoices/{pend_inv['id']}/email",
+                json={"email": "karan@example.com", "pdf_base64": "JVBERi0xLjQK", "pdf_filename": "Karan_Riya-Udaan.pdf"},
+                headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+            )
+            self.assertEqual(mail_direct.status_code, 200)
+            self.assertEqual(mock_post.call_args.kwargs["json"]["attachmentName"], "Karan_Riya-Udaan.pdf")
+
+        # 3. Toggle Pending -> Paid and export CSV
+        tog = self.client.post(
+            f"/invoices/{pend_inv['id']}/status",
+            json={"status": "Paid", "utr_ref": "UTR998877"},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(tog.status_code, 200)
+        self.assertEqual(tog.get_json()["invoice_status"], "Paid")
+
+        csv_res = self.client.get("/invoices/export.csv")
+        self.assertEqual(csv_res.status_code, 200)
+        self.assertIn("Karan & Riya", csv_res.get_data(as_text=True))
+
+        # 4. Admin Delete removes invoice cleanly
+        del_res = self.client.post(
+            f"/invoices/{pend_inv['id']}/delete",
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(del_res.status_code, 200)
+        with db_mod.db_conn() as con:
+            left = con.execute("SELECT id FROM invoices WHERE id = ?", (pend_inv["id"],)).fetchone()
+        self.assertIsNone(left)
+
+        # 5. Strict Admin-Only check: Finance and Viewer must get 403 and see zero Invoice links/buttons
+        self.client.post(
+            "/account",
+            data={"_csrf": csrf, "form_kind": "team_bulk_create", "roster_text": "fin_inv,Finance@123,finance\nview_inv,Viewer@123,viewer"},
+        )
+        for uname, pw in (("fin_inv", "Finance@123"), ("view_inv", "Viewer@123")):
+            cli = self.app.test_client()
+            l_csrf = self._get_csrf(cli.get("/login").get_data(as_text=True))
+            home_res = cli.post("/login", data={"_csrf": l_csrf, "username": uname, "password": pw}, follow_redirects=True)
+            home_html = home_res.get_data(as_text=True)
+            u_csrf = self._get_csrf(home_html)
+            self.assertNotIn('href="/invoices"', home_html)
+            self.assertEqual(cli.get("/invoices").status_code, 403)
+            self.assertEqual(cli.post("/invoices", data={"_csrf": u_csrf, "delegate_name": "Test"}).status_code, 403)
+            self.assertEqual(cli.post(f"/registrations/{paid_rid}/email-invoice", data={"_csrf": u_csrf}).status_code, 403)
+            self.assertEqual(cli.post("/invoices/1/delete", data={"_csrf": u_csrf}).status_code, 403)
 
 
 if __name__ == "__main__":

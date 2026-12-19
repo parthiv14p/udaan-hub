@@ -123,6 +123,15 @@ function doPost(e) {
     if (body.htmlBody) {
       mailOpts.htmlBody = String(body.htmlBody);
     }
+    if (body.attachmentBase64 && body.attachmentName) {
+      mailOpts.attachments = [
+        Utilities.newBlob(
+          Utilities.base64Decode(String(body.attachmentBase64)),
+          "application/pdf",
+          String(body.attachmentName)
+        )
+      ];
+    }
     MailApp.sendEmail(mailOpts);
     return json_({ok: true, message: "Confirmation email sent"});
   } catch (err) {

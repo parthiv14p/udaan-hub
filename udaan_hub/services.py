@@ -29,11 +29,13 @@ from .config import ALLOWED_EXTENSIONS, ROOT, SLAB_SOURCES, STATIC_DIR, UPLOAD_D
 from .db import (
     DEFAULT_SLAB_EMAILS,
     db_conn,
+    format_ist_display,
     get_setting,
     init_db,
     init_sqlite_schema,
     invalidate_settings_cache,
     is_postgres,
+    now_ist_iso,
     record_audit,
     set_setting,
 )
@@ -1651,6 +1653,15 @@ _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
         ],
     ),
     ("audit_logs", ["id", "actor", "action", "target", "details", "created_at"]),
+    (
+        "invoices",
+        [
+            "id", "invoice_no", "registration_id", "delegate_name", "email", "phone",
+            "slab_key", "slab_label", "entry_count", "unit_price", "total_amount",
+            "invoice_status", "payment_method", "utr_ref", "notes", "emailed_at",
+            "emailed_to", "created_by", "created_at",
+        ],
+    ),
     ("deleted_sources", ["key"]),
     ("app_settings", ["key", "value"]),
 ]
@@ -1781,7 +1792,7 @@ def restore_backup_zip_file(zip_file: Any) -> None:
                                 (fr["filename"], fr["content_type"], bytes(fr["data"]), fr["created_at"]),
                             )
 
-                    for seq_table in ("users", "user_devices", "slabs", "registrations", "announcements", "expenses", "sponsorships", "audit_logs"):
+                    for seq_table in ("users", "user_devices", "slabs", "registrations", "announcements", "expenses", "sponsorships", "audit_logs", "invoices"):
                         dst.execute(
                             f"SELECT setval(pg_get_serial_sequence('{seq_table}', 'id'), "
                             f"COALESCE((SELECT MAX(id) FROM {seq_table}), 1), "
@@ -2093,3 +2104,332 @@ def save_avatar_upload(file: Any) -> str | None:
         raise
     except Exception as exc:
         raise ValueError("Could not read image file for profile photo.") from exc
+
+
+def get_invoice_settings() -> dict[str, Any]:
+    """Return UDAAN Invoice Desk configuration with synced Hub defaults."""
+    single_price = 6555
+    couple_price = 14555
+    slab_catalog: list[dict[str, Any]] = []
+    try:
+        with db_conn() as con:
+            rows = con.execute("SELECT id, name, price, is_open FROM slabs ORDER BY id").fetchall()
+        for r in rows:
+            p = int(r["price"]) if r["price"] is not None else None
+            slab_catalog.append({"id": int(r["id"]), "name": str(r["name"]), "price": p, "is_open": int(r["is_open"] or 0)})
+            low = str(r["name"] or "").lower()
+            if "couple" in low and p:
+                couple_price = p
+            elif p and ("slab 1" in low or "early" in low):
+                single_price = p
+    except Exception:
+        pass
+
+    def _int_setting(key: str, fallback: int) -> int:
+        raw = get_setting(key, "").strip()
+        return int(raw) if raw.isdigit() and int(raw) > 0 else fallback
+
+    hub_vpa = get_setting("upi_vpa", "").strip()
+    hub_payee = get_setting("upi_payee_name", "").strip()
+    return {
+        "single_label": get_setting("invoice_single_label", "").strip() or "Not Early Slab",
+        "single_price": _int_setting("invoice_single_price", single_price),
+        "couple_label": get_setting("invoice_couple_label", "").strip() or "Do Dil, Ek Bill",
+        "couple_price": _int_setting("invoice_couple_price", couple_price),
+        "upi_vpa": get_setting("invoice_upi_vpa", "").strip() or hub_vpa or "paytm.s2ueqzc@pty",
+        "upi_payee": get_setting("invoice_upi_payee", "").strip() or hub_payee or "Paytm",
+        "organizer": get_setting("invoice_organizer", "").strip() or "Rotaract Club of Patan",
+        "dates": get_setting("invoice_dates", "").strip() or "8–10 January 2027",
+        "venue": get_setting("invoice_venue", "").strip() or "SKK The Fern Jaisal, Jaisalmer, Rajasthan, India",
+        "logo_file": get_setting("invoice_logo_file", "").strip(),
+        "qr_file": get_setting("invoice_qr_file", "").strip(),
+        "slab_catalog": slab_catalog,
+    }
+
+
+def generate_invoice_number(existing_count: int = 0) -> str:
+    """Create unique boarding-pass invoice number UH5-YYMMDD-NNN-XXXX."""
+    dt = datetime.fromisoformat(now_ist_iso())
+    ymd = dt.strftime("%y%m%d")
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    rnd = "".join(alphabet[b % len(alphabet)] for b in os.urandom(4))
+    return f"UH5-{ymd}-{existing_count + 1:03d}-{rnd}"
+
+
+def render_invoice_static_qr_png(upi_vpa: str, payee_name: str, amount: int | None = None, note: str = "UDAAN: HIGH FIVE") -> io.BytesIO:
+    """Generate clean UPI QR PNG when no static image has been uploaded yet."""
+    import qrcode
+    from urllib.parse import quote
+
+    parts = [f"pa={quote(upi_vpa or 'paytm.s2ueqzc@pty')}", f"pn={quote(payee_name or 'Paytm')}", "cu=INR", f"tn={quote(note)}"]
+    if amount and int(amount) > 0:
+        parts.insert(2, f"am={int(amount)}")
+    qr = qrcode.QRCode(box_size=10, border=2)
+    qr.add_data("upi://pay?" + "&".join(parts))
+    qr.make(fit=True)
+    im = qr.make_image(fill_color="#15183b", back_color="#ffffff").convert("RGB")
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    buf.seek(0)
+    return buf
+
+
+def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: Any = None) -> dict[str, str]:
+    """Build golden-hour Jaisalmer boarding-pass HTML & plain-text email for Pending or Paid invoices."""
+    cfg = settings or get_invoice_settings()
+    inv_d = dict(inv)
+    reg_d = dict(reg) if reg else {}
+
+    inv_no = str(inv_d.get("invoice_no") or "UH5-INVOICE").strip()
+    name = str(inv_d.get("delegate_name") or "Delegate").strip()
+    slab_label = str(inv_d.get("slab_label") or "Not Early Slab").strip()
+    slab_key = str(inv_d.get("slab_key") or "single").strip().lower()
+    entries = max(1, int(inv_d.get("entry_count") or 1))
+    total_amt = int(inv_d.get("total_amount") or 0)
+    amt_str = f"₹{total_amt:,}"
+    is_paid = str(inv_d.get("invoice_status") or "Pending").strip().lower() == "paid"
+    utr = str(inv_d.get("utr_ref") or reg_d.get("ocr_reference") or "").strip()
+    pay_mode = str(inv_d.get("payment_method") or reg_d.get("payment_method") or "UPI").strip()
+    reg_id = inv_d.get("registration_id")
+    pass_id = f"UDAAN-{int(reg_id):04d}" if reg_id else inv_no
+    created_disp = format_ist_display(inv_d.get("created_at") or now_ist_iso())
+    entries_label = (
+        f"{entries} {'couples' if entries > 1 else 'couple'}"
+        if "couple" in slab_key or "do dil" in slab_label.lower()
+        else f"{entries} {'delegates' if entries > 1 else 'delegate'}"
+    )
+    organizer = cfg["organizer"]
+    dates = cfg["dates"]
+    venue = cfg["venue"]
+    upi_vpa = cfg["upi_vpa"]
+    upi_payee = cfg["upi_payee"]
+
+    if is_paid:
+        subject = f"UDAAN : HIGH FIVE | Paid Invoice & Receipt ({inv_no})"
+        badge_txt = "PAYMENT VERIFIED · PAID"
+        stamp_bg, stamp_fg, stamp_border = "#ecfdf5", "#047857", "#10b981"
+        amt_caption = "Amount Paid"
+        intro_line = (
+            f"Thank you! Your payment of {amt_str} for UDAAN : HIGH FIVE ({slab_label}) "
+            f"has been verified and recorded under invoice {inv_no}."
+        )
+        foot_note = (
+            f"Official Paid Invoice · Pass / Ref: {pass_id}"
+            + (f" · UTR: {utr}" if utr else "")
+            + f" · Verified via {pay_mode}"
+        )
+    else:
+        subject = f"UDAAN : HIGH FIVE | Payment Pending Invoice ({inv_no})"
+        badge_txt = "PAYMENT PENDING"
+        stamp_bg, stamp_fg, stamp_border = "#fef2f2", "#9f1239", "#e11d48"
+        amt_caption = "Amount Payable"
+        intro_line = (
+            f"Here is your delegate payment invoice ({inv_no}) for UDAAN : HIGH FIVE ({slab_label}). "
+            f"Please transfer the exact amount {amt_str} via UPI to {upi_vpa} ({upi_payee}) "
+            "and share your payment screenshot with the organising team."
+        )
+        foot_note = f"UPI ID: {upi_vpa} · Payee: {upi_payee} · Exact Amount: {amt_str}"
+
+    text_body = (
+        f"Dear {name},\n\n"
+        f"{intro_line}\n\n"
+        f"Invoice No.: {inv_no}\n"
+        f"Date: {created_disp}\n"
+        f"Event: UDAAN : HIGH FIVE ({dates})\n"
+        f"Venue: {venue}\n"
+        f"Slab: {slab_label} ({entries_label})\n"
+        f"{amt_caption}: {amt_str}\n"
+        f"Status: {badge_txt}\n"
+        + (f"UTR / Reference: {utr}\n" if utr else "")
+        + f"Reference ID: {pass_id}\n\n"
+        f"Organizer: {organizer}\n"
+    )
+
+    e_name = html.escape(name)
+    e_inv = html.escape(inv_no)
+    e_slab = html.escape(slab_label)
+    e_entries = html.escape(entries_label)
+    e_amt = html.escape(amt_str)
+    e_org = html.escape(organizer)
+    e_dates = html.escape(dates)
+    e_venue = html.escape(venue)
+    e_created = html.escape(created_disp)
+    e_pass = html.escape(pass_id)
+    e_vpa = html.escape(upi_vpa)
+    e_payee = html.escape(upi_payee)
+    e_utr = html.escape(utr)
+    e_mode = html.escape(pay_mode)
+
+    extra_block = (
+        f"""
+        <tr>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;color:#6c5a63;font-size:13px">Payment Mode</td>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;text-align:right;color:#15183b;font-weight:700;font-size:13px">{e_mode}</td>
+        </tr>
+        """
+        + (
+            f"""
+        <tr>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;color:#6c5a63;font-size:13px">UTR / Reference</td>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;text-align:right;color:#047857;font-family:monospace;font-weight:700;font-size:13px">{e_utr}</td>
+        </tr>
+        """
+            if utr
+            else ""
+        )
+        if is_paid
+        else f"""
+        <tr>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;color:#6c5a63;font-size:13px">UPI ID</td>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;text-align:right;color:#15183b;font-family:monospace;font-weight:700;font-size:13px">{e_vpa}</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;color:#6c5a63;font-size:13px">Payee Name</td>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;text-align:right;color:#15183b;font-weight:700;font-size:13px">{e_payee}</td>
+        </tr>
+        """
+    )
+
+    html_body = f"""<!doctype html>
+<html>
+<body style="margin:0;padding:24px;background:#efe3c8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1e1522">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#15183b;border-radius:18px;overflow:hidden;box-shadow:0 16px 40px rgba(21,24,59,.28)">
+    <tr>
+      <td style="padding:26px 28px;background:linear-gradient(180deg,#15183b 0%,#3b2457 52%,#c2573a 92%,#f2b84b 100%);color:#fbefd3">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+          <tr>
+            <td>
+              <div style="font-size:11px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#f2b84b">UDAAN : HIGH FIVE · {e_org}</div>
+              <h1 style="margin:6px 0 0;font-size:26px;font-weight:800;color:#ffffff">PATAN ✈ JAISALMER</h1>
+              <div style="margin-top:4px;font-size:12.5px;color:#fbefd3">{e_dates} · {e_venue}</div>
+            </td>
+            <td style="text-align:right;vertical-align:top">
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#f2b84b">INVOICE NO.</div>
+              <div style="font-family:monospace;font-size:14px;font-weight:800;color:#ffffff">{e_inv}</div>
+              <div style="margin-top:4px;font-size:11px;color:#d8cdea">{e_created}</div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:20px 22px">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fff8ea;border-radius:14px;padding:22px 24px">
+          <tr>
+            <td style="padding-bottom:14px">
+              <span style="display:inline-block;padding:5px 14px;border-radius:999px;background:{stamp_bg};color:{stamp_fg};border:1.5px solid {stamp_border};font-size:11.5px;font-weight:800;letter-spacing:0.06em">{badge_txt}</span>
+              <div style="margin-top:12px;font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#a0742f">DELEGATE</div>
+              <h2 style="margin:3px 0 0;font-size:24px;font-weight:800;color:#15183b">{e_name}</h2>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:14px 16px;background:#15183b;border-radius:10px;color:#fbefd3">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td>
+                    <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#f2b84b">SLAB</div>
+                    <div style="font-size:15px;font-weight:700;color:#ffffff">{e_slab}</div>
+                  </td>
+                  <td style="text-align:center">
+                    <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#f2b84b">ENTRIES</div>
+                    <div style="font-size:15px;font-weight:700;color:#ffffff">{e_entries}</div>
+                  </td>
+                  <td style="text-align:right">
+                    <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#f2b84b">{amt_caption.upper()}</div>
+                    <div style="font-size:20px;font-weight:800;color:#f2b84b">{e_amt}</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-top:16px">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td style="padding:10px 0;color:#6c5a63;font-size:13px">Reference ID</td>
+                  <td style="padding:10px 0;text-align:right;color:#15183b;font-family:monospace;font-weight:700;font-size:13px">{e_pass}</td>
+                </tr>
+                {extra_block}
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding-top:14px">
+              <div style="padding:12px 14px;border-radius:10px;background:#f7ecd2;border-left:4px solid #7a1631;font-size:12.5px;line-height:1.55;color:#1e1522">
+                {html.escape(foot_note)}
+              </div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+    return {"subject": subject, "textBody": text_body, "htmlBody": html_body}
+
+
+def send_invoice_email(
+    invoice_id: int,
+    to_email: str | None = None,
+    pdf_base64: str | None = None,
+    pdf_filename: str | None = None,
+) -> dict[str, Any]:
+    """Send Paid or Pending invoice email via configured Google Apps Script bridge."""
+    with db_conn() as con:
+        inv = con.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+        if not inv:
+            raise ValueError("Invoice not found.")
+        reg = (
+            con.execute("SELECT * FROM registrations WHERE id = ?", (inv["registration_id"],)).fetchone()
+            if inv["registration_id"]
+            else None
+        )
+
+    target_email = (to_email or inv["email"] or (reg["email"] if reg else "") or "").strip()
+    if not target_email or "@" not in target_email:
+        raise ValueError("Delegate email address is missing or invalid.")
+
+    available = configured_sources()
+    if available:
+        _, _, script_url, token = available[0]
+    else:
+        script_url = get_setting("google_script_url").strip()
+        token = get_setting("google_script_token").strip()
+    if not script_url or not token:
+        raise ValueError("Connect at least one Google Apps Script Web App in Google Sync before mailing invoices.")
+
+    cfg = get_invoice_settings()
+    mail_parts = build_invoice_email(inv, settings=cfg, reg=reg)
+    payload_body: dict[str, Any] = {
+        "token": token,
+        "action": "send_confirmation",
+        "to": target_email,
+        "participantName": inv["delegate_name"],
+        "slab": inv["slab_label"],
+        "amount": inv["total_amount"],
+        "registrationId": inv["registration_id"] or inv["invoice_no"],
+        "subject": mail_parts["subject"],
+        "textBody": mail_parts["textBody"],
+        "htmlBody": mail_parts["htmlBody"],
+    }
+    if pdf_base64:
+        clean_b64 = str(pdf_base64).split(",", 1)[-1].strip()
+        if len(clean_b64) <= 6_500_000:
+            payload_body["attachmentBase64"] = clean_b64
+            payload_body["attachmentName"] = secure_filename(pdf_filename or f"{inv['invoice_no']}-Udaan.pdf") or f"{inv['invoice_no']}.pdf"
+
+    response = requests.post(script_url, json=payload_body, timeout=35)
+    response.raise_for_status()
+    res_json = response.json()
+    if not res_json.get("ok"):
+        raise ValueError(res_json.get("error", "Email service returned an error."))
+
+    sent_at = now_ist_iso()
+    with db_conn() as con:
+        con.execute(
+            "UPDATE invoices SET emailed_at = ?, emailed_to = ?, email = CASE WHEN COALESCE(email, '') = '' THEN ? ELSE email END WHERE id = ?",
+            (sent_at, target_email, target_email, invoice_id),
+        )
+    return {"emailed_at": sent_at, "emailed_to": target_email, "subject": mail_parts["subject"]}

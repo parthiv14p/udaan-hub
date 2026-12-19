@@ -1,0 +1,307 @@
+{% extends "base.html" %}
+{% block title %}Invoice Desk — UDAAN HUB{% endblock %}
+{% block heading %}Invoice Desk{% endblock %}
+{% block subheading %}Create Pending UPI Bills or Paid Receipt Invoices in Jaisalmer Boarding-Pass A4 design, email delegates &amp; share on WhatsApp (Admin Only){% endblock %}
+{% block header_actions %}
+  <div class="actions-row">
+    <a class="btn small" href="{{ url_for('main.export_invoices_csv') }}">Export Invoices CSV</a>
+    <a class="btn small ghost" href="{{ url_for('main.payments') }}">Payment Review</a>
+  </div>
+{% endblock %}
+{% block content %}
+<div id="invoice-desk-root"
+     data-single-label="{{ cfg.single_label }}"
+     data-single-price="{{ cfg.single_price }}"
+     data-couple-label="{{ cfg.couple_label }}"
+     data-couple-price="{{ cfg.couple_price }}"
+     data-upi-vpa="{{ cfg.upi_vpa }}"
+     data-upi-payee="{{ cfg.upi_payee }}"
+     data-organizer="{{ cfg.organizer }}"
+     data-dates="{{ cfg.dates }}"
+     data-venue="{{ cfg.venue }}"
+     data-logo-url="{{ url_for('main.invoice_asset', kind='logo') }}"
+     data-qr-url="{{ url_for('main.invoice_asset', kind='qr') }}">
+
+  <script type="application/json" id="inv-participants-json">{{ participants|tojson }}</script>
+  <script type="application/json" id="inv-history-json">{{ invoices|tojson }}</script>
+
+  <section class="inv-kpi-grid">
+    <article class="kpi-card">
+      <div class="kpi-head">
+        <span class="kpi-label">Total Invoices</span>
+        <span class="kpi-icon indigo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        </span>
+      </div>
+      <div class="kpi-value tnum" id="inv-kpi-total">{{ stats.total_count }}</div>
+      <div class="kpi-delta">Synced across Desktop &amp; iOS</div>
+    </article>
+
+    <article class="kpi-card">
+      <div class="kpi-head">
+        <span class="kpi-label">Pending Bills</span>
+        <span class="kpi-icon amber">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        </span>
+      </div>
+      <div class="kpi-value tnum" id="inv-kpi-pending">{{ stats.pending_amount|inr }}</div>
+      <div class="kpi-delta" id="inv-kpi-pending-cnt">{{ stats.pending_count }} pending bill(s)</div>
+    </article>
+
+    <article class="kpi-card">
+      <div class="kpi-head">
+        <span class="kpi-label">Paid Invoices</span>
+        <span class="kpi-icon green">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+        </span>
+      </div>
+      <div class="kpi-value tnum" id="inv-kpi-paid">{{ stats.paid_amount|inr }}</div>
+      <div class="kpi-delta" id="inv-kpi-paid-cnt">{{ stats.paid_count }} verified receipt(s)</div>
+    </article>
+
+    <article class="kpi-card">
+      <div class="kpi-head">
+        <span class="kpi-label">Emailed to Delegates</span>
+        <span class="kpi-icon pink">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+        </span>
+      </div>
+      <div class="kpi-value tnum" id="inv-kpi-emailed">{{ stats.emailed_count }}</div>
+      <div class="kpi-delta">Delivered via Apps Script Mail</div>
+    </article>
+  </section>
+
+  <div class="inv-desk-grid">
+    <!-- Left Column: Generator + Branding Assets -->
+    <div style="display:grid;gap:16px">
+      <section class="card" style="padding:18px">
+        <div class="inv-hero-banner">
+          <div class="inv-hero-fort" id="inv-hero-fort"></div>
+          <h2>UDAAN: HIGH FIVE</h2>
+          <p>Delegate Invoice Desk · {{ cfg.organizer }}<br>{{ cfg.dates }} · SKK The Fern Jaisal, Jaisalmer</p>
+        </div>
+
+        <form id="inv-create-form" style="display:grid;gap:12px">
+          <input type="hidden" id="inv-reg-id" value="{{ prefill.id if prefill else '' }}">
+
+          <div class="field">
+            <label for="inv-participant-pick">Load from Hub Registration (Optional)</label>
+            <select id="inv-participant-pick">
+              <option value="">— Custom / New Manual Invoice —</option>
+              {% for p in participants %}
+                <option value="{{ p.id }}" {% if prefill and prefill.id == p.id %}selected{% endif %}>
+                  {{ p.tag }} · {{ p.name }} ({{ p.slab_name }} · {{ p.payment_status }} · {{ p.amount|inr }})
+                </option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="field">
+            <label>Invoice Bill Mode</label>
+            <div class="inv-seg two" role="radiogroup" aria-label="Invoice status">
+              <button type="button" class="inv-seg-btn pending" data-inv-status="Pending" aria-checked="{{ 'false' if prefill and prefill.payment_status == 'Paid' else 'true' }}">
+                <b>Pending Bill</b>
+                <small>UPI QR + Payment Pending</small>
+              </button>
+              <button type="button" class="inv-seg-btn paid" data-inv-status="Paid" aria-checked="{{ 'true' if prefill and prefill.payment_status == 'Paid' else 'false' }}">
+                <b>Paid Receipt</b>
+                <small>Verified Stamp · Mail Ready</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Registration Slab</label>
+            <div class="inv-seg" role="radiogroup" aria-label="Registration slab">
+              <button type="button" class="inv-seg-btn" data-inv-slab="single" aria-checked="{{ 'false' if prefill and prefill.slab_key == 'couple' else 'true' }}">
+                <b>Single</b>
+                <small>{{ cfg.single_price|inr }}/-</small>
+              </button>
+              <button type="button" class="inv-seg-btn" data-inv-slab="couple" aria-checked="{{ 'true' if prefill and prefill.slab_key == 'couple' else 'false' }}">
+                <b>Couple</b>
+                <small>{{ cfg.couple_price|inr }}/-</small>
+              </button>
+              <button type="button" class="inv-seg-btn" data-inv-slab="custom" aria-checked="false">
+                <b>Custom</b>
+                <small>Any slab / ₹</small>
+              </button>
+            </div>
+          </div>
+
+          <div id="inv-custom-slab-wrap" class="form-grid" hidden>
+            <div class="field">
+              <label for="inv-custom-slab-name">Custom Slab Label</label>
+              <input id="inv-custom-slab-name" type="text" value="{{ prefill.slab_name if prefill else '' }}" placeholder="e.g. OG Gang">
+            </div>
+            <div class="field">
+              <label for="inv-custom-unit-price">Unit Price (INR)</label>
+              <input id="inv-custom-unit-price" type="number" min="1" value="{{ prefill.amount if prefill else cfg.single_price }}">
+            </div>
+          </div>
+
+          <div id="inv-entries-wrap" class="field" hidden>
+            <label for="inv-entry-count" id="inv-entries-label">Number of couples</label>
+            <div class="inv-stepper">
+              <button type="button" id="inv-cnt-dec" aria-label="Decrease entries">−</button>
+              <input id="inv-entry-count" type="number" min="1" max="20" value="1">
+              <button type="button" id="inv-cnt-inc" aria-label="Increase entries">+</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="inv-delegate-name" id="inv-name-label">{{ 'Delegate names (couple)' if prefill and prefill.slab_key == 'couple' else 'Delegate name' }}</label>
+            <input id="inv-delegate-name" type="text" required value="{{ prefill.name if prefill else '' }}" placeholder="Parthiv Patel">
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="inv-delegate-email">Delegate Email (For Mail Invoice)</label>
+              <input id="inv-delegate-email" type="email" value="{{ prefill.email if prefill else '' }}" placeholder="delegate@email.com">
+            </div>
+            <div class="field">
+              <label for="inv-delegate-phone">WhatsApp Phone (Optional)</label>
+              <input id="inv-delegate-phone" type="text" value="{{ prefill.phone if prefill else '' }}" placeholder="9876543210">
+            </div>
+          </div>
+
+          <div id="inv-paid-fields" class="form-grid" {% if not prefill or prefill.payment_status != 'Paid' %}hidden{% endif %}>
+            <div class="field">
+              <label for="inv-utr-ref">UTR / Transaction Reference</label>
+              <input id="inv-utr-ref" type="text" value="{{ prefill.utr_ref if prefill else '' }}" placeholder="e.g. 671009445980">
+            </div>
+            <div class="field">
+              <label for="inv-pay-mode">Payment Mode</label>
+              <input id="inv-pay-mode" type="text" value="{{ prefill.payment_method if prefill else 'UPI' }}" placeholder="UPI / Bank Transfer">
+            </div>
+          </div>
+
+          <div class="inv-ticket-sum">
+            <div>
+              <strong id="inv-sum-slab">{{ cfg.single_label }}</strong>
+              <small id="inv-sum-sub">{{ cfg.single_price|inr }}/- per delegate</small>
+            </div>
+            <div class="inv-ticket-tot tnum" id="inv-sum-total">{{ cfg.single_price|inr }}</div>
+          </div>
+
+          <div class="actions-row" style="margin-top:4px">
+            <button type="submit" id="inv-btn-generate" class="btn primary" style="flex:1">GENERATE INVOICE</button>
+            <button type="button" id="inv-btn-gen-mail" class="btn success">Generate &amp; Mail</button>
+          </div>
+        </form>
+      </section>
+
+      <details class="card" style="padding:16px">
+        <summary class="unclaimed-summary">
+          <span>Official Logo, Static UPI QR &amp; Pricing Defaults</span>
+          <span class="sub-text" style="margin:0">{{ 'Custom QR active' if cfg.qr_file else 'Auto UPI QR' }} · {{ cfg.upi_vpa }}</span>
+        </summary>
+        <form method="post" action="{{ url_for('main.save_invoice_settings') }}" enctype="multipart/form-data" style="display:grid;gap:12px;margin-top:14px">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <div class="inv-asset-row">
+            <img src="{{ url_for('main.invoice_asset', kind='logo') }}" alt="Invoice logo">
+            <div class="field" style="flex:1">
+              <label for="inv-cfg-logo">UDAAN Logo (saved in DB)</label>
+              <input id="inv-cfg-logo" type="file" name="invoice_logo" accept=".png,.jpg,.jpeg,.webp">
+            </div>
+          </div>
+          <div class="inv-asset-row">
+            <img src="{{ url_for('main.invoice_asset', kind='qr') }}" alt="Invoice UPI QR">
+            <div class="field" style="flex:1">
+              <label for="inv-cfg-qr">Static Paytm / UPI QR Code (placed unmodified in PDF)</label>
+              <input id="inv-cfg-qr" type="file" name="invoice_qr" accept=".png,.jpg,.jpeg,.webp">
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="inv-cfg-vpa">UPI ID</label>
+              <input id="inv-cfg-vpa" name="upi_vpa" value="{{ cfg.upi_vpa }}">
+            </div>
+            <div class="field">
+              <label for="inv-cfg-payee">Payee Name</label>
+              <input id="inv-cfg-payee" name="upi_payee" value="{{ cfg.upi_payee }}">
+            </div>
+            <div class="field">
+              <label for="inv-cfg-slbl">Single Slab Name</label>
+              <input id="inv-cfg-slbl" name="single_label" value="{{ cfg.single_label }}">
+            </div>
+            <div class="field">
+              <label for="inv-cfg-sp">Single Price (INR)</label>
+              <input id="inv-cfg-sp" name="single_price" type="number" min="1" value="{{ cfg.single_price }}">
+            </div>
+            <div class="field">
+              <label for="inv-cfg-clbl">Couple Slab Name</label>
+              <input id="inv-cfg-clbl" name="couple_label" value="{{ cfg.couple_label }}">
+            </div>
+            <div class="field">
+              <label for="inv-cfg-cp">Couple Price (INR)</label>
+              <input id="inv-cfg-cp" name="couple_price" type="number" min="1" value="{{ cfg.couple_price }}">
+            </div>
+            <div class="field">
+              <label for="inv-cfg-org">Organiser</label>
+              <input id="inv-cfg-org" name="organizer" value="{{ cfg.organizer }}">
+            </div>
+            <div class="field">
+              <label for="inv-cfg-dates">Event Dates</label>
+              <input id="inv-cfg-dates" name="dates" value="{{ cfg.dates }}">
+            </div>
+          </div>
+          <div class="field">
+            <label for="inv-cfg-venue">Hotel &amp; Venue</label>
+            <input id="inv-cfg-venue" name="venue" value="{{ cfg.venue }}">
+          </div>
+          <div class="actions-row" style="justify-content:space-between">
+            {% if cfg.qr_file %}
+              <button type="submit" name="reset_qr" value="1" class="btn small">Use Auto UPI QR</button>
+            {% endif %}
+            <button type="submit" class="btn small primary">Save Invoice Settings</button>
+          </div>
+        </form>
+      </details>
+    </div>
+
+    <!-- Right Column: Live A4 Boarding-Pass Preview + Synced Invoice History -->
+    <div style="display:grid;gap:16px;min-width:0">
+      <section class="card" id="inv-preview-card" hidden>
+        <div class="card-header">
+          <div>
+            <h3 class="card-title" id="inv-preview-title">Invoice Preview</h3>
+            <p class="card-subtitle" id="inv-preview-sub">A4 Golden-Hour Jaisalmer Boarding-Pass Invoice</p>
+          </div>
+          <div class="actions-row">
+            <button type="button" class="btn small primary" id="inv-act-dl">Download PDF</button>
+            <button type="button" class="btn small" id="inv-act-wa">Share WhatsApp</button>
+            <button type="button" class="btn small success" id="inv-act-mail">Send Invoice Mail</button>
+          </div>
+        </div>
+        <div class="inv-pvb" id="inv-pvb">
+          <div class="inv-stage" id="inv-stage"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Invoice History <span class="sub-text mono" id="inv-hist-count">({{ invoices|length }})</span></h3>
+            <p class="card-subtitle">All Pending Bills &amp; Paid Invoices saved in UDAAN HUB DB (Admin Delete &amp; Email enabled)</p>
+          </div>
+          <a class="btn small" href="{{ url_for('main.export_invoices_csv') }}">Export CSV</a>
+        </div>
+
+        <div class="toolbar" style="margin-bottom:10px">
+          <div class="search-form" style="max-width:380px">
+            <input type="search" id="inv-hist-search" placeholder="Search delegate name, invoice no., email, UTR…">
+          </div>
+          <div class="chips" id="inv-hist-chips" style="margin:0">
+            <button type="button" class="chip" data-inv-filter="" aria-pressed="true">All ({{ invoices|length }})</button>
+            <button type="button" class="chip" data-inv-filter="Pending" aria-pressed="false">Pending ({{ stats.pending_count }})</button>
+            <button type="button" class="chip" data-inv-filter="Paid" aria-pressed="false">Paid ({{ stats.paid_count }})</button>
+          </div>
+        </div>
+
+        <div class="inv-hist-list" id="inv-hist-list"></div>
+      </section>
+    </div>
+  </div>
+</div>
+<div id="inv-pdf-render-host" aria-hidden="true"></div>
+{% endblock %}

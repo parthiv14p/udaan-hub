@@ -23,7 +23,7 @@
       document.documentElement.setAttribute("data-theme", "dark");
     }
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=24">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=25">
 </head>
 <body data-authenticated="{{ '1' if session.get('user_id') else '0' }}" data-role="{{ current_role if session.get('user_id') else 'guest' }}">
   <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
@@ -151,6 +151,13 @@
           {% endif %}
 
           {% if current_role == 'admin' %}
+            <a class="sidebar-link {{ 'active' if ep == 'main.invoices_desk' else '' }}" href="{{ url_for('main.invoices_desk') }}">
+              <span class="sidebar-link-main">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                Invoices
+              </span>
+            </a>
+
             <a class="sidebar-link {{ 'active' if ep == 'main.slabs' else '' }}" href="{{ url_for('main.slabs') }}">
               <span class="sidebar-link-main">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
@@ -280,6 +287,10 @@
           </a>
         {% endif %}
         {% if current_role == 'admin' %}
+          <a class="sheet-link" href="{{ url_for('main.invoices_desk') }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+            Invoice Desk
+          </a>
           <a class="sheet-link" href="{{ url_for('main.activity') }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
             Activity Log
@@ -403,6 +414,9 @@
 {% endif %}
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='js/app.js') }}?v=21" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=22" defer></script>
+  {% if session.get('user_id') and current_role == 'admin' %}
+    <script src="{{ url_for('static', filename='js/invoices.js') }}?v=1" defer></script>
+  {% endif %}
 </body>
 </html>

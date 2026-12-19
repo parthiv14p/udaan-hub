@@ -298,6 +298,13 @@
             {% endif %}
           {% endif %}
           {% if current_role == 'admin' %}
+            <a class="btn small" href="{{ url_for('main.invoices_desk', rid=r.id, status='Paid' if r.payment_status == 'Paid' else 'Pending') }}">{{ 'Paid Invoice' if r.payment_status == 'Paid' else 'Pending Invoice' }}</a>
+            {% if r.email %}
+              <form method="post" action="{{ url_for('main.email_registration_invoice', rid=r.id) }}" data-ajax>
+                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                <button class="btn small primary">{{ 'Mail Paid Invoice' if r.payment_status == 'Paid' else 'Mail Pending Bill' }}</button>
+              </form>
+            {% endif %}
             <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Permanently delete {{ r.name }} (UDAAN-{{ '%04d'|format(r.id) }})? Google Sync will not re-import it.">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
               <button class="btn small danger">Delete entry</button>
