@@ -1,11 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Invoice Desk — UDAAN HUB{% endblock %}
 {% block heading %}Invoice Desk{% endblock %}
-{% block subheading %}Create Pending Bills, Upload &amp; Read External Invoices, and Approve Paid Invoices directly into UDAAN HUB (Default Zone 3 · Regular){% endblock %}
+{% block subheading %}Create Pending Bills, scan uploaded PDFs &amp; sync Paid Invoices to Hub (Zone 3 · Regular){% endblock %}
 {% block header_actions %}
   <div class="actions-row">
-    <a class="btn small" href="{{ url_for('main.export_invoices_csv') }}">Export Invoices CSV</a>
-    <a class="btn small ghost" href="{{ url_for('main.payments') }}">Payments Review</a>
+    <a class="hero-cta-ghost" href="{{ url_for('main.payments') }}">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+      Payments Review
+    </a>
+    <a class="hero-cta-white" href="{{ url_for('main.export_invoices_csv') }}">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Export Invoices CSV
+    </a>
   </div>
 {% endblock %}
 {% block content %}
@@ -25,66 +31,94 @@
   <script type="application/json" id="inv-participants-json">{{ participants|tojson }}</script>
   <script type="application/json" id="inv-history-json">{{ invoices|tojson }}</script>
 
-  <!-- Summary Metrics Row -->
-  <section class="inv-kpi-grid">
-    <article class="kpi-card">
-      <div class="kpi-head">
-        <span class="kpi-label">Total Invoices</span>
-        <span class="kpi-icon indigo">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-        </span>
+  <!-- Native UDAAN HUB 5-Card Colorful KPI Strip -->
+  <section class="kpi-grid-5">
+    <div class="kpi-card">
+      <div class="kpi-circle-icon">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
       </div>
-      <div class="kpi-value tnum" id="inv-kpi-total">{{ stats.total_count }}</div>
-      <div class="kpi-delta" id="inv-kpi-direct">{{ stats.direct_count }} synced in Hub</div>
-    </article>
+      <div class="kpi-body">
+        <div class="kpi-label">Total Invoices</div>
+        <div class="kpi-value tnum" id="inv-kpi-total">{{ stats.total_count }}</div>
+        <div class="kpi-delta" id="inv-kpi-direct">{{ stats.direct_count }} linked to Hub</div>
+      </div>
+    </div>
 
-    <article class="kpi-card">
-      <div class="kpi-head">
-        <span class="kpi-label">Pending Bills</span>
-        <span class="kpi-icon amber">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        </span>
+    <div class="kpi-card">
+      <div class="kpi-circle-icon amber">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       </div>
-      <div class="kpi-value tnum" id="inv-kpi-pending">{{ stats.pending_amount|inr }}</div>
-      <div class="kpi-delta" id="inv-kpi-pending-cnt">{{ stats.pending_count }} awaiting payment</div>
-    </article>
+      <div class="kpi-body">
+        <div class="kpi-label">Pending Bills</div>
+        <div class="kpi-value tnum" id="inv-kpi-pending">{{ stats.pending_amount|inr }}</div>
+        <div class="kpi-delta warn" id="inv-kpi-pending-cnt">{{ stats.pending_count }} awaiting payment</div>
+      </div>
+    </div>
 
-    <article class="kpi-card">
-      <div class="kpi-head">
-        <span class="kpi-label">Approved &amp; Paid</span>
-        <span class="kpi-icon green">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-        </span>
+    <div class="kpi-card">
+      <div class="kpi-circle-icon emerald">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
       </div>
-      <div class="kpi-value tnum" id="inv-kpi-paid">{{ stats.paid_amount|inr }}</div>
-      <div class="kpi-delta" id="inv-kpi-paid-cnt">{{ stats.paid_count }} counted on Dashboard</div>
-    </article>
+      <div class="kpi-body">
+        <div class="kpi-label">Approved &amp; Paid</div>
+        <div class="kpi-value tnum" id="inv-kpi-paid">{{ stats.paid_amount|inr }}</div>
+        <div class="kpi-delta good" id="inv-kpi-paid-cnt">{{ stats.paid_count }} counted on Dashboard</div>
+      </div>
+    </div>
 
-    <article class="kpi-card">
-      <div class="kpi-head">
-        <span class="kpi-label">Mailed to Delegates</span>
-        <span class="kpi-icon pink">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-        </span>
+    <div class="kpi-card">
+      <div class="kpi-circle-icon rose">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
       </div>
-      <div class="kpi-value tnum" id="inv-kpi-emailed">{{ stats.emailed_count }}</div>
-      <div class="kpi-delta">Paid &amp; Pending mail log</div>
-    </article>
+      <div class="kpi-body">
+        <div class="kpi-label">Mailed Receipts</div>
+        <div class="kpi-value tnum" id="inv-kpi-emailed">{{ stats.emailed_count }}</div>
+        <div class="kpi-delta">Sent via Apps Script</div>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-circle-icon sapphire">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </div>
+      <div class="kpi-body">
+        <div class="kpi-label">Default Catering</div>
+        <div class="kpi-value" style="font-size:17px">Zone 3 · Reg</div>
+        <div class="kpi-delta good">Auto-calculated live</div>
+      </div>
+    </div>
   </section>
 
-  <!-- Clean 3-Mode Tab Navigation -->
-  <nav class="inv-tabs" role="tablist" aria-label="Invoice Desk Modes">
-    <button type="button" class="inv-tab-btn" role="tab" data-inv-tab="create" aria-selected="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      Create &amp; Direct Entry
+  <!-- Colorful Action Mode Switcher -->
+  <nav class="inv-mode-cards" role="tablist" aria-label="Invoice Desk Modes">
+    <button type="button" class="inv-mode-btn" role="tab" data-inv-tab="create" aria-selected="true">
+      <span class="inv-tab-badge indigo">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 5v14M5 12h14"/></svg>
+      </span>
+      <span class="inv-mode-copy">
+        <strong>Create &amp; Direct Entry</strong>
+        <small>Pending Bill or Paid Receipt · Zone 3 &amp; Regular</small>
+      </span>
     </button>
-    <button type="button" class="inv-tab-btn" role="tab" data-inv-tab="upload" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-      Upload External Invoice (PDF / Image)
+
+    <button type="button" class="inv-mode-btn" role="tab" data-inv-tab="upload" aria-selected="false">
+      <span class="inv-tab-badge emerald">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      </span>
+      <span class="inv-mode-copy">
+        <strong>Upload Invoice (PDF / Image)</strong>
+        <small>Scan Chintan Patel &amp; existing bills into Hub</small>
+      </span>
     </button>
-    <button type="button" class="inv-tab-btn" role="tab" data-inv-tab="settings" aria-selected="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      Logo, UPI QR &amp; Pricing
+
+    <button type="button" class="inv-mode-btn" role="tab" data-inv-tab="settings" aria-selected="false">
+      <span class="inv-tab-badge amber">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z"/></svg>
+      </span>
+      <span class="inv-mode-copy">
+        <strong>Logo, Static QR &amp; Pricing</strong>
+        <small>Custom UDAAN Logo, Paytm QR &amp; Slabs</small>
+      </span>
     </button>
   </nav>
 
@@ -94,15 +128,18 @@
       <section class="card" style="padding:18px">
         <div class="inv-hero-banner">
           <div class="inv-hero-fort" id="inv-hero-fort"></div>
-          <h2>UDAAN: HIGH FIVE</h2>
-          <p>Direct Hub Entry · Default <strong>Zone 3</strong> &amp; <strong>Regular Food</strong><br>{{ cfg.dates }} · SKK The Fern Jaisal</p>
+          <div class="inv-hero-top">
+            <h2>UDAAN: HIGH FIVE</h2>
+            <span class="inv-hero-chip">Zone 3 · Regular</span>
+          </div>
+          <p>{{ cfg.organizer }} · {{ cfg.dates }} · SKK The Fern Jaisal</p>
         </div>
 
         <form id="inv-create-form" style="display:grid;gap:12px">
           <input type="hidden" id="inv-reg-id" value="{{ prefill.id if prefill else '' }}">
 
           <div class="field">
-            <label for="inv-participant-pick">Link Existing Registration OR Leave Blank for New Direct Entry</label>
+            <label for="inv-participant-pick">Select Registration OR Direct New Entry</label>
             <select id="inv-participant-pick">
               <option value="">— Direct New Entry (Auto-adds to Hub: Zone 3 · Regular) —</option>
               {% for p in participants %}
@@ -114,7 +151,7 @@
           </div>
 
           <div class="field">
-            <label>Bill / Payment Status</label>
+            <label>Bill Status</label>
             <div class="inv-seg two" role="radiogroup" aria-label="Invoice status">
               <button type="button" class="inv-seg-btn pending" data-inv-status="Pending" aria-checked="{{ 'false' if prefill and prefill.payment_status == 'Paid' else 'true' }}">
                 <b>Pending Bill</b>
@@ -122,7 +159,7 @@
               </button>
               <button type="button" class="inv-seg-btn paid" data-inv-status="Paid" aria-checked="{{ 'true' if prefill and prefill.payment_status == 'Paid' else 'false' }}">
                 <b>Paid Receipt</b>
-                <small>Counts in Dashboard Revenue</small>
+                <small>Verified · Counts on Dashboard</small>
               </button>
             </div>
           </div>
@@ -209,7 +246,7 @@
 
           <label class="check-row" style="font-size:12.5px">
             <input type="checkbox" id="inv-sync-to-hub" checked>
-            Add/sync as real registration entry on UDAAN HUB Dashboard (Zone 3 · Regular default)
+            Auto-create Direct Entry on Hub Dashboard (Zone 3 · Regular)
           </label>
 
           <div class="inv-ticket-sum">
@@ -221,30 +258,57 @@
           </div>
 
           <div class="actions-row" style="margin-top:4px">
-            <button type="submit" id="inv-btn-generate" class="btn primary" style="flex:1">GENERATE &amp; ADD TO HUB</button>
-            <button type="button" id="inv-btn-gen-mail" class="btn success">Generate &amp; Mail</button>
+            <button type="submit" id="inv-btn-generate" class="btn primary inv-btn-icon" style="flex:1;justify-content:center">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+              GENERATE INVOICE
+            </button>
+            <button type="button" id="inv-btn-gen-mail" class="btn success inv-btn-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+              Generate &amp; Mail
+            </button>
           </div>
         </form>
       </section>
 
-      <!-- Live Boarding-Pass Preview Card -->
-      <section class="card" id="inv-preview-card" hidden>
-        <div class="card-header">
+      <!-- Live Boarding-Pass Preview Stage (or Sleek Placeholder) -->
+      <div>
+        <div class="inv-preview-empty" id="inv-preview-empty">
+          <div class="inv-preview-empty-icon">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
+          </div>
           <div>
-            <h3 class="card-title" id="inv-preview-title">Invoice Preview</h3>
-            <p class="card-subtitle" id="inv-preview-sub">A4 Golden-Hour Jaisalmer Boarding-Pass Invoice</p>
-          </div>
-          <div class="actions-row">
-            <button type="button" class="btn small primary" id="inv-act-dl">Download PDF</button>
-            <button type="button" class="btn small" id="inv-act-wa">Share WhatsApp</button>
-            <button type="button" class="btn small success" id="inv-act-mail">Mail Invoice</button>
-            <button type="button" class="btn small ghost" id="inv-act-close">Hide</button>
+            <h3 style="margin:0;font-size:17px;font-weight:800">Golden-Hour Boarding Pass Preview</h3>
+            <p class="sub-text" style="margin:6px auto 0;max-width:380px">Click <strong>GENERATE INVOICE</strong> on the left or tap <strong>Preview</strong> on any invoice in the ledger below to inspect, download A4 PDF, or email the delegate.</p>
           </div>
         </div>
-        <div class="inv-pvb" id="inv-pvb">
-          <div class="inv-stage" id="inv-stage"></div>
-        </div>
-      </section>
+
+        <section class="card" id="inv-preview-card" hidden>
+          <div class="card-header">
+            <div>
+              <h3 class="card-title" id="inv-preview-title">Invoice Preview</h3>
+              <p class="card-subtitle" id="inv-preview-sub">A4 Golden-Hour Jaisalmer Boarding-Pass Invoice</p>
+            </div>
+            <div class="actions-row">
+              <button type="button" class="btn small primary inv-btn-icon" id="inv-act-dl">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                Download PDF
+              </button>
+              <button type="button" class="btn small inv-btn-icon" id="inv-act-wa">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                Share WhatsApp
+              </button>
+              <button type="button" class="btn small success inv-btn-icon" id="inv-act-mail">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                Mail Invoice
+              </button>
+              <button type="button" class="btn small ghost" id="inv-act-close">Hide</button>
+            </div>
+          </div>
+          <div class="inv-pvb" id="inv-pvb">
+            <div class="inv-stage" id="inv-stage"></div>
+          </div>
+        </section>
+      </div>
     </div>
   </section>
 
@@ -252,23 +316,31 @@
   <section data-inv-panel="upload" hidden>
     <section class="card">
       <div class="card-header">
-        <div>
-          <h3 class="card-title">Upload &amp; Read External Invoice (PDF or Screenshot)</h3>
-          <p class="card-subtitle">Upload an existing invoice like Chintan Patel's PDF/screenshot — preview it side-by-side, auto-extract name, invoice no, slab &amp; amount, and add it directly into UDAAN HUB (Zone 3 · Regular).</p>
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="inv-tab-badge emerald">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          </span>
+          <div>
+            <h3 class="card-title">Upload &amp; Read External Invoice (PDF / Screenshot)</h3>
+            <p class="card-subtitle">Select an existing PDF or image (e.g. Chintan Patel's bill) — preview it visually, extract delegate name, invoice no, slab &amp; amount, and add it to Hub (Default Zone 3 · Regular).</p>
+          </div>
         </div>
       </div>
 
       <div class="inv-upload-grid">
         <div style="display:grid;gap:12px">
           <div class="inv-dropzone">
-            <strong style="font-size:15px">Choose Invoice PDF or Screenshot</strong>
+            <span class="inv-tab-badge indigo" style="width:46px;height:46px">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </span>
+            <strong style="font-size:15px">Drop or Choose Invoice File</strong>
             <span class="sub-text" style="margin:0">Supports `.pdf` from UDAAN Invoice Desk or `.png` / `.jpg` / `.webp`</span>
             <input id="inv-upload-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" style="max-width:100%">
             <span class="sub-text mono" id="inv-upload-status">Waiting for file…</span>
           </div>
 
           <div class="inv-visual-box" id="inv-upload-preview">
-            <span class="sub-text">Uploaded invoice image / Page 1 will appear here so you can verify details visually.</span>
+            <span class="sub-text">Uploaded invoice Page 1 / image preview appears here so you can verify everything visually.</span>
           </div>
         </div>
 
@@ -296,7 +368,7 @@
               </select>
             </div>
             <div class="field">
-              <label for="inv-up-entries">Entries (1 = 1 Person or 1 Couple)</label>
+              <label for="inv-up-entries">Entries</label>
               <input id="inv-up-entries" type="number" min="1" max="20" value="1">
             </div>
             <div class="field">
@@ -345,11 +417,14 @@
 
           <div class="field">
             <label for="inv-up-utr">UTR / Notes (Optional)</label>
-            <input id="inv-up-utr" type="text" placeholder="Optional UTR number if paid">
+            <input id="inv-up-utr" type="text" placeholder="Optional UTR reference if paid">
           </div>
 
           <div class="actions-row" style="margin-top:4px">
-            <button type="submit" id="inv-up-submit" class="btn primary" style="flex:1">Import Invoice &amp; Add Direct Entry to UDAAN HUB</button>
+            <button type="submit" id="inv-up-submit" class="btn primary inv-btn-icon" style="flex:1;justify-content:center">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+              Import Invoice &amp; Add Direct Entry to UDAAN HUB
+            </button>
           </div>
         </form>
       </div>
@@ -360,9 +435,14 @@
   <section data-inv-panel="settings" hidden>
     <section class="card">
       <div class="card-header">
-        <div>
-          <h3 class="card-title">Official Logo, Static Paytm / UPI QR &amp; Pricing Defaults</h3>
-          <p class="card-subtitle">Saved in UDAAN HUB database across Desktop &amp; iOS — QR code goes into PDFs at original uploaded resolution.</p>
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="inv-tab-badge amber">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z"/></svg>
+          </span>
+          <div>
+            <h3 class="card-title">Official Logo, Static Paytm / UPI QR &amp; Pricing Defaults</h3>
+            <p class="card-subtitle">Saved in UDAAN HUB database across Desktop &amp; iOS — QR image goes into PDFs at original uploaded resolution.</p>
+          </div>
         </div>
       </div>
       <form method="post" action="{{ url_for('main.save_invoice_settings') }}" enctype="multipart/form-data" style="display:grid;gap:14px">
@@ -431,12 +511,17 @@
     </section>
   </section>
 
-  <!-- FULL INVOICE LEDGER (Always accessible right below for quick Pending -> Approve Paid & Dashboard Sync) -->
+  <!-- FULL INVOICE LEDGER -->
   <section class="card" style="margin-top:18px">
     <div class="card-header">
-      <div>
-        <h3 class="card-title">Invoices &amp; Pending Bills Ledger <span class="sub-text mono" id="inv-hist-count">({{ invoices|length }})</span></h3>
-        <p class="card-subtitle">Click <strong>Approve Paid</strong> on any Pending Bill to mark it Paid and immediately calculate it on your Dashboard, Zones &amp; Catering.</p>
+      <div style="display:flex;align-items:center;gap:10px">
+        <span class="kpi-circle-icon sapphire" style="width:36px;height:36px">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/></svg>
+        </span>
+        <div>
+          <h3 class="card-title">Invoices &amp; Pending Bills Ledger <span class="sub-text mono" id="inv-hist-count">({{ invoices|length }})</span></h3>
+          <p class="card-subtitle">Click <strong>Approve Paid</strong> on any Pending Bill to mark it Paid &amp; calculate it on Dashboard, Zones &amp; Catering.</p>
+        </div>
       </div>
       <a class="btn small" href="{{ url_for('main.export_invoices_csv') }}">Export CSV</a>
     </div>
@@ -452,7 +537,7 @@
       </div>
     </div>
 
-    <div id="inv-hist-list" class="inv-hist-list"></div>
+    <div id="inv-hist-list"></div>
   </section>
 </div>
 <div id="inv-pdf-render-host" aria-hidden="true"></div>

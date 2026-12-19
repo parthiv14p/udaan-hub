@@ -1533,6 +1533,12 @@
       const html = await fetchPageHtml(url, true);
       if (!html) return;
       const doc = new DOMParser().parseFromString(html, "text/html");
+      const freshCss = doc.querySelector('link[rel="stylesheet"][href*="/static/css/app.css"]');
+      const curCss = document.querySelector('link[rel="stylesheet"][href*="/static/css/app.css"]');
+      if (freshCss && curCss && freshCss.getAttribute("href") !== curCss.getAttribute("href")) {
+        window.location.href = url;
+        return;
+      }
       const freshMain = doc.querySelector("main.main-content");
       if (!freshMain) {
         window.location.href = url;

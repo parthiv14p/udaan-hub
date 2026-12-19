@@ -340,6 +340,7 @@
   async function renderPreview(inv, scrollToIt = true) {
     const root = document.getElementById("invoice-desk-root");
     const card = document.getElementById("inv-preview-card");
+    const emptyEl = document.getElementById("inv-preview-empty");
     const stage = document.getElementById("inv-stage");
     if (!root || !card || !stage) return;
 
@@ -357,6 +358,7 @@
     document.getElementById("inv-preview-title").textContent = `Invoice ${inv.invoice_no}`;
     document.getElementById("inv-preview-sub").textContent = `${inv.delegate_name} · ${inv.invoice_status} · ${inr(inv.total_amount)} (${inv.zone || "Zone 3"} · ${inv.food || "Regular"})`;
     stage.innerHTML = buildBoardingPassHtml(inv, cfg, assets);
+    if (emptyEl) emptyEl.hidden = true;
     card.hidden = false;
     fitPreviewStage();
     stage.querySelectorAll("img").forEach((im) => {
@@ -607,44 +609,102 @@
       return;
     }
 
-    listEl.innerHTML = filtered.map((item) => {
+    const ICONS = {
+      check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="20 6 9 17 4 12"/></svg>',
+      eye: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+      pdf: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+      mail: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>',
+      trash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+    };
+
+    const rowsHtml = filtered.map((item, idx) => {
       const isPaid = item.invoice_status === "Paid";
       const isCouple = String(item.slab_key || "").includes("couple") || String(item.slab_label || "").toLowerCase().includes("couple") || String(item.slab_label || "").toLowerCase().includes("do dil");
       const entryTxt = `${item.entry_count || 1} ${isCouple ? (item.entry_count > 1 ? "couples" : "couple") : (item.entry_count > 1 ? "delegates" : "delegate")}`;
+      const initials = esc(String(item.delegate_name || "U").trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "U");
       const regTag = item.registration_id ? `UDAAN-${String(item.registration_id).padStart(4, "0")}` : "";
-      const regLink = item.registration_id ? `<a class="pill neutral" style="text-decoration:none" href="/payments?selected=${item.registration_id}">${esc(regTag)} · ${esc(item.zone || "Zone 3")} · ${esc(item.food || "Regular")}</a>` : `<span class="pill warning">${esc(item.zone || "Zone 3")} · ${esc(item.food || "Regular")}</span>`;
-      const mailInfo = item.emailed_to ? `<span class="pill paid">Mailed → ${esc(item.emailed_to)}</span>` : "";
-      const utrInfo = item.utr_ref ? `<span class="pill neutral mono">UTR ${esc(item.utr_ref)}</span>` : "";
-      const fileLink = item.invoice_file ? `<a class="btn small" target="_blank" rel="noopener" href="/uploads/${encodeURIComponent(item.invoice_file)}">Uploaded File ↗</a>` : "";
+      const regLink = item.registration_id ? `<a class="pill neutral" style="text-decoration:none" href="/payments?selected=${item.registration_id}">${esc(regTag)}</a>` : "";
+      const mailInfo = item.emailed_to ? `<span class="pill paid">Mailed</span>` : "";
+      const utrInfo = item.utr_ref ? `<span class="pill neutral mono">${esc(item.utr_ref)}</span>` : "";
+      const fileLink = item.invoice_file ? `<a class="btn small" target="_blank" rel="noopener" href="/uploads/${encodeURIComponent(item.invoice_file)}">File ↗</a>` : "";
+      const actions = `
+        <div class="actions-row">
+          ${isPaid
+            ? `<button type="button" class="btn small ghost" data-inv-act="toggle">Set Pending</button>`
+            : `<button type="button" class="btn small success inv-btn-icon" data-inv-act="approve">${ICONS.check} Approve Paid</button>`}
+          <button type="button" class="btn small primary inv-btn-icon" data-inv-act="open">${ICONS.eye} Preview</button>
+          <button type="button" class="btn small inv-btn-icon" data-inv-act="dl">${ICONS.pdf} PDF</button>
+          <button type="button" class="btn small" data-inv-act="wa">WhatsApp</button>
+          <button type="button" class="btn small ${isPaid ? "success" : ""} inv-btn-icon" data-inv-act="mail">${ICONS.mail} ${item.emailed_to ? "Resend" : "Mail"}</button>
+          ${fileLink}
+          <button type="button" class="btn small danger inv-btn-icon" data-inv-act="del" title="Delete invoice">${ICONS.trash} Delete</button>
+        </div>`;
 
-      return `
-        <article class="inv-hist-row ${isPaid ? "is-paid" : ""}" data-inv-id="${item.id}">
-          <div class="inv-hist-top">
-            <div style="min-width:0">
-              <strong style="font-size:15.5px">${esc(item.delegate_name)}</strong>
-              <div class="sub-text mono" style="margin:2px 0 0">${esc(item.invoice_no)} · ${esc(item.slab_label)} (${esc(entryTxt)})</div>
-              <div class="sub-text" style="margin:2px 0 0">${esc(item.created_at_ist || item.created_at)}${item.email ? ` · ${esc(item.email)}` : ""}${item.phone ? ` · ${esc(item.phone)}` : ""}</div>
+      return {
+        tableRow: `
+          <tr data-inv-id="${item.id}">
+            <td>
+              <div class="person-cell">
+                <span class="avatar-badge tone-${(idx % 4) + 1}">${initials}</span>
+                <div>
+                  <strong>${esc(item.delegate_name)}</strong>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:2px">
+                    <span class="sub-text mono" style="margin:0">${esc(item.invoice_no)}</span>
+                    ${regLink}
+                  </div>
+                </div>
+              </div>
+            </td>
+            <td>
+              <span><strong>${esc(item.slab_label)}</strong> (${esc(entryTxt)})</span>
+              <span class="sub-text">${esc(item.zone || "Zone 3")} · ${esc(item.food || "Regular")}${item.email ? ` · ${esc(item.email)}` : ""}</span>
+            </td>
+            <td class="tnum"><strong>${esc(inr(item.total_amount))}</strong><span class="sub-text mono" style="font-size:11px">${esc(item.created_at_ist || item.created_at)}</span></td>
+            <td>
+              <div style="display:flex;gap:5px;flex-wrap:wrap">
+                <span class="pill ${isPaid ? "paid" : "pending"}">${esc(item.invoice_status)}</span>
+                ${mailInfo}
+                ${utrInfo}
+              </div>
+            </td>
+            <td>${actions}</td>
+          </tr>`,
+        mobileCard: `
+          <article class="inv-hist-row ${isPaid ? "is-paid" : ""}" data-inv-id="${item.id}">
+            <div class="inv-hist-top">
+              <div style="min-width:0">
+                <strong style="font-size:15px">${esc(item.delegate_name)}</strong>
+                <div class="sub-text mono" style="margin:2px 0 0">${esc(item.invoice_no)} · ${esc(item.slab_label)} (${esc(entryTxt)})</div>
+                <div class="sub-text" style="margin:2px 0 0">${esc(item.zone || "Zone 3")} · ${esc(item.food || "Regular")} · ${esc(item.created_at_ist || item.created_at)}</div>
+              </div>
+              <div style="text-align:right;flex-shrink:0">
+                <div class="tnum" style="font-size:17px;font-weight:800">${esc(inr(item.total_amount))}</div>
+                <span class="pill ${isPaid ? "paid" : "pending"}">${esc(item.invoice_status)}</span>
+              </div>
             </div>
-            <div style="text-align:right;flex-shrink:0">
-              <div class="tnum" style="font-size:18px;font-weight:800">${esc(inr(item.total_amount))}</div>
-              <span class="pill ${isPaid ? "paid" : "pending"}">${esc(item.invoice_status)}</span>
-            </div>
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">${regLink}${mailInfo}${utrInfo}</div>
-          <div class="actions-row">
-            ${isPaid
-              ? `<button type="button" class="btn small ghost" data-inv-act="toggle">Set Pending</button>`
-              : `<button type="button" class="btn small success" data-inv-act="approve">✓ Approve Paid</button>`}
-            <button type="button" class="btn small primary" data-inv-act="open">Preview</button>
-            <button type="button" class="btn small" data-inv-act="dl">PDF</button>
-            <button type="button" class="btn small" data-inv-act="wa">WhatsApp</button>
-            <button type="button" class="btn small ${isPaid ? "success" : ""}" data-inv-act="mail">${item.emailed_to ? "Resend Mail" : "Mail"}</button>
-            ${fileLink}
-            <button type="button" class="btn small danger" data-inv-act="del">Delete</button>
-          </div>
-        </article>
-      `;
-    }).join("");
+            <div style="display:flex;gap:6px;flex-wrap:wrap">${regLink}${mailInfo}${utrInfo}</div>
+            ${actions}
+          </article>`,
+      };
+    });
+
+    listEl.innerHTML = `
+      <div class="table-wrap desktop-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Delegate &amp; Invoice No</th>
+              <th>Slab · Zone · Food</th>
+              <th>Amount · Time</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml.map((r) => r.tableRow).join("")}</tbody>
+        </table>
+      </div>
+      <div class="mobile-cards" style="gap:10px">${rowsHtml.map((r) => r.mobileCard).join("")}</div>
+    `;
   }
 
   async function extractBrowserFileTextAndVisual(file, visualBox, statusEl) {
@@ -1121,8 +1181,10 @@
 
     document.getElementById("inv-act-close")?.addEventListener("click", () => {
       const card = document.getElementById("inv-preview-card");
+      const emptyEl = document.getElementById("inv-preview-empty");
       if (card) card.hidden = true;
-      sessionStorage.removeItem("udaan-selected-invoice");
+      if (emptyEl) emptyEl.hidden = false;
+      sessionStorage.setItem("udaan-selected-invoice", "__closed__");
       currentInv = null;
     });
 
@@ -1211,6 +1273,8 @@
               if (currentInv && currentInv.id === iid) {
                 currentInv = null;
                 document.getElementById("inv-preview-card").hidden = true;
+                const emptyEl = document.getElementById("inv-preview-empty");
+                if (emptyEl) emptyEl.hidden = false;
               }
               updateKpis();
               renderHistoryList();
@@ -1235,9 +1299,10 @@
     syncFormCalc();
     renderHistoryList();
 
+    const histListAll = getHistory();
     const savedId = sessionStorage.getItem("udaan-selected-invoice");
-    if (savedId) {
-      const match = getHistory().find((x) => String(x.id) === savedId || x.invoice_no === savedId);
+    if (savedId !== "__closed__" && histListAll.length) {
+      const match = (savedId && histListAll.find((x) => String(x.id) === savedId || x.invoice_no === savedId)) || histListAll[0];
       if (match) renderPreview(match, false).catch(() => {});
     }
   }

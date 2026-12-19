@@ -2775,68 +2775,171 @@ button.ig-stat:hover {
 }
 
 /* ---------- UDAAN Invoice Desk & Golden-Hour Jaisalmer Boarding-Pass A4 Sheet ---------- */
-.inv-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 18px;
-}
-
 .inv-desk-grid {
   display: grid;
-  grid-template-columns: 420px minmax(0, 1fr);
+  grid-template-columns: 440px minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1120px) {
   .inv-desk-grid {
     grid-template-columns: 1fr;
   }
-  .inv-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.inv-mode-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+@media (max-width: 900px) {
+  .inv-mode-cards {
+    grid-template-columns: 1fr;
   }
+}
+
+.inv-mode-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.inv-mode-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(86, 108, 247, 0.45);
+  box-shadow: var(--shadow-md);
+}
+
+.inv-mode-btn[aria-selected="true"] {
+  border-color: var(--indigo);
+  background: linear-gradient(135deg, rgba(86, 108, 247, 0.08), rgba(139, 92, 246, 0.06));
+  box-shadow: 0 8px 20px -6px rgba(86, 108, 247, 0.28);
+}
+
+.inv-tab-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+}
+
+.inv-tab-badge.indigo {
+  background: linear-gradient(135deg, #4f6df5, #7c3aed);
+  box-shadow: 0 6px 14px -3px rgba(79, 109, 245, 0.42);
+}
+
+.inv-tab-badge.emerald {
+  background: linear-gradient(135deg, #059669, #10b981);
+  box-shadow: 0 6px 14px -3px rgba(16, 185, 129, 0.42);
+}
+
+.inv-tab-badge.amber {
+  background: linear-gradient(135deg, #f59e0b, #ec4899);
+  box-shadow: 0 6px 14px -3px rgba(245, 158, 11, 0.4);
+}
+
+.inv-tab-badge svg {
+  width: 20px;
+  height: 20px;
+}
+
+.inv-mode-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.inv-mode-copy strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.inv-mode-copy small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.3;
 }
 
 .inv-hero-banner {
   position: relative;
   overflow: hidden;
-  border-radius: 16px;
-  padding: 20px 20px 56px;
-  margin-bottom: 16px;
+  border-radius: 14px;
+  padding: 16px 18px 42px;
+  margin-bottom: 14px;
   color: #fff7e6;
   background: linear-gradient(165deg, #15183b 0%, #3b2457 52%, #c2573a 88%, #f2b84b 100%);
-  box-shadow: 0 12px 28px rgba(21, 24, 59, 0.22);
+  box-shadow: 0 10px 22px rgba(21, 24, 59, 0.22);
 }
 
 .inv-hero-banner::before {
   content: "";
   position: absolute;
-  right: 44px;
-  bottom: 18px;
-  width: 68px;
-  height: 68px;
+  right: 32px;
+  bottom: 14px;
+  width: 54px;
+  height: 54px;
   border-radius: 50%;
   background: #ffe39a;
-  box-shadow: 0 0 42px 16px rgba(255, 205, 110, 0.48);
+  box-shadow: 0 0 34px 14px rgba(255, 205, 110, 0.48);
+}
+
+.inv-hero-top {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .inv-hero-banner h2 {
   position: relative;
   margin: 0;
   font-family: "Bricolage Grotesque", var(--font-sans);
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 800;
   color: #fbefd3;
   letter-spacing: -0.02em;
 }
 
+.inv-hero-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(6px);
+  color: #ffe8a3;
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .inv-hero-banner p {
   position: relative;
   margin: 6px 0 0;
-  font-size: 12.5px;
-  color: rgba(251, 239, 211, 0.88);
-  line-height: 1.45;
+  font-size: 12px;
+  color: rgba(251, 239, 211, 0.9);
+  line-height: 1.4;
 }
 
 .inv-hero-fort {
@@ -2844,13 +2947,52 @@ button.ig-stat:hover {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 38px;
+  height: 30px;
 }
 
 .inv-hero-fort svg {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+.inv-preview-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 54px 28px;
+  background: var(--surface);
+  border: 1.5px dashed var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.inv-preview-empty-icon {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  background: linear-gradient(135deg, #4f6df5, #ec4899);
+  box-shadow: 0 12px 26px -6px rgba(79, 109, 245, 0.45);
+}
+
+.inv-preview-empty-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.inv-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inv-btn-icon svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 
 .inv-seg {
@@ -3524,44 +3666,7 @@ button.ig-stat:hover {
   gap: 10px;
 }
 
-/* Redesigned Clean Tabbed Invoice Workspace */
-.inv-tabs {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--surface-muted);
-  border: 1px solid var(--border);
-  margin-bottom: 18px;
-}
-
-.inv-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--ink-secondary);
-  font-size: 13.5px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.inv-tab-btn svg {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-}
-
-.inv-tab-btn[aria-selected="true"] {
-  background: var(--surface);
-  color: var(--indigo);
-  box-shadow: var(--shadow-sm);
-}
+/* Upload Workspace */
 
 .inv-upload-grid {
   display: grid;
