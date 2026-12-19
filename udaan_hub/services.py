@@ -1659,7 +1659,8 @@ _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
             "id", "invoice_no", "registration_id", "delegate_name", "email", "phone",
             "slab_key", "slab_label", "entry_count", "unit_price", "total_amount",
             "invoice_status", "payment_method", "utr_ref", "notes", "emailed_at",
-            "emailed_to", "created_by", "created_at",
+            "emailed_to", "zone", "food", "partner_food", "invoice_file",
+            "is_direct_entry", "created_by", "created_at",
         ],
     ),
     ("deleted_sources", ["key"]),
@@ -2433,3 +2434,321 @@ def send_invoice_email(
             (sent_at, target_email, target_email, invoice_id),
         )
     return {"emailed_at": sent_at, "emailed_to": target_email, "subject": mail_parts["subject"]}
+
+
+def resolve_invoice_slab_id(con: Any, slab_key: str, slab_label: str, unit_price: int | None = None) -> int:
+    """Resolve the best matching Hub slab ID so Dashboard & catering math count under the right slab."""
+    slabs = con.execute("SELECT id, name, price FROM slabs ORDER BY id").fetchall()
+    if not slabs:
+        raise ValueError("No slabs configured in database.")
+    low_lbl = f"{slab_key} {slab_label}".lower()
+    if "couple" in low_lbl or "do dil" in low_lbl:
+        for s in slabs:
+            if "couple" in str(s["name"]).lower():
+                return int(s["id"])
+    if "og" in low_lbl:
+        for s in slabs:
+            if "og" in str(s["name"]).lower():
+                return int(s["id"])
+    if "slab 2" in low_lbl:
+        for s in slabs:
+            if "slab 2" in str(s["name"]).lower():
+                return int(s["id"])
+    for s in slabs:
+        if str(s["name"] or "").strip().lower() == str(slab_label or "").strip().lower():
+            return int(s["id"])
+    if unit_price:
+        for s in slabs:
+            if s["price"] is not None and int(s["price"]) == int(unit_price):
+                return int(s["id"])
+    for s in slabs:
+        if "slab 1" in str(s["name"]).lower():
+            return int(s["id"])
+    return int(slabs[0]["id"])
+
+
+def sync_invoice_to_registration(con: Any, inv_row: Any, create_if_missing: bool = True) -> int | None:
+    """Create or sync a direct Hub registration row from an invoice so Dashboard totals recalculate automatically."""
+    inv = dict(inv_row)
+    inv_id = int(inv["id"])
+    inv_no = str(inv["invoice_no"])
+    reg_id = int(inv["registration_id"]) if inv.get("registration_id") else None
+    is_paid = str(inv.get("invoice_status") or "Pending").strip() == "Paid"
+    pay_status = "Paid" if is_paid else "Pending"
+    total_amt = int(inv.get("total_amount") or 0)
+    utr = str(inv.get("utr_ref") or "").strip()[:40]
+    pay_method = str(inv.get("payment_method") or "UPI").strip()[:80]
+    zone = format_zone_label(inv.get("zone") or "Zone 3")
+    if zone == "Unassigned":
+        zone = "Zone 3"
+    food = (inv.get("food") or "").strip() or "Regular"
+    p_food = (inv.get("partner_food") or "").strip()
+    is_couple = "couple" in f"{inv.get('slab_key', '')} {inv.get('slab_label', '')}".lower() or "do dil" in str(inv.get("slab_label", "")).lower()
+    entries = max(1, int(inv.get("entry_count") or 1))
+    guests = entries * 2 if is_couple else entries
+
+    if reg_id:
+        existing_reg = con.execute("SELECT * FROM registrations WHERE id = ?", (reg_id,)).fetchone()
+        if existing_reg:
+            is_invoice_origin = str(existing_reg["source_key"] or "").startswith("invoice:")
+            if is_invoice_origin:
+                slab_id = resolve_invoice_slab_id(con, str(inv.get("slab_key") or ""), str(inv.get("slab_label") or ""), int(inv.get("unit_price") or 0))
+                con.execute(
+                    """
+                    UPDATE registrations
+                    SET name = ?, email = ?, phone = ?, slab_id = ?, amount = ?,
+                        payment_status = ?, payment_method = ?, ocr_reference = ?,
+                        zone = ?, food = ?, partner_food = ?, guest_count = ?,
+                        payment_file = COALESCE(NULLIF(?, ''), payment_file)
+                    WHERE id = ?
+                    """,
+                    (
+                        inv["delegate_name"],
+                        inv.get("email") or existing_reg["email"],
+                        inv.get("phone") or existing_reg["phone"],
+                        slab_id,
+                        total_amt,
+                        pay_status,
+                        pay_method,
+                        utr or existing_reg["ocr_reference"],
+                        zone,
+                        food,
+                        p_food or None,
+                        guests,
+                        inv.get("invoice_file") or "",
+                        reg_id,
+                    ),
+                )
+            else:
+                # Linked existing registration (e.g. Google Form submission): update payment state & amount cleanly without clobbering their zone/food
+                con.execute(
+                    """
+                    UPDATE registrations
+                    SET payment_status = ?,
+                        amount = CASE WHEN COALESCE(amount, 0) <= 0 THEN ? ELSE amount END,
+                        payment_method = COALESCE(NULLIF(?, ''), payment_method),
+                        ocr_reference = COALESCE(NULLIF(?, ''), ocr_reference)
+                    WHERE id = ?
+                    """,
+                    (pay_status, total_amt, pay_method, utr, reg_id),
+                )
+            return reg_id
+
+    if not create_if_missing:
+        return None
+
+    slab_id = resolve_invoice_slab_id(con, str(inv.get("slab_key") or ""), str(inv.get("slab_label") or ""), int(inv.get("unit_price") or 0))
+    raw_name = str(inv.get("delegate_name") or "Delegate").strip()
+    primary_name = raw_name
+    partner_name = ""
+    if is_couple and "&" in raw_name:
+        parts = [p.strip() for p in raw_name.split("&", 1)]
+        if parts[0] and parts[1]:
+            primary_name, partner_name = parts[0], parts[1]
+    elif is_couple and "," in raw_name:
+        parts = [p.strip() for p in raw_name.split(",", 1)]
+        if parts[0] and parts[1]:
+            primary_name, partner_name = parts[0], parts[1]
+
+    source_key = f"invoice:{inv_no}"
+    qr_token = secrets.token_urlsafe(12)
+    created_at = str(inv.get("created_at") or now_ist_iso())
+    note_txt = f"Direct Invoice Entry ({inv_no})" + (f" · {inv['notes']}" if inv.get("notes") else "")
+
+    con.execute(
+        """
+        INSERT INTO registrations (
+            name, email, phone, slab_id, amount, payment_status, payment_method,
+            ocr_reference, ocr_status, payment_file, zone, food, guest_count,
+            partner_name, partner_food, notes, source_key, qr_token, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            primary_name,
+            (inv.get("email") or "").strip(),
+            (inv.get("phone") or "").strip(),
+            slab_id,
+            total_amt,
+            pay_status,
+            pay_method,
+            utr or None,
+            f"Verified via Invoice {inv_no}" if utr else f"Invoice {inv_no}",
+            inv.get("invoice_file") or None,
+            zone,
+            food,
+            guests,
+            partner_name or None,
+            (p_food or food) if (is_couple and partner_name) else (p_food or None),
+            note_txt[:450],
+            source_key,
+            qr_token,
+            created_at,
+        ),
+    )
+    new_reg = con.execute("SELECT id FROM registrations WHERE source_key = ?", (source_key,)).fetchone()
+    if new_reg:
+        new_rid = int(new_reg["id"])
+        con.execute("UPDATE invoices SET registration_id = ?, is_direct_entry = 1 WHERE id = ?", (new_rid, inv_id))
+        return new_rid
+    return None
+
+
+def extract_pdf_text_lightweight(raw_bytes: bytes) -> str:
+    """Best-effort pure-Python text extractor for standard text PDFs (image PDFs fall back to OCR)."""
+    import zlib
+
+    chunks: list[str] = []
+    # Decompress FlateDecode streams cleanly without requiring third-party C libraries
+    for m in re.finditer(rb"stream[\r\n]+(.*?)[\r\n]+endstream", raw_bytes, re.S):
+        stream_data = m.group(1)
+        try:
+            plain = zlib.decompress(stream_data)
+        except Exception:
+            plain = stream_data
+        for lit in re.findall(rb"\(([^()]{1,180})\)\s*(?:Tj|'|\"|\])", plain):
+            try:
+                decoded = lit.decode("utf-8", errors="ignore")
+                if any(c.isalnum() for c in decoded):
+                    chunks.append(decoded)
+            except Exception:
+                pass
+    return " ".join(chunks)
+
+
+def parse_invoice_text(raw_text: str, filename: str = "", settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Parse delegate name, invoice no, slab, entries, INR amount, email, phone, and status from invoice text."""
+    cfg = settings or get_invoice_settings()
+    txt = str(raw_text or "")
+    lines = [" ".join(ln.split()).strip() for ln in txt.splitlines() if ln.strip()]
+    low = txt.lower()
+
+    # 1. Invoice No (UH5-YYMMDD-NNN-XXXX or generic INV-...)
+    inv_no = ""
+    m_no = re.search(r"\b(UH5[-_][A-Z0-9]{4,8}[-_][A-Z0-9]{2,6}(?:[-_][A-Z0-9]{2,8})?)\b", txt, re.I)
+    if m_no:
+        inv_no = m_no.group(1).upper().replace("_", "-")
+    else:
+        m_no2 = re.search(r"Invoice\s*no\.?\s*[:#-]?\s*([A-Z0-9-]{6,24})", txt, re.I)
+        if m_no2:
+            inv_no = m_no2.group(1).strip()
+
+    # 2. Payment Status
+    invoice_status = "Pending"
+    if ("payment pending" not in low) and (
+        "paid · verified" in low
+        or "payment verified" in low
+        or "paid invoice" in low
+        or "amount paid" in low
+        or re.search(r"\bpayment\s+status\s*[:\-]?\s*paid\b", low)
+    ):
+        invoice_status = "Paid"
+
+    # 3. Slab & Entries
+    slab_key = "single"
+    slab_label = cfg["single_label"]
+    if "do dil" in low or "couple" in low or str(cfg["couple_price"]) in low:
+        slab_key = "couple"
+        slab_label = cfg["couple_label"]
+    elif "og gang" in low or "6255" in txt or "6,255" in txt:
+        slab_key = "custom"
+        slab_label = "OG Gang"
+    elif "slab 2" in low:
+        slab_key = "custom"
+        slab_label = "Slab 2"
+    elif "not early" in low or "slab 1" in low or "single" in low:
+        slab_key = "single"
+        slab_label = cfg["single_label"]
+
+    entry_count = 1
+    m_ent = re.search(r"\b(\d{1,2})\s*(?:couples?|delegates?)\b", low)
+    if m_ent:
+        try:
+            entry_count = max(1, min(20, int(m_ent.group(1))))
+        except ValueError:
+            entry_count = 1
+
+    # 4. Amount extraction (favor Amount payable / Amount paid / Rs / ₹ lines, exclude dates/phones/UTRs)
+    amount: int | None = None
+    m_key_amt = re.search(
+        r"(?:amount\s+payable|amount\s+paid|payment\s+amount|total)\D{0,20}(?:₹|rs\.?|inr)?\s*([1-9]\d{0,2}(?:,\d{2,3})+|[1-9]\d{3,6})\b",
+        txt,
+        re.I,
+    )
+    if m_key_amt:
+        val = int(m_key_amt.group(1).replace(",", ""))
+        if 500 <= val <= 500000 and val not in (2025, 2026, 2027):
+            amount = val
+    if amount is None:
+        # Fallback to OCR INR amount finder + known slab prices
+        candidates: list[int] = []
+        for m in re.finditer(r"(?:₹|rs\.?|inr)\s*([1-9]\d{0,2}(?:,\d{2,3})+|[1-9]\d{3,6})", txt, re.I):
+            val = int(m.group(1).replace(",", ""))
+            if 500 <= val <= 500000 and val not in (2025, 2026, 2027):
+                candidates.append(val)
+        if not candidates:
+            for m in re.finditer(r"\b([1-9]\d{0,2},\d{3}(?:,\d{3})*)\b", txt):
+                val = int(m.group(1).replace(",", ""))
+                if 500 <= val <= 500000:
+                    candidates.append(val)
+        if candidates:
+            known_unit = cfg["couple_price"] if slab_key == "couple" else cfg["single_price"]
+            exact_mult = [c for c in candidates if known_unit > 0 and c % known_unit == 0]
+            amount = exact_mult[0] if exact_mult else max(candidates)
+    if amount is None:
+        unit_def = cfg["couple_price"] if slab_key == "couple" else cfg["single_price"]
+        amount = unit_def * entry_count
+
+    unit_price = max(1, round(amount / entry_count))
+
+    # 5. Delegate Name extraction (line after DELEGATES / DELEGATE or filename fallback like Chintan_Patel-Udaan.pdf)
+    delegate_name = ""
+    skip_words = ("conference delegate", "rotaract", "skk", "jaisalmer", "patan", "invoice", "slab", "price", "payment")
+    for idx, ln in enumerate(lines):
+        if re.fullmatch(r"delegates?\s*:?", ln, re.I):
+            for nxt in lines[idx + 1 : idx + 4]:
+                if len(nxt) >= 2 and not any(sw in nxt.lower() for sw in skip_words) and not nxt.replace(",", "").isdigit():
+                    delegate_name = re.sub(r"[^A-Za-z0-9 &.,'-]", " ", nxt).strip()
+                    delegate_name = " ".join(delegate_name.split())
+                    if delegate_name:
+                        break
+            if delegate_name:
+                break
+        m_inline = re.match(r"^(?:delegates?|participant|name)\s*[:\-]\s*(.+)$", ln, re.I)
+        if m_inline:
+            cand = re.sub(r"[^A-Za-z0-9 &.,'-]", " ", m_inline.group(1)).strip()
+            if len(cand) >= 2 and not any(sw in cand.lower() for sw in skip_words):
+                delegate_name = " ".join(cand.split())
+                break
+
+    if not delegate_name and filename:
+        stem = Path(filename).stem
+        stem = re.sub(r"[-_ ]*udaan[-_ ]*(?:invoice)?$", "", stem, flags=re.I)
+        cleaned = " ".join(re.sub(r"[_]+", " ", stem).split()).strip(" -")
+        if len(cleaned) >= 2 and not cleaned.isdigit() and not cleaned.lower().startswith("uh5"):
+            delegate_name = cleaned
+
+    # 6. Email, Phone, UTR
+    m_email = re.search(r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", txt)
+    email = m_email.group(1) if m_email else ""
+    m_phone = re.search(r"(?:\+91[\s-]?)?\b([6-9]\d{9})\b", txt)
+    phone = m_phone.group(1) if m_phone else ""
+    utr_ref = ""
+    m_utr = re.search(r"(?:utr|ref|txn|upi)[^0-9]{0,12}(\d{12})\b", txt, re.I)
+    if m_utr:
+        utr_ref = m_utr.group(1)
+
+    return {
+        "invoice_no": inv_no,
+        "delegate_name": delegate_name[:120],
+        "slab_key": slab_key,
+        "slab_label": slab_label,
+        "entry_count": entry_count,
+        "unit_price": unit_price,
+        "total_amount": amount,
+        "invoice_status": invoice_status,
+        "email": email,
+        "phone": phone,
+        "utr_ref": utr_ref,
+        "zone": "Zone 3",
+        "food": "Regular",
+    }

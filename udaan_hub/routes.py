@@ -63,6 +63,7 @@ from .services import (
     build_group_breakdowns,
     build_upi_uri,
     export_backup_zip_bytes,
+    extract_pdf_text_lightweight,
     find_sources_for_token,
     format_catering_report,
     format_food_label,
@@ -75,6 +76,7 @@ from .services import (
     import_registrations_csv,
     legacy_connection_info,
     normalize_phone_digits,
+    parse_invoice_text,
     reconcile_bank_statement_csv,
     render_invoice_static_qr_png,
     render_pass_receipt_png,
@@ -87,6 +89,7 @@ from .services import (
     send_payment_confirmation,
     source_config,
     sync_google_sheets,
+    sync_invoice_to_registration,
     sync_one_google_sheet,
     tunnel_manager,
 )
@@ -1783,6 +1786,11 @@ def payment_money_update(rid: int):
             """,
             (final_amt, final_method, final_utr or None, new_ocr_status, final_status, rid),
         )
+        if final_status in ("Paid", "Pending"):
+            con.execute(
+                "UPDATE invoices SET invoice_status = ?, utr_ref = COALESCE(NULLIF(?, ''), utr_ref) WHERE registration_id = ?",
+                (final_status, final_utr or "", rid),
+            )
 
     msg = f"Updated money details for {row['name']} ({final_status}, ₹{int(final_amt or 0):,})."
     record_audit(_actor_name(), "Updated payment amount/UTR", f"UDAAN-{rid:04d} · {row['name']}", msg)
@@ -2519,6 +2527,8 @@ def payment_action(rid: int, action: str):
             abort(404)
         name = row["name"]
         con.execute("UPDATE registrations SET payment_status = ? WHERE id = ?", (new_status, rid))
+        if new_status in ("Paid", "Pending"):
+            con.execute("UPDATE invoices SET invoice_status = ? WHERE registration_id = ?", (new_status, rid))
 
     email_sent_at = None
     msg = f"Payment status updated to {new_status}."
@@ -3883,6 +3893,7 @@ def invoices_desk():
         "paid_count": len(paid_invs),
         "paid_amount": sum(int(x.get("total_amount") or 0) for x in paid_invs),
         "emailed_count": sum(1 for x in inv_rows if (x.get("emailed_at") or "").strip()),
+        "direct_count": sum(1 for x in inv_rows if x.get("registration_id")),
     }
     return render_template(
         "invoices.html",
@@ -3952,11 +3963,24 @@ def create_invoice():
     payment_method = str(request.form.get("payment_method") or body.get("payment_method") or "UPI").strip()[:60]
     utr_ref = str(request.form.get("utr_ref") or body.get("utr_ref") or "").strip()[:60]
     notes = str(request.form.get("notes") or body.get("notes") or "").strip()[:300]
+    zone = format_zone_label(str(request.form.get("zone") or body.get("zone") or "Zone 3"))
+    if zone == "Unassigned":
+        zone = "Zone 3"
+    food = str(request.form.get("food") or body.get("food") or "Regular").strip()[:40] or "Regular"
+    partner_food = str(request.form.get("partner_food") or body.get("partner_food") or "").strip()[:40]
+    invoice_file = str(request.form.get("invoice_file") or body.get("invoice_file") or "").strip()[:160]
+    req_inv_no = re.sub(r"[^A-Za-z0-9_-]", "", str(request.form.get("invoice_no") or body.get("invoice_no") or "").strip())[:32].upper()
+    sync_flag_raw = request.form.get("sync_to_hub") if "sync_to_hub" in request.form else body.get("sync_to_hub")
+    sync_to_hub = True if sync_flag_raw is None else str(sync_flag_raw).strip().lower() not in {"0", "false", "no", "off"}
     created_at = now_ist_iso()
 
     with db_conn() as con:
         max_row = con.execute("SELECT COALESCE(MAX(id), 0) AS mx FROM invoices").fetchone()
-        invoice_no = generate_invoice_number(int(max_row["mx"] or 0) if max_row else 0)
+        invoice_no = req_inv_no or generate_invoice_number(int(max_row["mx"] or 0) if max_row else 0)
+        if req_inv_no:
+            dup = con.execute("SELECT 1 FROM invoices WHERE invoice_no = ?", (invoice_no,)).fetchone()
+            if dup:
+                invoice_no = generate_invoice_number(int(max_row["mx"] or 0) if max_row else 0)
         if registration_id and (not email or not phone):
             reg_row = con.execute("SELECT email, phone FROM registrations WHERE id = ?", (registration_id,)).fetchone()
             if reg_row:
@@ -3967,8 +3991,10 @@ def create_invoice():
             INSERT INTO invoices (
                 invoice_no, registration_id, delegate_name, email, phone,
                 slab_key, slab_label, entry_count, unit_price, total_amount,
-                invoice_status, payment_method, utr_ref, notes, created_by, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                invoice_status, payment_method, utr_ref, notes,
+                zone, food, partner_food, invoice_file, is_direct_entry,
+                created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 invoice_no,
@@ -3985,16 +4011,84 @@ def create_invoice():
                 payment_method,
                 utr_ref,
                 notes,
+                zone,
+                food,
+                partner_food,
+                invoice_file or None,
+                1 if (sync_to_hub and not registration_id) else 0,
                 _actor_name(),
                 created_at,
             ),
         )
         created_row = dict(con.execute("SELECT * FROM invoices WHERE invoice_no = ?", (invoice_no,)).fetchone())
+        if sync_to_hub:
+            linked_rid = sync_invoice_to_registration(con, created_row, create_if_missing=True)
+            if linked_rid:
+                created_row = dict(con.execute("SELECT * FROM invoices WHERE id = ?", (created_row["id"],)).fetchone())
 
     created_row["created_at_ist"] = format_ist_display(created_row.get("created_at"))
-    record_audit(_actor_name(), f"Created {inv_status} invoice", f"{invoice_no} · {delegate_name}", f"₹{total_amount:,} ({slab_label})")
-    publish_event("invoice_created", f"Created invoice {invoice_no} for {delegate_name}", scope="admin")
-    return jsonify({"ok": True, "invoice": created_row, "message": f"Created invoice {invoice_no} ({inv_status})."})
+    hub_tag = f" · UDAAN-{int(created_row['registration_id']):04d}" if created_row.get("registration_id") else ""
+    record_audit(_actor_name(), f"Created {inv_status} invoice", f"{invoice_no} · {delegate_name}{hub_tag}", f"₹{total_amount:,} ({slab_label}, {zone}, {food})")
+    publish_event("invoice_created", f"Created invoice {invoice_no} for {delegate_name} ({zone} · {food})", scope="all")
+    return jsonify({
+        "ok": True,
+        "invoice": created_row,
+        "message": f"Created {inv_status} invoice {invoice_no}" + (f" & added Direct Entry ({zone}, {food})." if sync_to_hub else "."),
+    })
+
+
+@bp.post("/invoices/parse")
+@login_required
+@role_required("admin")
+def parse_uploaded_invoice():
+    """Upload external invoice PDF/image, persist in DB, extract text & structured bill fields."""
+    cfg = get_invoice_settings()
+    uploaded = request.files.get("invoice_file")
+    client_text = request.form.get("raw_text", "").strip()
+    saved_file = request.form.get("saved_file", "").strip()
+    filename = request.form.get("filename", "").strip()
+
+    if uploaded and getattr(uploaded, "filename", ""):
+        filename = uploaded.filename
+        try:
+            saved_file = save_upload(uploaded) or ""
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
+    if not saved_file and not client_text:
+        return jsonify({"ok": False, "error": "Choose an invoice PDF or image screenshot first."}), 400
+
+    combined_text = client_text
+    if saved_file and not combined_text:
+        loaded = get_uploaded_file(saved_file)
+        if loaded:
+            raw_bytes, _ = loaded
+            if saved_file.lower().endswith(".pdf"):
+                combined_text = extract_pdf_text_lightweight(raw_bytes)
+            else:
+                # Server Tesseract OCR when available
+                try:
+                    import pytesseract
+                    from PIL import Image, ImageOps
+
+                    with Image.open(io.BytesIO(raw_bytes)) as im:
+                        im = ImageOps.exif_transpose(im).convert("L")
+                        combined_text = pytesseract.image_to_string(im, config="--psm 6") or ""
+                except Exception:
+                    combined_text = ""
+
+    parsed = parse_invoice_text(combined_text, filename=filename or saved_file, settings=cfg)
+    needs_browser_ocr = not bool(combined_text.strip()) or not parsed.get("delegate_name")
+    file_url = url_for("main.uploaded_file", filename=saved_file) if saved_file else ""
+    return jsonify({
+        "ok": True,
+        "saved_file": saved_file,
+        "file_url": file_url,
+        "is_pdf": saved_file.lower().endswith(".pdf"),
+        "needs_browser_ocr": needs_browser_ocr,
+        "raw_text": combined_text[:3000],
+        "extracted": parsed,
+    })
 
 
 @bp.post("/invoices/settings")
@@ -4097,9 +4191,18 @@ def toggle_invoice_status(iid: int):
         next_status = req_status if req_status in {"Pending", "Paid"} else ("Pending" if row["invoice_status"] == "Paid" else "Paid")
         next_utr = utr_ref or str(row["utr_ref"] or "")
         con.execute("UPDATE invoices SET invoice_status = ?, utr_ref = ? WHERE id = ?", (next_status, next_utr, iid))
-    record_audit(_actor_name(), f"Marked invoice {next_status}", f"{row['invoice_no']} · {row['delegate_name']}", f"₹{int(row['total_amount'] or 0):,}")
-    publish_event("invoice_updated", f"Invoice {row['invoice_no']} marked {next_status}", scope="admin")
-    return jsonify({"ok": True, "id": iid, "invoice_status": next_status, "utr_ref": next_utr, "message": f"Invoice marked {next_status}."})
+        updated_row = con.execute("SELECT * FROM invoices WHERE id = ?", (iid,)).fetchone()
+        linked_rid = sync_invoice_to_registration(con, updated_row, create_if_missing=True)
+    record_audit(_actor_name(), f"Approved/marked invoice {next_status}", f"{row['invoice_no']} · {row['delegate_name']}", f"₹{int(row['total_amount'] or 0):,} synced to Dashboard")
+    publish_event("invoice_updated", f"Invoice {row['invoice_no']} {next_status} — Dashboard updated", scope="all")
+    return jsonify({
+        "ok": True,
+        "id": iid,
+        "registration_id": linked_rid,
+        "invoice_status": next_status,
+        "utr_ref": next_utr,
+        "message": f"Approved Paid & calculated on Dashboard! ({row['delegate_name']})" if next_status == "Paid" else f"Marked {next_status} & synced to Hub.",
+    })
 
 
 @bp.post("/invoices/<int:iid>/email")
@@ -4133,16 +4236,33 @@ def email_invoice(iid: int):
 @login_required
 @role_required("admin")
 def delete_invoice(iid: int):
+    body = request.get_json(silent=True) or {}
+    remove_entry = str(request.form.get("remove_entry") or body.get("remove_entry") or "1").strip().lower() not in {"0", "false", "no"}
+    removed_reg_id = None
     with db_conn() as con:
-        row = con.execute("SELECT invoice_no, delegate_name FROM invoices WHERE id = ?", (iid,)).fetchone()
+        row = con.execute("SELECT id, invoice_no, delegate_name, registration_id FROM invoices WHERE id = ?", (iid,)).fetchone()
         if row:
+            if remove_entry and row["registration_id"]:
+                src_key = f"invoice:{row['invoice_no']}"
+                match_reg = con.execute(
+                    "SELECT id FROM registrations WHERE id = ? AND source_key = ?",
+                    (int(row["registration_id"]), src_key),
+                ).fetchone()
+                if match_reg:
+                    removed_reg_id = int(match_reg["id"])
+                    con.execute("DELETE FROM registrations WHERE id = ?", (removed_reg_id,))
             con.execute("DELETE FROM invoices WHERE id = ?", (iid,))
     if row:
-        record_audit(_actor_name(), "Deleted invoice", f"{row['invoice_no']} · {row['delegate_name']}")
-        publish_event("invoice_deleted", f"Deleted invoice {row['invoice_no']}", scope="admin")
-    msg = f"Deleted invoice {row['invoice_no']}." if row else "Invoice already removed."
+        record_audit(
+            _actor_name(),
+            "Deleted invoice",
+            f"{row['invoice_no']} · {row['delegate_name']}",
+            f"Removed direct Hub entry UDAAN-{removed_reg_id:04d}" if removed_reg_id else "",
+        )
+        publish_event("invoice_deleted", f"Deleted invoice {row['invoice_no']}", scope="all")
+    msg = f"Deleted invoice {row['invoice_no']}" + (f" & direct entry UDAAN-{removed_reg_id:04d}." if removed_reg_id else ".") if row else "Invoice already removed."
     if _is_json_request():
-        return jsonify({"ok": True, "id": iid, "message": msg})
+        return jsonify({"ok": True, "id": iid, "removed_reg_id": removed_reg_id, "message": msg})
     flash(msg, "success")
     return redirect(url_for("main.invoices_desk"))
 

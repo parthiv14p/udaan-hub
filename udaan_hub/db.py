@@ -399,6 +399,11 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             notes TEXT NOT NULL DEFAULT '',
             emailed_at TEXT,
             emailed_to TEXT,
+            zone TEXT NOT NULL DEFAULT 'Zone 3',
+            food TEXT NOT NULL DEFAULT 'Regular',
+            partner_food TEXT NOT NULL DEFAULT '',
+            invoice_file TEXT,
+            is_direct_entry INTEGER NOT NULL DEFAULT 1,
             created_by TEXT NOT NULL DEFAULT 'admin',
             created_at TEXT NOT NULL
         );
@@ -458,6 +463,19 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
     ]:
         if col not in existing_slab_cols:
             con.execute(f"ALTER TABLE slabs ADD COLUMN {col} {definition}")
+
+    existing_inv_cols = {
+        row["name"] for row in con.execute("PRAGMA table_info(invoices)").fetchall()
+    }
+    for col, definition in [
+        ("zone", "TEXT NOT NULL DEFAULT 'Zone 3'"),
+        ("food", "TEXT NOT NULL DEFAULT 'Regular'"),
+        ("partner_food", "TEXT NOT NULL DEFAULT ''"),
+        ("invoice_file", "TEXT"),
+        ("is_direct_entry", "INTEGER NOT NULL DEFAULT 1"),
+    ]:
+        if col not in existing_inv_cols:
+            con.execute(f"ALTER TABLE invoices ADD COLUMN {col} {definition}")
 
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_reg_source_key ON registrations(source_key)")
     con.execute("CREATE INDEX IF NOT EXISTS idx_reg_slab_id ON registrations(slab_id)")
@@ -636,12 +654,22 @@ def _init_postgres_schema(con: _PgConn) -> None:
             notes TEXT NOT NULL DEFAULT '',
             emailed_at TEXT,
             emailed_to TEXT,
+            zone TEXT NOT NULL DEFAULT 'Zone 3',
+            food TEXT NOT NULL DEFAULT 'Regular',
+            partner_food TEXT NOT NULL DEFAULT '',
+            invoice_file TEXT,
+            is_direct_entry INTEGER NOT NULL DEFAULT 1,
             created_by TEXT NOT NULL DEFAULT 'admin',
             created_at TEXT NOT NULL
         )
         """,
         "CREATE INDEX IF NOT EXISTS idx_invoices_reg_id ON invoices(registration_id)",
         "CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(invoice_status)",
+        "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS zone TEXT NOT NULL DEFAULT 'Zone 3'",
+        "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS food TEXT NOT NULL DEFAULT 'Regular'",
+        "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS partner_food TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS invoice_file TEXT",
+        "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS is_direct_entry INTEGER NOT NULL DEFAULT 1",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_badge TEXT",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_subject TEXT",
         "ALTER TABLE slabs ADD COLUMN IF NOT EXISTS email_body TEXT",

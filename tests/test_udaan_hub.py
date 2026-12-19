@@ -2333,6 +2333,105 @@ class UdaanHubTestCase(unittest.TestCase):
             self.assertEqual(cli.post(f"/registrations/{paid_rid}/email-invoice", data={"_csrf": u_csrf}).status_code, 403)
             self.assertEqual(cli.post("/invoices/1/delete", data={"_csrf": u_csrf}).status_code, 403)
 
+    def test_invoice_direct_entry_zone3_regular_approve_and_upload_parse(self) -> None:
+        csrf = self._login()
+
+        # 1. Upload & parse an external invoice (e.g. Chintan Patel PDF/text)
+        fake_pdf = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF"
+        parse_res = self.client.post(
+            "/invoices/parse",
+            data={
+                "_csrf": csrf,
+                "invoice_file": (io.BytesIO(fake_pdf), "Chintan_Patel-Udaan.pdf"),
+                "raw_text": (
+                    "Payment invoice\n"
+                    "Invoice no. UH5-261219-001-ABCD\n"
+                    "DELEGATE\n"
+                    "Chintan Patel\n"
+                    "SLAB\n"
+                    "Do Dil, Ek Bill\n"
+                    "1 couple\n"
+                    "AMOUNT PAYABLE\n"
+                    "₹14,555\n"
+                    "PAYMENT PENDING\n"
+                ),
+            },
+            content_type="multipart/form-data",
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(parse_res.status_code, 200)
+        p_json = parse_res.get_json()
+        self.assertTrue(p_json["ok"])
+        ex = p_json["extracted"]
+        self.assertEqual(ex["delegate_name"], "Chintan Patel")
+        self.assertEqual(ex["invoice_no"], "UH5-261219-001-ABCD")
+        self.assertEqual(ex["slab_key"], "couple")
+        self.assertEqual(ex["total_amount"], 14555)
+        self.assertEqual(ex["invoice_status"], "Pending")
+        self.assertEqual(ex["zone"], "Zone 3")
+        self.assertEqual(ex["food"], "Regular")
+
+        # 2. Save imported Pending Bill -> creates Direct Hub Entry with default Zone 3 & Regular
+        create_res = self.client.post(
+            "/invoices",
+            json={
+                "delegate_name": ex["delegate_name"],
+                "invoice_no": ex["invoice_no"],
+                "slab_key": ex["slab_key"],
+                "slab_label": ex["slab_label"],
+                "entry_count": 1,
+                "unit_price": 14555,
+                "total_amount": 14555,
+                "invoice_status": "Pending",
+                "invoice_file": p_json["saved_file"],
+                "sync_to_hub": True,
+            },
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(create_res.status_code, 200)
+        inv = create_res.get_json()["invoice"]
+        reg_id = inv["registration_id"]
+        self.assertIsNotNone(reg_id)
+
+        with db_mod.db_conn() as con:
+            reg_row = con.execute("SELECT * FROM registrations WHERE id = ?", (reg_id,)).fetchone()
+        self.assertEqual(reg_row["payment_status"], "Pending")
+        self.assertEqual(reg_row["zone"], "Zone 3")
+        self.assertEqual(reg_row["food"], "Regular")
+        self.assertEqual(reg_row["guest_count"], 2)
+
+        # Dashboard shows Pending (14,555 expected, 0 collected, Zone 3 headcount = 2)
+        dash_before = self.client.get("/api/state").get_json()
+        self.assertEqual(dash_before["pending"], 1)
+        self.assertEqual(dash_before["paid"], 0)
+        self.assertEqual(dash_before["revenue"], 0)
+        self.assertEqual(dash_before["expected_revenue"], 14555)
+        self.assertEqual(dash_before["headcount"], 2)
+
+        # 3. Approve Pending Bill -> marks Paid & recalculates Dashboard Revenue & Catering immediately
+        app_res = self.client.post(
+            f"/invoices/{inv['id']}/status",
+            json={"status": "Paid", "utr_ref": "998877665544"},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(app_res.status_code, 200)
+        dash_after = self.client.get("/api/state").get_json()
+        self.assertEqual(dash_after["paid"], 1)
+        self.assertEqual(dash_after["pending"], 0)
+        self.assertEqual(dash_after["revenue"], 14555)
+        self.assertEqual(dash_after["zone_food_matrix"][0]["label"], "Zone 3")
+        self.assertEqual(dash_after["zone_food_matrix"][0]["cells"]["Regular"]["paid"], 2)
+
+        # 4. Deleting the direct invoice removes both the invoice and its direct registration cleanly
+        del_res = self.client.post(
+            f"/invoices/{inv['id']}/delete",
+            json={"remove_entry": "1"},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(del_res.status_code, 200)
+        dash_clean = self.client.get("/api/state").get_json()
+        self.assertEqual(dash_clean["total"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

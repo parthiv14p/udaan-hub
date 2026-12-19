@@ -13,6 +13,8 @@
   let assetsCache = { logo: null, qr: null };
   let fontsInjected = false;
   let pdfLibsPromise = null;
+  let pdfJsPromise = null;
+  let tessPromise = null;
   let currentInv = null;
   let resizeObs = null;
 
@@ -120,6 +122,36 @@
     await pdfLibsPromise;
   }
 
+  async function ensurePdfReader() {
+    if (window.pdfjsLib) return window.pdfjsLib;
+    if (!pdfJsPromise) {
+      pdfJsPromise = loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js").then(() => {
+        if (window.pdfjsLib) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+            "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+        }
+        return window.pdfjsLib;
+      }).catch((err) => {
+        pdfJsPromise = null;
+        throw err;
+      });
+    }
+    return pdfJsPromise;
+  }
+
+  async function ensureTesseract() {
+    if (window.Tesseract) return window.Tesseract;
+    if (!tessPromise) {
+      tessPromise = loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js").then(
+        () => window.Tesseract
+      ).catch((err) => {
+        tessPromise = null;
+        throw err;
+      });
+    }
+    return tessPromise;
+  }
+
   async function loadImageAsAsset(url) {
     const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
     if (!res.ok) throw new Error("Failed loading invoice image asset");
@@ -189,7 +221,7 @@
           <div class="inv-pr">
             <div class="inv-pdr"><span>Delegate Status</span><b style="color:#047857">CONFIRMED · PAID</b></div>
             <div class="inv-pdr"><span>UTR / Reference</span><b>${esc(inv.utr_ref || "Verified by Admin")}</b></div>
-            <div class="inv-pdr"><span>Pass Category</span><b>${esc(inv.slab_label || cfg.singleLabel)}</b></div>
+            <div class="inv-pdr"><span>Zone · Food</span><b>${esc(inv.zone || "Zone 3")} · ${esc(inv.food || "Regular")}</b></div>
             <div class="inv-pdr"><span>Venue</span><b>SKK The Fern Jaisal</b></div>
             <div class="inv-pdr"><span>Email Delivery</span><b>${esc(inv.emailed_to || inv.email || "Ready for Email")}</b></div>
             <div class="inv-co paid">
@@ -311,13 +343,19 @@
     const stage = document.getElementById("inv-stage");
     if (!root || !card || !stage) return;
 
+    // Make sure Create tab is visible so preview stage fits cleanly
+    const createTabBtn = root.querySelector('[data-inv-tab="create"]');
+    if (createTabBtn && createTabBtn.getAttribute("aria-selected") !== "true") {
+      createTabBtn.click();
+    }
+
     currentInv = inv;
     sessionStorage.setItem("udaan-selected-invoice", String(inv.id || inv.invoice_no));
     const cfg = getCfg(root);
     const assets = await ensureAssets(root);
 
     document.getElementById("inv-preview-title").textContent = `Invoice ${inv.invoice_no}`;
-    document.getElementById("inv-preview-sub").textContent = `${inv.delegate_name} · ${inv.invoice_status} · ${inr(inv.total_amount)}`;
+    document.getElementById("inv-preview-sub").textContent = `${inv.delegate_name} · ${inv.invoice_status} · ${inr(inv.total_amount)} (${inv.zone || "Zone 3"} · ${inv.food || "Regular"})`;
     stage.innerHTML = buildBoardingPassHtml(inv, cfg, assets);
     card.hidden = false;
     fitPreviewStage();
@@ -502,7 +540,7 @@
     } finally {
       if (triggerBtn) {
         triggerBtn.disabled = false;
-        triggerBtn.textContent = inv.id === currentInv?.id ? "Send Invoice Mail" : "Mail Invoice";
+        triggerBtn.textContent = inv.id === currentInv?.id ? "Mail Invoice" : "Mail";
       }
     }
   }
@@ -521,24 +559,27 @@
     const paid = hist.filter((x) => x.invoice_status === "Paid");
     const sum = (arr) => arr.reduce((acc, x) => acc + Number(x.total_amount || 0), 0);
     const mailed = hist.filter((x) => Boolean((x.emailed_at || x.emailed_at_ist || "").trim())).length;
+    const directCnt = hist.filter((x) => Boolean(x.registration_id)).length;
 
     const kTotal = document.getElementById("inv-kpi-total");
+    const kDirect = document.getElementById("inv-kpi-direct");
     const kPend = document.getElementById("inv-kpi-pending");
     const kPendCnt = document.getElementById("inv-kpi-pending-cnt");
     const kPaid = document.getElementById("inv-kpi-paid");
     const kPaidCnt = document.getElementById("inv-kpi-paid-cnt");
     const kMail = document.getElementById("inv-kpi-emailed");
     const hCount = document.getElementById("inv-hist-count");
+
     if (kTotal) kTotal.textContent = String(hist.length);
+    if (kDirect) kDirect.textContent = `${directCnt} synced in Hub`;
     if (kPend) kPend.textContent = inr(sum(pending));
-    if (kPendCnt) kPendCnt.textContent = `${pending.length} pending bill(s)`;
+    if (kPendCnt) kPendCnt.textContent = `${pending.length} awaiting payment`;
     if (kPaid) kPaid.textContent = inr(sum(paid));
-    if (kPaidCnt) kPaidCnt.textContent = `${paid.length} verified receipt(s)`;
+    if (kPaidCnt) kPaidCnt.textContent = `${paid.length} counted on Dashboard`;
     if (kMail) kMail.textContent = String(mailed);
     if (hCount) hCount.textContent = `(${hist.length})`;
 
-    const chips = document.querySelectorAll("#inv-hist-chips button[data-inv-filter]");
-    chips.forEach((btn) => {
+    document.querySelectorAll("#inv-hist-chips button[data-inv-filter]").forEach((btn) => {
       const val = btn.dataset.invFilter || "";
       if (!val) btn.textContent = `All (${hist.length})`;
       else if (val === "Pending") btn.textContent = `Pending (${pending.length})`;
@@ -557,12 +598,12 @@
     const filtered = hist.filter((item) => {
       if (statusFilter && item.invoice_status !== statusFilter) return false;
       if (!q) return true;
-      const hay = `${item.invoice_no} ${item.delegate_name} ${item.email || ""} ${item.phone || ""} ${item.slab_label} ${item.utr_ref || ""}`.toLowerCase();
+      const hay = `${item.invoice_no} ${item.delegate_name} ${item.email || ""} ${item.phone || ""} ${item.slab_label} ${item.zone || ""} ${item.food || ""} ${item.utr_ref || ""}`.toLowerCase();
       return hay.includes(q);
     });
 
     if (!filtered.length) {
-      listEl.innerHTML = `<div class="empty-state" style="padding:24px">${hist.length ? "No invoices match your filter." : "No invoices created yet. Generate your first Pending or Paid invoice above."}</div>`;
+      listEl.innerHTML = `<div class="empty-state" style="padding:24px">${hist.length ? "No invoices match your filter." : "No invoices created yet. Create a Direct Entry or upload an existing PDF/image invoice above."}</div>`;
       return;
     }
 
@@ -570,34 +611,89 @@
       const isPaid = item.invoice_status === "Paid";
       const isCouple = String(item.slab_key || "").includes("couple") || String(item.slab_label || "").toLowerCase().includes("couple") || String(item.slab_label || "").toLowerCase().includes("do dil");
       const entryTxt = `${item.entry_count || 1} ${isCouple ? (item.entry_count > 1 ? "couples" : "couple") : (item.entry_count > 1 ? "delegates" : "delegate")}`;
-      const regBadge = item.registration_id ? ` · UDAAN-${String(item.registration_id).padStart(4, "0")}` : "";
+      const regTag = item.registration_id ? `UDAAN-${String(item.registration_id).padStart(4, "0")}` : "";
+      const regLink = item.registration_id ? `<a class="pill neutral" style="text-decoration:none" href="/payments?selected=${item.registration_id}">${esc(regTag)} · ${esc(item.zone || "Zone 3")} · ${esc(item.food || "Regular")}</a>` : `<span class="pill warning">${esc(item.zone || "Zone 3")} · ${esc(item.food || "Regular")}</span>`;
       const mailInfo = item.emailed_to ? `<span class="pill paid">Mailed → ${esc(item.emailed_to)}</span>` : "";
       const utrInfo = item.utr_ref ? `<span class="pill neutral mono">UTR ${esc(item.utr_ref)}</span>` : "";
+      const fileLink = item.invoice_file ? `<a class="btn small" target="_blank" rel="noopener" href="/uploads/${encodeURIComponent(item.invoice_file)}">Uploaded File ↗</a>` : "";
+
       return `
         <article class="inv-hist-row ${isPaid ? "is-paid" : ""}" data-inv-id="${item.id}">
           <div class="inv-hist-top">
             <div style="min-width:0">
-              <strong style="font-size:15px">${esc(item.delegate_name)}</strong>
-              <div class="sub-text mono" style="margin:2px 0 0">${esc(item.invoice_no)}${esc(regBadge)} · ${esc(item.slab_label)} (${esc(entryTxt)})</div>
-              <div class="sub-text" style="margin:2px 0 0">${esc(item.created_at_ist || item.created_at)}${item.email ? ` · ${esc(item.email)}` : ""}</div>
+              <strong style="font-size:15.5px">${esc(item.delegate_name)}</strong>
+              <div class="sub-text mono" style="margin:2px 0 0">${esc(item.invoice_no)} · ${esc(item.slab_label)} (${esc(entryTxt)})</div>
+              <div class="sub-text" style="margin:2px 0 0">${esc(item.created_at_ist || item.created_at)}${item.email ? ` · ${esc(item.email)}` : ""}${item.phone ? ` · ${esc(item.phone)}` : ""}</div>
             </div>
             <div style="text-align:right;flex-shrink:0">
-              <div class="tnum" style="font-size:17px;font-weight:800">${esc(inr(item.total_amount))}</div>
+              <div class="tnum" style="font-size:18px;font-weight:800">${esc(inr(item.total_amount))}</div>
               <span class="pill ${isPaid ? "paid" : "pending"}">${esc(item.invoice_status)}</span>
             </div>
           </div>
-          ${(mailInfo || utrInfo) ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${mailInfo}${utrInfo}</div>` : ""}
+          <div style="display:flex;gap:6px;flex-wrap:wrap">${regLink}${mailInfo}${utrInfo}</div>
           <div class="actions-row">
+            ${isPaid
+              ? `<button type="button" class="btn small ghost" data-inv-act="toggle">Set Pending</button>`
+              : `<button type="button" class="btn small success" data-inv-act="approve">✓ Approve Paid</button>`}
             <button type="button" class="btn small primary" data-inv-act="open">Preview</button>
             <button type="button" class="btn small" data-inv-act="dl">PDF</button>
             <button type="button" class="btn small" data-inv-act="wa">WhatsApp</button>
-            <button type="button" class="btn small success" data-inv-act="mail">${item.emailed_to ? "Resend Mail" : "Mail Invoice"}</button>
-            <button type="button" class="btn small ghost" data-inv-act="toggle">${isPaid ? "Mark Pending" : "Mark Paid"}</button>
+            <button type="button" class="btn small ${isPaid ? "success" : ""}" data-inv-act="mail">${item.emailed_to ? "Resend Mail" : "Mail"}</button>
+            ${fileLink}
             <button type="button" class="btn small danger" data-inv-act="del">Delete</button>
           </div>
         </article>
       `;
     }).join("");
+  }
+
+  async function extractBrowserFileTextAndVisual(file, visualBox, statusEl) {
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    let browserText = "";
+
+    if (isPdf) {
+      statusEl.textContent = "Rendering PDF page 1…";
+      try {
+        const pdfjs = await ensurePdfReader();
+        const buf = await file.arrayBuffer();
+        const pdfDoc = await pdfjs.getDocument({ data: buf }).promise;
+        const page = await pdfDoc.getPage(1);
+
+        try {
+          const tc = await page.getTextContent();
+          browserText = tc.items.map((it) => it.str || "").join(" ").trim();
+        } catch {}
+
+        const viewport = page.getViewport({ scale: 1.8 });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        const ctx = canvas.getContext("2d");
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        visualBox.innerHTML = "";
+        visualBox.appendChild(canvas);
+
+        if (browserText.length < 25) {
+          statusEl.textContent = "Reading text from PDF image (OCR)…";
+          const Tess = await ensureTesseract();
+          const worker = await Tess.createWorker("eng");
+          try {
+            const ret = await worker.recognize(canvas);
+            browserText = ret?.data?.text || "";
+          } finally {
+            await worker.terminate();
+          }
+        }
+      } catch {
+        // Ignore if CDN blocked; server parser still saves file & extracts filename/embedded text
+      }
+      return browserText;
+    }
+
+    // Standard image preview + optional OCR
+    const objUrl = URL.createObjectURL(file);
+    visualBox.innerHTML = `<img src="${objUrl}" alt="Uploaded invoice preview">`;
+    return "";
   }
 
   function initInvoicesPage() {
@@ -624,6 +720,18 @@
     } catch {
       participants = [];
     }
+
+    // Tab switcher
+    root.querySelectorAll("[data-inv-tab]").forEach((tabBtn) => {
+      tabBtn.onclick = () => {
+        const target = tabBtn.dataset.invTab;
+        root.querySelectorAll("[data-inv-tab]").forEach((b) => b.setAttribute("aria-selected", b === tabBtn ? "true" : "false"));
+        root.querySelectorAll("[data-inv-panel]").forEach((pnl) => {
+          pnl.hidden = pnl.dataset.invPanel !== target;
+        });
+        fitPreviewStage();
+      };
+    });
 
     const cfg = getCfg(root);
     let selStatus = document.querySelector('[data-inv-status][aria-checked="true"]')?.dataset.invStatus || "Pending";
@@ -657,7 +765,7 @@
       }
 
       if (nameLbl) nameLbl.textContent = selSlab === "couple" ? "Delegate names (couple)" : "Delegate name";
-      if (nameInp) nameInp.placeholder = selSlab === "couple" ? "Both delegates' names" : "Parthiv Patel";
+      if (nameInp) nameInp.placeholder = selSlab === "couple" ? "Both delegates' names" : "Chintan Patel";
       if (document.getElementById("inv-entries-label")) {
         document.getElementById("inv-entries-label").textContent = selSlab === "couple" ? "Number of couples" : "Number of delegates";
       }
@@ -753,6 +861,9 @@
         delegate_name: name,
         email,
         phone: (document.getElementById("inv-delegate-phone")?.value || "").trim(),
+        zone: document.getElementById("inv-zone")?.value || "Zone 3",
+        food: document.getElementById("inv-food")?.value || "Regular",
+        sync_to_hub: document.getElementById("inv-sync-to-hub")?.checked !== false,
         invoice_status: selStatus,
         slab_key: selSlab,
         slab_label: selSlab === "couple"
@@ -820,6 +931,170 @@
     }
     document.getElementById("inv-btn-gen-mail")?.addEventListener("click", () => createAndSaveInvoice(true));
 
+    // Upload External Invoice (PDF / Image) -> Auto-Read & Direct Entry
+    const upInput = document.getElementById("inv-upload-file");
+    const upStatus = document.getElementById("inv-upload-status");
+    const upVisual = document.getElementById("inv-upload-preview");
+    const upSlab = document.getElementById("inv-up-slab");
+    const upCustomWrap = document.getElementById("inv-up-custom-lbl-wrap");
+    if (upSlab) {
+      upSlab.onchange = () => {
+        if (upCustomWrap) upCustomWrap.hidden = upSlab.value !== "custom";
+        const ent = Math.max(1, parseInt(document.getElementById("inv-up-entries")?.value || "1", 10) || 1);
+        const amtInp = document.getElementById("inv-up-amount");
+        if (amtInp && upSlab.value !== "custom") {
+          amtInp.value = String((upSlab.value === "couple" ? cfg.couplePrice : cfg.singlePrice) * ent);
+        }
+      };
+    }
+
+    if (upInput) {
+      upInput.onchange = async () => {
+        const file = upInput.files?.[0];
+        if (!file) return;
+        upStatus.textContent = "Uploading & scanning invoice…";
+
+        const browserText = await extractBrowserFileTextAndVisual(file, upVisual, upStatus);
+        const fd = new FormData();
+        fd.append("_csrf", getCsrf());
+        fd.append("invoice_file", file);
+        if (browserText) fd.append("raw_text", browserText);
+
+        try {
+          const res = await fetch("/invoices/parse", {
+            method: "POST",
+            headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": getCsrf(), Accept: "application/json" },
+            body: fd,
+          });
+          let data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            upStatus.textContent = data.error || "Could not parse uploaded file.";
+            toast(upStatus.textContent, "error");
+            return;
+          }
+
+          document.getElementById("inv-up-saved-file").value = data.saved_file || "";
+          // For image uploads on cloud where server Tesseract is missing, run Tesseract.js in browser!
+          if (!data.is_pdf && data.needs_browser_ocr && data.file_url) {
+            upStatus.textContent = "Running browser OCR on invoice image…";
+            try {
+              const Tess = await ensureTesseract();
+              const worker = await Tess.createWorker("eng");
+              try {
+                const ret = await worker.recognize(data.file_url);
+                const imgText = ret?.data?.text || "";
+                if (imgText.trim()) {
+                  const reFd = new FormData();
+                  reFd.append("_csrf", getCsrf());
+                  reFd.append("saved_file", data.saved_file);
+                  reFd.append("filename", file.name);
+                  reFd.append("raw_text", imgText);
+                  const reRes = await fetch("/invoices/parse", {
+                    method: "POST",
+                    headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": getCsrf(), Accept: "application/json" },
+                    body: reFd,
+                  });
+                  const reData = await reRes.json().catch(() => ({}));
+                  if (reRes.ok && reData.ok) data = reData;
+                }
+              } finally {
+                await worker.terminate();
+              }
+            } catch {}
+          }
+
+          const ex = data.extracted || {};
+          document.getElementById("inv-up-name").value = ex.delegate_name || "";
+          document.getElementById("inv-up-no").value = ex.invoice_no || "";
+          document.getElementById("inv-up-entries").value = String(ex.entry_count || 1);
+          document.getElementById("inv-up-amount").value = String(ex.total_amount || cfg.singlePrice);
+          document.getElementById("inv-up-status").value = ex.invoice_status === "Paid" ? "Paid" : "Pending";
+          document.getElementById("inv-up-zone").value = "Zone 3";
+          document.getElementById("inv-up-food").value = "Regular";
+          if (ex.email) document.getElementById("inv-up-email").value = ex.email;
+          if (ex.phone) document.getElementById("inv-up-phone").value = ex.phone;
+          if (ex.utr_ref) document.getElementById("inv-up-utr").value = ex.utr_ref;
+          if (upSlab) {
+            upSlab.value = ex.slab_key === "couple" ? "couple" : ex.slab_key === "custom" ? "custom" : "single";
+            if (upCustomWrap) upCustomWrap.hidden = upSlab.value !== "custom";
+            if (upSlab.value === "custom") document.getElementById("inv-up-custom-label").value = ex.slab_label || "";
+          }
+          upStatus.textContent = `Extracted: ${ex.delegate_name || "Check Name"} · ${inr(ex.total_amount)} (${ex.invoice_status})`;
+          toast("Invoice scanned! Review fields & click Import to add to Hub.", "success");
+        } catch {
+          upStatus.textContent = "Network error while reading invoice.";
+        }
+      };
+    }
+
+    const upForm = document.getElementById("inv-upload-form");
+    if (upForm) {
+      upForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const name = (document.getElementById("inv-up-name")?.value || "").replace(/\s+/g, " ").trim();
+        if (!name) {
+          toast("Enter delegate name from the uploaded invoice.", "error");
+          return;
+        }
+        const sk = document.getElementById("inv-up-slab")?.value || "single";
+        const ent = Math.max(1, parseInt(document.getElementById("inv-up-entries")?.value || "1", 10) || 1);
+        const totAmt = Math.max(1, parseInt(document.getElementById("inv-up-amount")?.value || String(cfg.singlePrice), 10) || cfg.singlePrice);
+        const sLbl = sk === "couple"
+          ? cfg.coupleLabel
+          : sk === "custom"
+            ? (document.getElementById("inv-up-custom-label")?.value || "").trim() || "Custom Pass"
+            : cfg.singleLabel;
+
+        const btn = document.getElementById("inv-up-submit");
+        if (btn) btn.disabled = true;
+        try {
+          const res = await fetch("/invoices", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Requested-With": "XMLHttpRequest",
+              "X-CSRF-Token": getCsrf(),
+              Accept: "application/json",
+            },
+            body: JSON.stringify({
+              delegate_name: name,
+              invoice_no: (document.getElementById("inv-up-no")?.value || "").trim(),
+              slab_key: sk,
+              slab_label: sLbl,
+              entry_count: ent,
+              unit_price: Math.round(totAmt / ent),
+              total_amount: totAmt,
+              invoice_status: document.getElementById("inv-up-status")?.value || "Pending",
+              zone: document.getElementById("inv-up-zone")?.value || "Zone 3",
+              food: document.getElementById("inv-up-food")?.value || "Regular",
+              email: (document.getElementById("inv-up-email")?.value || "").trim(),
+              phone: (document.getElementById("inv-up-phone")?.value || "").trim(),
+              utr_ref: (document.getElementById("inv-up-utr")?.value || "").trim(),
+              invoice_file: (document.getElementById("inv-up-saved-file")?.value || "").trim(),
+              sync_to_hub: true,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok || !data.invoice) {
+            toast(data.error || "Could not import invoice entry.", "error");
+            return;
+          }
+          setHistory([data.invoice, ...getHistory().filter((x) => x.id !== data.invoice.id)]);
+          updateKpis();
+          renderHistoryList();
+          upForm.reset();
+          document.getElementById("inv-up-zone").value = "Zone 3";
+          document.getElementById("inv-up-food").value = "Regular";
+          document.getElementById("inv-upload-file").value = "";
+          upStatus.textContent = "Imported into Hub! Upload another invoice anytime.";
+          upVisual.innerHTML = '<span class="sub-text">Uploaded invoice preview cleared — ready for next file.</span>';
+          toast(data.message || "Added uploaded invoice into UDAAN HUB!", "success");
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      };
+    }
+
     document.getElementById("inv-act-dl")?.addEventListener("click", async (e) => {
       if (!currentInv) return;
       const btn = e.currentTarget;
@@ -842,6 +1117,13 @@
 
     document.getElementById("inv-act-mail")?.addEventListener("click", (e) => {
       if (currentInv) emailInvoiceWithOptionalPdf(currentInv, e.currentTarget);
+    });
+
+    document.getElementById("inv-act-close")?.addEventListener("click", () => {
+      const card = document.getElementById("inv-preview-card");
+      if (card) card.hidden = true;
+      sessionStorage.removeItem("udaan-selected-invoice");
+      currentInv = null;
     });
 
     document.getElementById("inv-hist-search")?.addEventListener("input", renderHistoryList);
@@ -881,8 +1163,8 @@
           await shareInvoiceWhatsApp(inv, btn);
         } else if (act === "mail") {
           await emailInvoiceWithOptionalPdf(inv, btn);
-        } else if (act === "toggle") {
-          const nextStatus = inv.invoice_status === "Paid" ? "Pending" : "Paid";
+        } else if (act === "approve" || act === "toggle") {
+          const nextStatus = act === "approve" ? "Paid" : (inv.invoice_status === "Paid" ? "Pending" : "Paid");
           btn.disabled = true;
           try {
             const res = await fetch(`/invoices/${inv.id}/status`, {
@@ -898,6 +1180,7 @@
             const data = await res.json().catch(() => ({}));
             if (res.ok && data.ok) {
               inv.invoice_status = data.invoice_status;
+              if (data.registration_id) inv.registration_id = data.registration_id;
               updateKpis();
               renderHistoryList();
               if (currentInv && currentInv.id === inv.id) renderPreview(inv, false);
@@ -909,16 +1192,18 @@
             btn.disabled = false;
           }
         } else if (act === "del") {
-          if (!window.confirm(`Permanently delete invoice ${inv.invoice_no} (${inv.delegate_name})?`)) return;
+          if (!window.confirm(`Permanently delete invoice ${inv.invoice_no} (${inv.delegate_name})? Any direct Hub entry created by this invoice will also be removed.`)) return;
           btn.disabled = true;
           try {
             const res = await fetch(`/invoices/${inv.id}/delete`, {
               method: "POST",
               headers: {
+                "Content-Type": "application/json",
                 "X-Requested-With": "XMLHttpRequest",
                 "X-CSRF-Token": getCsrf(),
                 Accept: "application/json",
               },
+              body: JSON.stringify({ remove_entry: "1" }),
             });
             const data = await res.json().catch(() => ({}));
             if (res.ok && data.ok) {
