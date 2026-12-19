@@ -216,18 +216,32 @@
               <label for="inv-delegate-phone">WhatsApp Phone</label>
               <input id="inv-delegate-phone" type="text" value="{{ prefill.phone if prefill else '' }}" placeholder="9876543210">
             </div>
-            <div class="field">
-              <label for="inv-zone">Default Zone</label>
-              <select id="inv-zone">
-                <option value="Zone 3" selected>Zone 3 (Default)</option>
-                <option value="Zone 1">Zone 1</option>
-                <option value="Zone 2">Zone 2</option>
-              </select>
+          </div>
+
+          <div class="field">
+            <label>Conference Zone (All Zones Supported · Default Zone 3)</label>
+            <input type="hidden" id="inv-zone" value="Zone 3">
+            <div class="inv-pill-seg" role="radiogroup" aria-label="Zone selection">
+              <button type="button" class="inv-pill-btn" data-inv-zone="Zone 1" aria-checked="false">Zone 1</button>
+              <button type="button" class="inv-pill-btn" data-inv-zone="Zone 2" aria-checked="false">Zone 2</button>
+              <button type="button" class="inv-pill-btn" data-inv-zone="Zone 3" aria-checked="true">Zone 3 ★</button>
             </div>
+          </div>
+
+          <div class="form-grid">
             <div class="field">
-              <label for="inv-food">Default Food</label>
-              <select id="inv-food">
-                <option value="Regular" selected>Regular (Default)</option>
+              <label>Food Preference</label>
+              <input type="hidden" id="inv-food" value="Regular">
+              <div class="inv-pill-seg two" role="radiogroup" aria-label="Food selection">
+                <button type="button" class="inv-pill-btn emerald" data-inv-food="Regular" aria-checked="true">Regular ★</button>
+                <button type="button" class="inv-pill-btn emerald" data-inv-food="Jain" aria-checked="false">Jain</button>
+              </div>
+            </div>
+            <div class="field" id="inv-partner-food-wrap" {% if not prefill or prefill.slab_key != 'couple' %}hidden{% endif %}>
+              <label for="inv-partner-food">Partner Food (Couple)</label>
+              <select id="inv-partner-food">
+                <option value="">Same as Delegate</option>
+                <option value="Regular">Regular</option>
                 <option value="Jain">Jain</option>
               </select>
             </div>
@@ -244,10 +258,15 @@
             </div>
           </div>
 
-          <label class="check-row" style="font-size:12.5px">
-            <input type="checkbox" id="inv-sync-to-hub" checked>
-            Auto-create Direct Entry on Hub Dashboard (Zone 3 · Regular)
-          </label>
+          <div class="field">
+            <label>Hub Entry Sync Mode</label>
+            <input type="hidden" id="inv-sync-mode" value="after_paid">
+            <div class="inv-pill-seg two" role="radiogroup" aria-label="Hub sync mode">
+              <button type="button" class="inv-pill-btn emerald" data-inv-sync-mode="after_paid" aria-checked="true">Auto-Add After Paid ★</button>
+              <button type="button" class="inv-pill-btn" data-inv-sync-mode="immediate" aria-checked="false">Add Immediately</button>
+            </div>
+            <span class="sub-text" style="margin:4px 0 0">Paid receipts &amp; approved Pending bills automatically create the Hub registration with chosen Zone &amp; Food.</span>
+          </div>
 
           <div class="inv-ticket-sum">
             <div>
@@ -391,7 +410,7 @@
 
           <div class="form-grid">
             <div class="field">
-              <label for="inv-up-zone">Zone (Default Zone 3)</label>
+              <label for="inv-up-zone">Zone (Zone 1, 2 or Default 3)</label>
               <select id="inv-up-zone">
                 <option value="Zone 3" selected>Zone 3 (Default)</option>
                 <option value="Zone 1">Zone 1</option>
@@ -399,10 +418,25 @@
               </select>
             </div>
             <div class="field">
-              <label for="inv-up-food">Food (Default Regular)</label>
+              <label for="inv-up-food">Food Preference</label>
               <select id="inv-up-food">
                 <option value="Regular" selected>Regular (Default)</option>
                 <option value="Jain">Jain</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="inv-up-partner-food">Partner Food (If Couple)</label>
+              <select id="inv-up-partner-food">
+                <option value="">Same as Delegate</option>
+                <option value="Regular">Regular</option>
+                <option value="Jain">Jain</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="inv-up-sync-mode">Hub Entry Timing</label>
+              <select id="inv-up-sync-mode">
+                <option value="after_paid" selected>Auto-Add After Paid (Recommended)</option>
+                <option value="immediate">Add Immediately (Pending + Paid)</option>
               </select>
             </div>
             <div class="field">

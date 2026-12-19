@@ -3710,3 +3710,182 @@ button.ig-stat:hover {
   border-radius: 8px;
   box-shadow: var(--shadow-sm);
 }
+
+/* Zone & Food Colorful Quick-Pick Pills */
+.inv-pill-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.inv-pill-seg.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.inv-pill-btn {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.inv-pill-btn[aria-checked="true"] {
+  border-color: var(--indigo);
+  background: var(--indigo-grad);
+  color: #ffffff;
+  box-shadow: 0 6px 14px -4px rgba(86, 108, 247, 0.45);
+}
+
+.inv-pill-btn.emerald[aria-checked="true"] {
+  border-color: #059669;
+  background: linear-gradient(135deg, #059669, #10b981);
+  color: #ffffff;
+  box-shadow: 0 6px 14px -4px rgba(16, 185, 129, 0.4);
+}
+
+/* Unique Royal Emerald & Gold VIP Paid Receipt Boarding Pass (No QR!) */
+.inv-paper.is-paid {
+  background: #041e19;
+}
+
+.inv-paper.is-paid .inv-sky {
+  background: linear-gradient(180deg, #041e19 0%, #093b30 48%, #13684c 86%, #e7b94c 100%);
+}
+
+.inv-paper.is-paid .inv-hr .inv-it {
+  color: #ffe28a;
+}
+
+.inv-paper.is-paid .inv-pass {
+  background: linear-gradient(180deg, #fffdf6 0%, #fbf5e4 100%);
+  border-top: 4px solid #d4a64a;
+}
+
+.inv-paper.is-paid .inv-cap {
+  color: #065f46;
+}
+
+.inv-paper.is-paid .inv-city {
+  color: #053328;
+}
+
+.inv-paper.is-paid .inv-sb {
+  background: linear-gradient(135deg, #052820 0%, #0b4a3a 100%);
+  border: 1px solid rgba(231, 185, 76, 0.35);
+}
+
+.inv-paper.is-paid .inv-sb .inv-lab {
+  color: #ffe28a;
+}
+
+.inv-paper.is-paid .inv-enn b {
+  color: #ffe28a;
+}
+
+.inv-paper.is-paid .inv-pf::before {
+  border-top-color: rgba(16, 185, 129, 0.45);
+}
+
+.inv-paper.is-paid .inv-pf span {
+  background: #fcf6e7;
+  color: #047857;
+}
+
+.inv-paper.is-paid .inv-nl,
+.inv-paper.is-paid .inv-nr {
+  background: #041e19;
+}
+
+.inv-vip-seal-card {
+  background: linear-gradient(155deg, #052820 0%, #0b4637 100%);
+  border: 2px solid #d4a64a;
+  border-radius: 16px;
+  padding: 18px 14px;
+  color: #fbefd3;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 10px 24px rgba(5, 40, 32, 0.24);
+}
+
+.inv-vip-crest {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffe89e 0%, #d4a64a 100%);
+  color: #052820;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 0 4px rgba(212, 166, 74, 0.25);
+}
+
+.inv-vip-passid {
+  font: 800 20px/1 "JetBrains Mono", monospace;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+}
+
+.inv-vip-pill {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid #34d399;
+  color: #6ee7b7;
+  font: 700 10px/1 "Hind", sans-serif;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.inv-vip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.inv-vip-tile {
+  background: #ffffff;
+  border: 1px solid #e5d5b0;
+  border-left: 3px solid #047857;
+  border-radius: 10px;
+  padding: 8px 11px;
+}
+
+.inv-vip-tile small {
+  display: block;
+  font: 700 9.5px/1.1 "Hind", sans-serif;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #8c6d32;
+}
+
+.inv-vip-tile b {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #052820;
+  word-break: break-word;
+}
+
+.inv-vip-auth {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #c69a3b;
+  background: linear-gradient(90deg, #ecfdf5, #fef9ec);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: #064e3b;
+}

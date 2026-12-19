@@ -3971,7 +3971,7 @@ def create_invoice():
     invoice_file = str(request.form.get("invoice_file") or body.get("invoice_file") or "").strip()[:160]
     req_inv_no = re.sub(r"[^A-Za-z0-9_-]", "", str(request.form.get("invoice_no") or body.get("invoice_no") or "").strip())[:32].upper()
     sync_flag_raw = request.form.get("sync_to_hub") if "sync_to_hub" in request.form else body.get("sync_to_hub")
-    sync_to_hub = True if sync_flag_raw is None else str(sync_flag_raw).strip().lower() not in {"0", "false", "no", "off"}
+    sync_to_hub = True if (inv_status == "Paid" or sync_flag_raw is None) else str(sync_flag_raw).strip().lower() not in {"0", "false", "no", "off"}
     created_at = now_ist_iso()
 
     with db_conn() as con:
@@ -4033,7 +4033,11 @@ def create_invoice():
     return jsonify({
         "ok": True,
         "invoice": created_row,
-        "message": f"Created {inv_status} invoice {invoice_no}" + (f" & added Direct Entry ({zone}, {food})." if sync_to_hub else "."),
+        "message": (
+            f"Created {inv_status} invoice {invoice_no} & added Hub entry ({zone} · {food})."
+            if sync_to_hub
+            else f"Created Pending invoice {invoice_no} ({zone} · {food}). Will auto-add to Hub when marked Paid!"
+        ),
     })
 
 

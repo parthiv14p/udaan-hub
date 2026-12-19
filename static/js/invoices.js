@@ -204,28 +204,40 @@
 
     const stubBody = isPaid
       ? `
-        <div class="inv-pf"><i class="inv-nl"></i><i class="inv-nr"></i><span>Official Payment Receipt</span></div>
-        <div class="inv-ph">VERIFIED TRANSACTION &amp; PASS SUMMARY</div>
+        <div class="inv-pf"><i class="inv-nl"></i><i class="inv-nr"></i><span>✦ Official VIP Pass Receipt ✦</span></div>
+        <div class="inv-ph" style="color:#047857">OFFICIAL SEAT LOCKED · NO PAYMENT DUE</div>
         <div class="inv-stub">
           <div class="inv-sa">
-            <div class="inv-qf">
-              <img data-keep="qr" src="${assets.qr.data}" alt="Official UPI / Verification QR">
-              <small>Verified Receipt</small>
-            </div>
-            <div style="margin-top:6px">
-              <div class="inv-pdr"><span>Ref ID</span><b>${esc(regRef)}</b></div>
-              <div class="inv-pdr"><span>Mode</span><b>${esc(inv.payment_method || "UPI")}</b></div>
-              <div class="inv-pdr"><span>Amount Paid</span><b class="hi paid">${amtHtml}</b></div>
+            <div class="inv-vip-seal-card">
+              <div class="inv-vip-crest">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+              </div>
+              <small style="font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:#ffe28a">Official Pass ID</small>
+              <div class="inv-vip-passid">${esc(regRef)}</div>
+              <span class="inv-vip-pill">✓ Confirmed Delegate</span>
+              <div style="width:100%;border-top:1px solid rgba(255,255,255,.16);padding-top:8px;margin-top:4px;font-size:11.5px;display:flex;justify-content:space-between">
+                <span style="color:#a7f3d0">Settled</span>
+                <b style="color:#ffe28a">${amtHtml}</b>
+              </div>
+              <div style="width:100%;font-size:11.5px;display:flex;justify-content:space-between">
+                <span style="color:#a7f3d0">Mode</span>
+                <b style="color:#ffffff">${esc(inv.payment_method || "UPI")}</b>
+              </div>
             </div>
           </div>
           <div class="inv-pr">
-            <div class="inv-pdr"><span>Delegate Status</span><b style="color:#047857">CONFIRMED · PAID</b></div>
-            <div class="inv-pdr"><span>UTR / Reference</span><b>${esc(inv.utr_ref || "Verified by Admin")}</b></div>
-            <div class="inv-pdr"><span>Zone · Food</span><b>${esc(inv.zone || "Zone 3")} · ${esc(inv.food || "Regular")}</b></div>
-            <div class="inv-pdr"><span>Venue</span><b>SKK The Fern Jaisal</b></div>
-            <div class="inv-pdr"><span>Email Delivery</span><b>${esc(inv.emailed_to || inv.email || "Ready for Email")}</b></div>
-            <div class="inv-co paid">
-              <b>Payment verified by Team UDAAN : HIGH FIVE.</b> Thank you for completing your registration payment of <b>${amtHtml}</b>. Present your Pass ID <b>${esc(regRef)}</b> at the welcome desk in Jaisalmer.
+            <div class="inv-vip-grid">
+              <div class="inv-vip-tile"><small>Conference Zone</small><b>${esc(inv.zone || "Zone 3")} Access</b></div>
+              <div class="inv-vip-tile"><small>Dining Preference</small><b>${esc(inv.food || "Regular")}${inv.partner_food ? ` + ${esc(inv.partner_food)}` : ""}</b></div>
+              <div class="inv-vip-tile"><small>UTR / Ref No.</small><b>${esc(inv.utr_ref || "Admin Verified")}</b></div>
+              <div class="inv-vip-tile"><small>Email Receipt</small><b>${esc(inv.emailed_to || inv.email || "Issued in Hub")}</b></div>
+            </div>
+            <div class="inv-vip-auth">
+              <div>
+                <strong style="display:block;font-size:12.5px;color:#052820">Verified &amp; Settled in Full · Ready for Jaisalmer Check-In</strong>
+                <span>Carry a valid Photo ID &amp; quote Pass ID <b>${esc(regRef)}</b> at SKK The Fern Jaisal welcome desk.</span>
+              </div>
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#047857" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
             </div>
           </div>
         </div>`
@@ -251,33 +263,33 @@
         </div>`;
 
     const noticeBar = isPaid
-      ? `<div class="inv-nb paid"><i>“Thank you! Your registration payment for UDAAN : HIGH FIVE has been verified by the organising team. Carry a valid photo ID at conference check-in.”</i><b>Payment status: PAID · VERIFIED</b></div>`
+      ? `<div class="inv-nb paid"><i>“Welcome aboard UDAAN : HIGH FIVE, Jaisalmer! Your conference registration, stay zone &amp; hospitality pass are officially confirmed.”</i><b>Payment status: PAID IN FULL · VIP VERIFIED</b></div>`
       : `<div class="inv-nb"><i>“Please complete your payment using the QR code provided above. Your conference registration will be confirmed only after successful payment verification by the UDAAN organising team.”</i><b>Payment status: PENDING</b></div>`;
 
     return `
-      <div class="inv-paper">
+      <div class="inv-paper${isPaid ? " is-paid" : ""}">
         <div class="inv-sky">
           ${starsSvg()}
           <i class="inv-sun"></i>
-          <div class="inv-fortbg">${fortSvg("#15183b", 1)}</div>
+          <div class="inv-fortbg">${fortSvg(isPaid ? "#041e19" : "#15183b", 1)}</div>
           <div class="inv-lgp"><img data-keep="logo" src="${assets.logo.data}" alt="UDAAN: HIGH FIVE logo"></div>
           <div class="inv-hr">
-            <div class="inv-it">${isPaid ? "Paid Invoice" : "Payment invoice"}</div>
-            <div class="inv-kv"><span>Invoice no.</span><b>${esc(inv.invoice_no)}</b></div>
-            <div class="inv-kv"><span>Invoice date</span><b>${dateTxt}</b></div>
+            <div class="inv-it">${isPaid ? "VIP Paid Receipt" : "Payment invoice"}</div>
+            <div class="inv-kv"><span>${isPaid ? "Receipt no." : "Invoice no."}</span><b>${esc(inv.invoice_no)}</b></div>
+            <div class="inv-kv"><span>${isPaid ? "Settled date" : "Invoice date"}</span><b>${dateTxt}</b></div>
           </div>
         </div>
         <div class="inv-pass">
           <div class="inv-cap">
             <span>UDAAN: HIGH FIVE</span>
-            <span>Conference Delegate</span>
+            <span>${isPaid ? "✦ Royal Edition · All-Access Pass ✦" : "Conference Delegate"}</span>
             <span>${esc(cfg.organizer)}</span>
           </div>
           <div class="inv-rt">
             <div class="inv-city">Patan</div>
             <svg class="inv-fp" viewBox="0 0 300 56" xmlns="http://www.w3.org/2000/svg">
-              <path d="M6 50Q150 -18 294 50" fill="none" stroke="#b9a98a" stroke-width="2.5" stroke-dasharray="2 7" stroke-linecap="round"/>
-              <circle cx="6" cy="50" r="4.5" fill="#15183b"/>
+              <path d="M6 50Q150 -18 294 50" fill="none" stroke="${isPaid ? "#d4a64a" : "#b9a98a"}" stroke-width="2.5" stroke-dasharray="2 7" stroke-linecap="round"/>
+              <circle cx="6" cy="50" r="4.5" fill="${isPaid ? "#047857" : "#15183b"}"/>
               <circle cx="294" cy="50" r="4.5" fill="#e9a93a"/>
               <path transform="translate(172 17) rotate(6) scale(1.15)" fill="#e9a93a" d="M2 0L-8-3L-12-12H-16L-14-3L-22-2L-24-6H-27L-25 0L-27 6H-24L-22 2L-14 3L-16 12H-12L-8 3Z"/>
             </svg>
@@ -293,12 +305,12 @@
           </div>
           <div class="inv-sb">
             <div>
-              <div class="inv-lab">Slab</div>
+              <div class="inv-lab">${isPaid ? "Pass Category" : "Slab"}</div>
               <div class="inv-sx">${esc(inv.slab_label || cfg.singleLabel)}</div>
             </div>
             <div>
-              <div class="inv-lab">Price${isCouple ? " per couple" : ""}</div>
-              <div class="inv-sx">${unitHtml}</div>
+              <div class="inv-lab">${isPaid ? "Zone · Dining" : `Price${isCouple ? " per couple" : ""}`}</div>
+              <div class="inv-sx">${isPaid ? `${esc(inv.zone || "Zone 3")} · ${esc(inv.food || "Regular")}` : unitHtml}</div>
             </div>
             <div>
               <div class="inv-lab">No. of entries</div>
@@ -311,8 +323,8 @@
               <div class="inv-amn${isPaid ? " paid" : ""}">${amtHtml}</div>
             </div>
             <div class="inv-stamp${isPaid ? " paid" : ""}">
-              <small>Payment status</small>
-              <b>${isPaid ? "PAID · VERIFIED" : "PAYMENT PENDING"}</b>
+              <small>${isPaid ? "Official Status" : "Payment status"}</small>
+              <b>${isPaid ? "✓ PAID IN FULL" : "PAYMENT PENDING"}</b>
             </div>
           </div>
           ${stubBody}
@@ -320,7 +332,7 @@
         ${noticeBar}
         <div class="inv-ft2">
           <span>${esc(cfg.organizer)}</span>
-          <span>${isPaid ? "Official Paid Tax / Registration Receipt" : "Payment invoice, not a payment receipt"}</span>
+          <span>${isPaid ? "Official VIP Paid Receipt · Valid for Conference Check-In" : "Payment invoice, not a payment receipt"}</span>
         </div>
       </div>
     `;
@@ -812,6 +824,11 @@
       if (paidWrap) paidWrap.hidden = selStatus !== "Paid";
       if (customWrap) customWrap.hidden = selSlab !== "custom";
       if (entriesWrap) entriesWrap.hidden = selSlab === "single";
+      const pFoodWrap = document.getElementById("inv-partner-food-wrap");
+      if (pFoodWrap) pFoodWrap.hidden = selSlab !== "couple";
+
+      const curZone = document.getElementById("inv-zone")?.value || "Zone 3";
+      const curFood = document.getElementById("inv-food")?.value || "Regular";
 
       let label = cfg.singleLabel;
       let unit = cfg.singlePrice;
@@ -829,7 +846,7 @@
       if (document.getElementById("inv-entries-label")) {
         document.getElementById("inv-entries-label").textContent = selSlab === "couple" ? "Number of couples" : "Number of delegates";
       }
-      if (sumSlab) sumSlab.textContent = `${label} · ${selStatus === "Paid" ? "PAID RECEIPT" : "PENDING BILL"}`;
+      if (sumSlab) sumSlab.textContent = `${label} · ${selStatus === "Paid" ? "PAID RECEIPT" : "PENDING BILL"} · ${curZone} · ${curFood}`;
       if (sumSub) {
         const unitLabel = selSlab === "couple" ? `per couple${qty > 1 ? `, ${qty} couples` : ""}` : "per delegate";
         sumSub.textContent = `${inr(unit)}/- ${unitLabel}`;
@@ -858,6 +875,32 @@
     });
     root.querySelectorAll("[data-inv-slab]").forEach((btn) => {
       btn.onclick = () => setSlab(btn.dataset.invSlab);
+    });
+    root.querySelectorAll("[data-inv-zone]").forEach((btn) => {
+      btn.onclick = () => {
+        const val = btn.dataset.invZone || "Zone 3";
+        const hid = document.getElementById("inv-zone");
+        if (hid) hid.value = val;
+        root.querySelectorAll("[data-inv-zone]").forEach((b) => b.setAttribute("aria-checked", b === btn ? "true" : "false"));
+        syncFormCalc();
+      };
+    });
+    root.querySelectorAll("[data-inv-food]").forEach((btn) => {
+      btn.onclick = () => {
+        const val = btn.dataset.invFood || "Regular";
+        const hid = document.getElementById("inv-food");
+        if (hid) hid.value = val;
+        root.querySelectorAll("[data-inv-food]").forEach((b) => b.setAttribute("aria-checked", b === btn ? "true" : "false"));
+        syncFormCalc();
+      };
+    });
+    root.querySelectorAll("[data-inv-sync-mode]").forEach((btn) => {
+      btn.onclick = () => {
+        const val = btn.dataset.invSyncMode || "after_paid";
+        const hid = document.getElementById("inv-sync-mode");
+        if (hid) hid.value = val;
+        root.querySelectorAll("[data-inv-sync-mode]").forEach((b) => b.setAttribute("aria-checked", b === btn ? "true" : "false"));
+      };
     });
 
     const pickSel = document.getElementById("inv-participant-pick");
@@ -916,6 +959,8 @@
       }
 
       const cnt = selSlab === "single" ? 1 : Math.max(1, Math.min(20, parseInt(document.getElementById("inv-entry-count")?.value || "1", 10) || 1));
+      const syncMode = document.getElementById("inv-sync-mode")?.value || "after_paid";
+      const syncImmediateOrPaid = syncMode === "immediate" || selStatus === "Paid";
       const payload = {
         registration_id: parseInt(document.getElementById("inv-reg-id")?.value || "0", 10) || null,
         delegate_name: name,
@@ -923,7 +968,8 @@
         phone: (document.getElementById("inv-delegate-phone")?.value || "").trim(),
         zone: document.getElementById("inv-zone")?.value || "Zone 3",
         food: document.getElementById("inv-food")?.value || "Regular",
-        sync_to_hub: document.getElementById("inv-sync-to-hub")?.checked !== false,
+        partner_food: selSlab === "couple" ? (document.getElementById("inv-partner-food")?.value || "") : "",
+        sync_to_hub: syncImmediateOrPaid,
         invoice_status: selStatus,
         slab_key: selSlab,
         slab_label: selSlab === "couple"
@@ -1105,6 +1151,10 @@
             ? (document.getElementById("inv-up-custom-label")?.value || "").trim() || "Custom Pass"
             : cfg.singleLabel;
 
+        const upStatus = document.getElementById("inv-up-status")?.value || "Pending";
+        const upSyncMode = document.getElementById("inv-up-sync-mode")?.value || "after_paid";
+        const upSyncFlag = upSyncMode === "immediate" || upStatus === "Paid";
+
         const btn = document.getElementById("inv-up-submit");
         if (btn) btn.disabled = true;
         try {
@@ -1124,14 +1174,15 @@
               entry_count: ent,
               unit_price: Math.round(totAmt / ent),
               total_amount: totAmt,
-              invoice_status: document.getElementById("inv-up-status")?.value || "Pending",
+              invoice_status: upStatus,
               zone: document.getElementById("inv-up-zone")?.value || "Zone 3",
               food: document.getElementById("inv-up-food")?.value || "Regular",
+              partner_food: sk === "couple" ? (document.getElementById("inv-up-partner-food")?.value || "") : "",
               email: (document.getElementById("inv-up-email")?.value || "").trim(),
               phone: (document.getElementById("inv-up-phone")?.value || "").trim(),
               utr_ref: (document.getElementById("inv-up-utr")?.value || "").trim(),
               invoice_file: (document.getElementById("inv-up-saved-file")?.value || "").trim(),
-              sync_to_hub: true,
+              sync_to_hub: upSyncFlag,
             }),
           });
           const data = await res.json().catch(() => ({}));

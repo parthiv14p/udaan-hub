@@ -2260,12 +2260,25 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
     e_payee = html.escape(upi_payee)
     e_utr = html.escape(utr)
     e_mode = html.escape(pay_mode)
+    e_zone = html.escape(str(inv_d.get("zone") or "Zone 3"))
+    p_food_str = str(inv_d.get("partner_food") or "").strip()
+    food_disp = str(inv_d.get("food") or "Regular") + (f" + {p_food_str}" if p_food_str else "")
+    e_food = html.escape(food_disp)
+
+    outer_bg = "#041e19" if is_paid else "#15183b"
+    sky_grad = "linear-gradient(180deg,#041e19 0%,#093b30 52%,#13684c 92%,#e7b94c 100%)" if is_paid else "linear-gradient(180deg,#15183b 0%,#3b2457 52%,#c2573a 92%,#f2b84b 100%)"
+    bar_bg = "#062c24" if is_paid else "#15183b"
+    cap_tag = "✦ ROYAL EDITION · ALL-ACCESS VIP RECEIPT ✦" if is_paid else f"UDAAN : HIGH FIVE · {e_org}"
 
     extra_block = (
         f"""
         <tr>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;color:#6c5a63;font-size:13px">Conference Zone &amp; Meal</td>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;text-align:right;color:#052820;font-weight:700;font-size:13px">{e_zone} · {e_food}</td>
+        </tr>
+        <tr>
           <td style="padding:10px 0;border-top:1px solid #eadcc0;color:#6c5a63;font-size:13px">Payment Mode</td>
-          <td style="padding:10px 0;border-top:1px solid #eadcc0;text-align:right;color:#15183b;font-weight:700;font-size:13px">{e_mode}</td>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;text-align:right;color:#052820;font-weight:700;font-size:13px">{e_mode}</td>
         </tr>
         """
         + (
@@ -2281,6 +2294,10 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
         if is_paid
         else f"""
         <tr>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;color:#6c5a63;font-size:13px">Zone &amp; Food</td>
+          <td style="padding:10px 0;border-top:1px solid #eadcc0;text-align:right;color:#15183b;font-weight:700;font-size:13px">{e_zone} · {e_food}</td>
+        </tr>
+        <tr>
           <td style="padding:10px 0;border-top:1px solid #eadcc0;color:#6c5a63;font-size:13px">UPI ID</td>
           <td style="padding:10px 0;border-top:1px solid #eadcc0;text-align:right;color:#15183b;font-family:monospace;font-weight:700;font-size:13px">{e_vpa}</td>
         </tr>
@@ -2294,18 +2311,18 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
     html_body = f"""<!doctype html>
 <html>
 <body style="margin:0;padding:24px;background:#efe3c8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1e1522">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#15183b;border-radius:18px;overflow:hidden;box-shadow:0 16px 40px rgba(21,24,59,.28)">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:{outer_bg};border-radius:18px;overflow:hidden;box-shadow:0 16px 40px rgba(21,24,59,.28)">
     <tr>
-      <td style="padding:26px 28px;background:linear-gradient(180deg,#15183b 0%,#3b2457 52%,#c2573a 92%,#f2b84b 100%);color:#fbefd3">
+      <td style="padding:26px 28px;background:{sky_grad};color:#fbefd3">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
           <tr>
             <td>
-              <div style="font-size:11px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#f2b84b">UDAAN : HIGH FIVE · {e_org}</div>
+              <div style="font-size:11px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#ffe28a">{cap_tag}</div>
               <h1 style="margin:6px 0 0;font-size:26px;font-weight:800;color:#ffffff">PATAN ✈ JAISALMER</h1>
               <div style="margin-top:4px;font-size:12.5px;color:#fbefd3">{e_dates} · {e_venue}</div>
             </td>
             <td style="text-align:right;vertical-align:top">
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#f2b84b">INVOICE NO.</div>
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#ffe28a">{'RECEIPT NO.' if is_paid else 'INVOICE NO.'}</div>
               <div style="font-family:monospace;font-size:14px;font-weight:800;color:#ffffff">{e_inv}</div>
               <div style="margin-top:4px;font-size:11px;color:#d8cdea">{e_created}</div>
             </td>
@@ -2315,7 +2332,7 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
     </tr>
     <tr>
       <td style="padding:20px 22px">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fff8ea;border-radius:14px;padding:22px 24px">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fffdf6;border-radius:14px;padding:22px 24px">
           <tr>
             <td style="padding-bottom:14px">
               <span style="display:inline-block;padding:5px 14px;border-radius:999px;background:{stamp_bg};color:{stamp_fg};border:1.5px solid {stamp_border};font-size:11.5px;font-weight:800;letter-spacing:0.06em">{badge_txt}</span>
@@ -2324,20 +2341,20 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
             </td>
           </tr>
           <tr>
-            <td style="padding:14px 16px;background:#15183b;border-radius:10px;color:#fbefd3">
+            <td style="padding:14px 16px;background:{bar_bg};border-radius:10px;color:#fbefd3">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td>
-                    <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#f2b84b">SLAB</div>
+                    <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#ffe28a">SLAB</div>
                     <div style="font-size:15px;font-weight:700;color:#ffffff">{e_slab}</div>
                   </td>
                   <td style="text-align:center">
-                    <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#f2b84b">ENTRIES</div>
+                    <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#ffe28a">ENTRIES</div>
                     <div style="font-size:15px;font-weight:700;color:#ffffff">{e_entries}</div>
                   </td>
                   <td style="text-align:right">
-                    <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#f2b84b">{amt_caption.upper()}</div>
-                    <div style="font-size:20px;font-weight:800;color:#f2b84b">{e_amt}</div>
+                    <div style="font-size:10px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#ffe28a">{amt_caption.upper()}</div>
+                    <div style="font-size:20px;font-weight:800;color:#ffe28a">{e_amt}</div>
                   </td>
                 </tr>
               </table>
@@ -2347,7 +2364,7 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
             <td style="padding-top:16px">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
-                  <td style="padding:10px 0;color:#6c5a63;font-size:13px">Reference ID</td>
+                  <td style="padding:10px 0;color:#6c5a63;font-size:13px">Official Pass ID</td>
                   <td style="padding:10px 0;text-align:right;color:#15183b;font-family:monospace;font-weight:700;font-size:13px">{e_pass}</td>
                 </tr>
                 {extra_block}
@@ -2356,7 +2373,7 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
           </tr>
           <tr>
             <td style="padding-top:14px">
-              <div style="padding:12px 14px;border-radius:10px;background:#f7ecd2;border-left:4px solid #7a1631;font-size:12.5px;line-height:1.55;color:#1e1522">
+              <div style="padding:12px 14px;border-radius:10px;background:{'#ecfdf5' if is_paid else '#f7ecd2'};border-left:4px solid {'#047857' if is_paid else '#7a1631'};font-size:12.5px;line-height:1.55;color:#1e1522">
                 {html.escape(foot_note)}
               </div>
             </td>

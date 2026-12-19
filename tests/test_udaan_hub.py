@@ -2432,6 +2432,43 @@ class UdaanHubTestCase(unittest.TestCase):
         dash_clean = self.client.get("/api/state").get_json()
         self.assertEqual(dash_clean["total"], 0)
 
+        # 5. Zone 1/2/3 & Food options with Auto-Add After Paid + QR-free VIP Paid design check
+        def_pend = self.client.post(
+            "/invoices",
+            json={
+                "delegate_name": "Meera ZoneOne",
+                "slab_key": "single",
+                "slab_label": "Not Early Slab",
+                "unit_price": 6555,
+                "invoice_status": "Pending",
+                "zone": "Zone 1",
+                "food": "Jain",
+                "email": "meera@example.com",
+                "sync_to_hub": False,
+            },
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        ).get_json()["invoice"]
+        self.assertIsNone(def_pend["registration_id"])
+        self.assertEqual(self.client.get("/api/state").get_json()["total"], 0)
+
+        # Approving Paid automatically adds Meera to Hub in Zone 1 · Jain
+        self.client.post(
+            f"/invoices/{def_pend['id']}/status",
+            json={"status": "Paid", "utr_ref": "VIP112233"},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        dash_z1 = self.client.get("/api/state").get_json()
+        self.assertEqual(dash_z1["paid"], 1)
+        self.assertEqual(dash_z1["revenue"], 6555)
+        self.assertEqual(dash_z1["zone_food_matrix"][0]["label"], "Zone 1")
+        self.assertEqual(dash_z1["zone_food_matrix"][0]["cells"]["Jain"]["paid"], 1)
+
+        # Verify Paid invoice JS removes QR image inside Paid stub
+        js_inv = self.client.get("/static/js/invoices.js?v=4").get_data(as_text=True)
+        paid_block = js_inv.split("const stubBody = isPaid", 1)[1].split(": `", 1)[0]
+        self.assertNotIn('data-keep="qr"', paid_block)
+        self.assertIn("OFFICIAL SEAT LOCKED · NO PAYMENT DUE", paid_block)
+
 
 if __name__ == "__main__":
     unittest.main()
