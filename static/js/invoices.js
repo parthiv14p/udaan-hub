@@ -280,6 +280,7 @@
           </div>
         </div>
         <div class="inv-pass">
+          <div class="inv-pass-wm" aria-hidden="true"><span>Parthiv Patel · Founder @KAVIQ</span></div>
           <div class="inv-cap">
             <span>UDAAN: HIGH FIVE</span>
             <span>${isPaid ? "✦ Royal Edition · All-Access Pass ✦" : "Conference Delegate"}</span>
@@ -334,6 +335,7 @@
           <span>${esc(cfg.organizer)}</span>
           <span>${isPaid ? "Official VIP Paid Receipt · Valid for Conference Check-In" : "Payment invoice, not a payment receipt"}</span>
         </div>
+        <div class="inv-wm-credit">Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</div>
       </div>
     `;
   }
@@ -645,6 +647,7 @@
             ? `<button type="button" class="btn small ghost" data-inv-act="toggle">Set Pending</button>`
             : `<button type="button" class="btn small success inv-btn-icon" data-inv-act="approve">${ICONS.check} Approve Paid</button>`}
           <button type="button" class="btn small primary inv-btn-icon" data-inv-act="open">${ICONS.eye} Preview</button>
+          <button type="button" class="btn small ghost" data-inv-act="edit">Edit</button>
           <button type="button" class="btn small inv-btn-icon" data-inv-act="dl">${ICONS.pdf} PDF</button>
           <button type="button" class="btn small" data-inv-act="wa">WhatsApp</button>
           <button type="button" class="btn small ${isPaid ? "success" : ""} inv-btn-icon" data-inv-act="mail">${ICONS.mail} ${item.emailed_to ? "Resend" : "Mail"}</button>
@@ -1230,6 +1233,77 @@
       if (currentInv) emailInvoiceWithOptionalPdf(currentInv, e.currentTarget);
     });
 
+    document.getElementById("inv-bulk-mail-paid")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Mailing Paid…";
+      try {
+        const res = await fetch("/invoices/email-unsent-paid", {
+          method: "POST",
+          headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": getCsrf(), Accept: "application/json" },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          toast(data.error || "Bulk mail failed.", "error");
+          return;
+        }
+        toast(data.message || "Finished bulk mail.", "success");
+        if (data.sent > 0) window.location.reload();
+      } catch {
+        toast("Network error during bulk invoice email.", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Mail Unsent Paid";
+      }
+    });
+
+    document.getElementById("inv-edit-close")?.addEventListener("click", () => {
+      const m = document.getElementById("inv-edit-modal");
+      if (m) m.hidden = true;
+    });
+    document.getElementById("inv-edit-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const iid = parseInt(document.getElementById("inv-edit-id")?.value || "0", 10);
+      if (!iid) return;
+      const saveBtn = document.getElementById("inv-edit-save");
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        const res = await fetch(`/invoices/${iid}/update`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            "X-CSRF-Token": getCsrf(),
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            delegate_name: document.getElementById("inv-edit-name")?.value || "",
+            total_amount: document.getElementById("inv-edit-amount")?.value || "",
+            zone: document.getElementById("inv-edit-zone")?.value || "Zone 3",
+            food: document.getElementById("inv-edit-food")?.value || "Regular",
+            partner_food: document.getElementById("inv-edit-pfood")?.value || "",
+            utr_ref: document.getElementById("inv-edit-utr")?.value || "",
+            email: document.getElementById("inv-edit-email")?.value || "",
+            phone: document.getElementById("inv-edit-phone")?.value || "",
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok || !data.invoice) {
+          toast(data.error || "Could not update invoice.", "error");
+          return;
+        }
+        setHistory(getHistory().map((x) => (Number(x.id) === iid ? data.invoice : x)));
+        updateKpis();
+        renderHistoryList();
+        if (currentInv && Number(currentInv.id) === iid) renderPreview(data.invoice, false);
+        const modal = document.getElementById("inv-edit-modal");
+        if (modal) modal.hidden = true;
+        toast(data.message || "Updated invoice.", "success");
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    });
+
     document.getElementById("inv-act-close")?.addEventListener("click", () => {
       const card = document.getElementById("inv-preview-card");
       const emptyEl = document.getElementById("inv-preview-empty");
@@ -1262,6 +1336,18 @@
         const act = btn.dataset.invAct;
         if (act === "open") {
           await renderPreview(inv, true);
+        } else if (act === "edit") {
+          document.getElementById("inv-edit-id").value = String(inv.id);
+          document.getElementById("inv-edit-name").value = inv.delegate_name || "";
+          document.getElementById("inv-edit-amount").value = String(inv.total_amount || 0);
+          document.getElementById("inv-edit-zone").value = inv.zone || "Zone 3";
+          document.getElementById("inv-edit-food").value = inv.food || "Regular";
+          document.getElementById("inv-edit-pfood").value = inv.partner_food || "";
+          document.getElementById("inv-edit-utr").value = inv.utr_ref || "";
+          document.getElementById("inv-edit-email").value = inv.email || "";
+          document.getElementById("inv-edit-phone").value = inv.phone || "";
+          const modal = document.getElementById("inv-edit-modal");
+          if (modal) modal.hidden = false;
         } else if (act === "dl") {
           btn.disabled = true;
           try {

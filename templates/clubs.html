@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Club Leaderboard & Dues — UDAAN HUB{% endblock %}
+{% block heading %}Club Leaderboard &amp; Pending Dues{% endblock %}
+{% block subheading %}Delegate headcount, collected revenue &amp; 1-tap WhatsApp pending dues summary per Rotaract Club{% endblock %}
+{% block header_actions %}
+  <div class="actions-row">
+    <a class="hero-cta-ghost" href="{{ url_for('main.registrations') }}">All Registrations</a>
+    <a class="hero-cta-white" href="{{ url_for('main.reports_csv') }}">Export CSV</a>
+  </div>
+{% endblock %}
+{% block content %}
+<section class="kpi-grid" style="margin-bottom:18px">
+  <article class="kpi-card">
+    <div class="kpi-circle-icon">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Participating Clubs</div>
+      <div class="kpi-value tnum">{{ total_clubs }}</div>
+      <div class="kpi-delta">Ranked by guest headcount</div>
+    </div>
+  </article>
+  <article class="kpi-card">
+    <div class="kpi-circle-icon emerald">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Club Collected</div>
+      <div class="kpi-value tnum">{{ total_collected|inr }}</div>
+      <div class="kpi-delta good">Verified paid across clubs</div>
+    </div>
+  </article>
+  <article class="kpi-card">
+    <div class="kpi-circle-icon amber">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Club Pending Dues</div>
+      <div class="kpi-value tnum">{{ total_pending_dues|inr }}</div>
+      <div class="kpi-delta warn">Share club list on WhatsApp</div>
+    </div>
+  </article>
+</section>
+
+<div class="toolbar">
+  <div class="search-form" style="max-width:400px">
+    <input type="search" class="input" data-live-search placeholder="Search Rotaract Club or pending member…">
+  </div>
+</div>
+
+<section class="card table-card desktop-table-wrap">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Rank &amp; Home Club</th>
+          <th>Total Guests</th>
+          <th>Paid</th>
+          <th>Pending</th>
+          <th>Collected</th>
+          <th>Pending Dues</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in clubs %}
+          <tr data-filter-item data-status="{{ 'Pending' if c.pending_count else 'Paid' }}" data-search="{{ c.club }} {{ c.pending_names|join(' ') }}">
+            <td><strong>#{{ loop.index }} · {{ c.club }}</strong><span class="sub-text">{{ c.passes }} registration pass(es)</span></td>
+            <td class="tnum"><strong>{{ c.heads }}</strong></td>
+            <td class="tnum"><span class="pill paid">{{ c.paid_count }} Paid</span></td>
+            <td class="tnum"><span class="pill {{ 'pending' if c.pending_count else 'neutral' }}">{{ c.pending_count }} Pending</span></td>
+            <td class="tnum"><strong>{{ c.paid_amount|inr }}</strong></td>
+            <td class="tnum" style="color:{{ 'var(--warning)' if c.pending_amount else 'var(--muted)' }}"><strong>{{ c.pending_amount|inr }}</strong></td>
+            <td>
+              <div class="actions-row">
+                <a class="btn small" href="{{ url_for('main.registrations', q='' if c.club == 'Independent / Club TBD' else c.club) }}">View Members</a>
+                {% if c.wa_dues_url %}
+                  <a class="btn small primary" target="_blank" rel="noopener" href="{{ c.wa_dues_url }}">WhatsApp Dues</a>
+                  <button type="button" class="btn small ghost" data-copy-text="{{ c.copy_dues_text }}" data-copy-toast="Copied club dues list!">Copy</button>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="empty-state">No registrations recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<div class="mobile-cards">
+  {% for c in clubs %}
+    <article class="m-card" data-filter-item data-status="{{ 'Pending' if c.pending_count else 'Paid' }}" data-search="{{ c.club }} {{ c.pending_names|join(' ') }}">
+      <div class="m-card-head">
+        <div>
+          <strong>#{{ loop.index }} · {{ c.club }}</strong>
+          <span class="sub-text">{{ c.heads }} Guests ({{ c.passes }} Passes)</span>
+        </div>
+        <span class="pill {{ 'pending' if c.pending_count else 'paid' }}">{{ c.pending_count }} Pending</span>
+      </div>
+      <div class="m-card-meta">
+        <div><small>Collected</small><strong class="tnum">{{ c.paid_amount|inr }}</strong></div>
+        <div><small>Pending Dues</small><strong class="tnum">{{ c.pending_amount|inr }}</strong></div>
+      </div>
+      <div class="actions-row">
+        <a class="btn small" href="{{ url_for('main.registrations', q='' if c.club == 'Independent / Club TBD' else c.club) }}">Members</a>
+        {% if c.wa_dues_url %}
+          <a class="btn small primary" target="_blank" rel="noopener" href="{{ c.wa_dues_url }}">WhatsApp Dues</a>
+        {% endif %}
+      </div>
+    </article>
+  {% endfor %}
+</div>
+{% endblock %}

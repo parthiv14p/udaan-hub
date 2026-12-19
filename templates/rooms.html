@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Hotel Rooms — UDAAN HUB{% endblock %}
+{% block heading %}Hotel Room Allotment{% endblock %}
+{% block subheading %}SKK The Fern Jaisal · Assign private couple &amp; twin/triple rooms and print Front Desk Sheet{% endblock %}
+{% block header_actions %}
+  <div class="actions-row no-print">
+    {% if current_role == 'admin' %}
+      <form method="post" action="{{ url_for('main.auto_assign_couple_rooms') }}" data-ajax>
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="hero-cta-ghost">Auto-Assign Couple Rooms</button>
+      </form>
+    {% endif %}
+    <a class="hero-cta-ghost" href="{{ url_for('main.export_rooms_csv') }}">Export Rooming CSV</a>
+    <button type="button" class="hero-cta-white" data-print-page>Print Room Sheet</button>
+  </div>
+{% endblock %}
+{% block content %}
+<div class="print-only-head">
+  <h2>UDAAN : HIGH FIVE — Hotel Rooming Allotment (SKK The Fern Jaisal)</h2>
+  <p>Generated: {{ generated_at }} · Assigned: {{ stats.assigned_count }}/{{ stats.total_passes }} · Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</p>
+</div>
+
+<section class="kpi-grid" style="margin-bottom:18px">
+  <article class="kpi-card">
+    <div class="kpi-circle-icon">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7v11m0-4h18m0 4v-8a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Rooms Assigned</div>
+      <div class="kpi-value tnum">{{ stats.assigned_count }}</div>
+      <div class="kpi-delta good">{{ stats.distinct_rooms }} distinct room(s)</div>
+    </div>
+  </article>
+  <article class="kpi-card">
+    <div class="kpi-circle-icon amber">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Unassigned</div>
+      <div class="kpi-value tnum">{{ stats.unassigned_count }}</div>
+      <div class="kpi-delta warn">Passes pending room</div>
+    </div>
+  </article>
+  <article class="kpi-card">
+    <div class="kpi-circle-icon rose">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Couple Rooms</div>
+      <div class="kpi-value tnum">{{ stats.couple_rooms }}</div>
+      <div class="kpi-delta">Private 2-guest rooms</div>
+    </div>
+  </article>
+  <article class="kpi-card">
+    <div class="kpi-circle-icon emerald">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Total Stay Guests</div>
+      <div class="kpi-value tnum">{{ stats.total_heads }}</div>
+      <div class="kpi-delta">{{ stats.total_passes }} active passes</div>
+    </div>
+  </article>
+</section>
+
+<div class="toolbar no-print">
+  <div class="search-form" style="max-width:420px">
+    <input type="search" class="input" data-live-search placeholder="Search delegate, room number, club, zone…">
+  </div>
+  <div class="chips" data-chips style="margin:0">
+    <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
+    <button type="button" class="chip" data-value="Assigned" aria-pressed="false">Assigned ({{ stats.assigned_count }})</button>
+    <button type="button" class="chip" data-value="Unassigned" aria-pressed="false">Unassigned ({{ stats.unassigned_count }})</button>
+  </div>
+</div>
+
+<section class="card table-card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Pass ID</th>
+          <th>Participant &amp; Guests</th>
+          <th>Slab · Zone · Club</th>
+          <th>Payment</th>
+          <th>Room Assignment</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+          {% set room_status = 'Assigned' if r.room else 'Unassigned' %}
+          <tr data-filter-item data-status="{{ room_status }}" data-search="{{ r.name }} {{ r.partner_name or '' }} {{ r.room or '' }} {{ r.home_club or '' }} {{ r.zone_label }} UDAAN-{{ '%04d'|format(r.id) }}">
+            <td class="mono"><strong>UDAAN-{{ '%04d'|format(r.id) }}</strong></td>
+            <td>
+              <strong>{{ r.name }}</strong>{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}
+              <div class="sub-text" style="margin:2px 0 0">{{ r.guest_count or 1 }} Guest(s) · {{ r.food_label }}{% if r.partner_food %} + {{ r.partner_food }}{% endif %}</div>
+            </td>
+            <td>
+              <span><strong>{{ r.slab_name }}</strong> · {{ r.zone_label }}</span>
+              <span class="sub-text">{{ r.home_club or 'Club TBD' }}</span>
+            </td>
+            <td><span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span></td>
+            <td>
+              {% if current_role == 'admin' %}
+                <form method="post" action="{{ url_for('main.assign_room') }}" data-ajax style="display:flex;gap:6px;align-items:center">
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <input type="hidden" name="rid" value="{{ r.id }}">
+                  <input name="room" value="{{ r.room or '' }}" placeholder="e.g. 101" style="max-width:110px;padding:6px 10px;font-size:13px">
+                  <button class="btn small primary">Save</button>
+                </form>
+              {% else %}
+                <strong class="mono">{{ r.room or 'Unassigned' }}</strong>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="empty-state">No active registrations found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="empty-state" data-filter-empty hidden>No rooms match this filter.</div>
+</section>
+{% endblock %}

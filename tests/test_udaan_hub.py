@@ -130,6 +130,8 @@ class UdaanHubTestCase(unittest.TestCase):
             "/google-sync",
             "/account",
             "/invoices",
+            "/rooms",
+            "/clubs",
         ]
         for path in pages:
             res = self.client.get(path)
@@ -2468,6 +2470,205 @@ class UdaanHubTestCase(unittest.TestCase):
         paid_block = js_inv.split("const stubBody = isPaid", 1)[1].split(": `", 1)[0]
         self.assertNotIn('data-keep="qr"', paid_block)
         self.assertIn("OFFICIAL SEAT LOCKED · NO PAYMENT DUE", paid_block)
+
+    def test_watermarks_invoice_edit_bulk_mail_rooms_and_clubs(self) -> None:
+        import html as html_lib
+        import re as re_mod
+
+        wm = "Parthiv Patel | AI & Software Developer | Founder : @KAVIQ"
+
+        def _plain(raw: str) -> str:
+            return html_lib.unescape(re_mod.sub(r"<[^>]+>", "", raw))
+
+        # 1. Developer watermark on login, dashboard, invoices page, and invoice JS PDF generator
+        login_html = self.client.get("/login").get_data(as_text=True)
+        self.assertIn(wm, _plain(login_html))
+
+        csrf = self._login()
+        self.assertIn(wm, _plain(self.client.get("/").get_data(as_text=True)))
+        self.assertIn(wm, _plain(self.client.get("/invoices").get_data(as_text=True)))
+        js_inv_res = self.client.get("/static/js/invoices.js?v=5")
+        js_inv = html_lib.unescape(js_inv_res.get_data(as_text=True))
+        js_inv_res.close()
+        self.assertIn(wm, js_inv)
+
+        # 2. Direct Paid Invoice + Inline Edit synced back to registrations + Emails + PNGs
+        create_res = self.client.post(
+            "/invoices",
+            json={
+                "delegate_name": "Kaviq Paid Guest",
+                "email": "paidvip@example.com",
+                "phone": "9898980001",
+                "total_amount": 6555,
+                "slab_label": "Early Bird",
+                "zone": "Zone 3",
+                "food": "Regular",
+                "invoice_status": "Paid",
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(create_res.status_code, 200)
+        inv = create_res.get_json()["invoice"]
+        iid = int(inv["id"])
+        rid = int(inv["registration_id"])
+
+        upd_res = self.client.post(
+            f"/invoices/{iid}/update",
+            json={
+                "delegate_name": "Kaviq Paid Guest",
+                "email": "updatedvip@example.com",
+                "phone": "9898980001",
+                "zone": "Zone 2",
+                "food": "Jain",
+                "partner_food": "Jain",
+                "utr_ref": "UTR99887766",
+                "total_amount": 6555,
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(upd_res.status_code, 200)
+        upd_json = upd_res.get_json()
+        self.assertTrue(upd_json["ok"])
+        self.assertEqual(upd_json["invoice"]["zone"], "Zone 2")
+        self.assertEqual(upd_json["invoice"]["food"], "Jain")
+
+        with db_mod.db_conn() as con:
+            reg_row = con.execute(
+                """
+                SELECT r.*, s.name AS slab_name, s.email_badge, s.email_subject, s.email_body, s.price AS slab_price
+                FROM registrations r
+                JOIN slabs s ON s.id = r.slab_id
+                WHERE r.id = ?
+                """,
+                (rid,),
+            ).fetchone()
+            inv_row = con.execute("SELECT * FROM invoices WHERE id = ?", (iid,)).fetchone()
+        self.assertEqual(reg_row["zone"], "Zone 2")
+        self.assertEqual(reg_row["food"], "Jain")
+        self.assertEqual(reg_row["email"], "updatedvip@example.com")
+        self.assertEqual(reg_row["ocr_reference"], "UTR99887766")
+
+        conf_mail = svc_mod.build_confirmation_email(reg_row)
+        inv_mail = svc_mod.build_invoice_email(inv_row, reg=reg_row)
+        self.assertIn(wm, _plain(conf_mail["htmlBody"]))
+        self.assertIn(wm, conf_mail["textBody"])
+        self.assertIn(wm, _plain(inv_mail["htmlBody"]))
+        self.assertIn(wm, inv_mail["textBody"])
+
+        pass_png = self.client.get(f"/registrations/{rid}/receipt.png")
+        self.assertEqual(pass_png.status_code, 200)
+        pass_png.close()
+
+        db_mod.set_setting("upi_vpa", "udaan@okaxis")
+        qr_png = self.client.get(f"/registrations/{rid}/upi-qr.png")
+        self.assertEqual(qr_png.status_code, 200)
+        qr_png.close()
+
+        # 3. Bulk email unsent Paid invoices
+        db_mod.set_setting("google_source_og_gang_url", "https://script.google.com/macros/s/og/exec")
+        db_mod.set_setting("google_source_og_gang_token", "og-tok")
+
+        class FakeMailResp:
+            ok = True
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return {"ok": True}
+
+        with patch("udaan_hub.services.requests.post", return_value=FakeMailResp()):
+            bulk1 = self.client.post("/invoices/email-unsent-paid", headers={"X-CSRF-Token": csrf})
+            self.assertEqual(bulk1.status_code, 200)
+            self.assertEqual(bulk1.get_json()["sent"], 1)
+
+            bulk2 = self.client.post("/invoices/email-unsent-paid", headers={"X-CSRF-Token": csrf})
+            self.assertEqual(bulk2.status_code, 200)
+            self.assertEqual(bulk2.get_json()["sent"], 0)
+
+        # 4. Duplicate form entry matching invoice phone flags 'Invoice Match' pill + seed couple & pending club member
+        with db_mod.db_conn() as con:
+            con.execute(
+                """
+                INSERT INTO registrations
+                    (name, email, phone, slab_id, amount, payment_status, zone, food, home_club, source_key, qr_token, created_at)
+                VALUES
+                    ('Duplicate Form Entry', 'dup@example.com', '9898980001', 2, 6555, 'Pending', 'Zone 2', 'Regular', 'Rotaract Diamond', 'form:dup_inv_1', 'dup-inv-tok', '2026-12-19T12:00:00')
+                """
+            )
+            con.execute(
+                """
+                INSERT INTO registrations
+                    (name, email, phone, slab_id, amount, payment_status, zone, food, home_club, guest_count, partner_name, qr_token, created_at)
+                VALUES
+                    ('Couple Lead', 'cp@example.com', '9898980002', 2, 13000, 'Paid', 'Zone 1', 'Regular', 'Rotaract Diamond', 2, 'Couple Partner', 'cp-tok', '2026-12-19T12:01:00')
+                """
+            )
+
+        reg_html = self.client.get("/registrations").get_data(as_text=True)
+        self.assertIn("Invoice Match", reg_html)
+
+        # 5. Hotel Rooms Allotment & CSV + Clubs Leaderboard
+        auto_res = self.client.post(
+            "/rooms/auto-couples",
+            headers={
+                "X-CSRF-Token": csrf,
+                "X-Requested-With": "XMLHttpRequest",
+                "Accept": "application/json",
+            },
+        )
+        self.assertEqual(auto_res.status_code, 200)
+        self.assertGreaterEqual(auto_res.get_json()["assigned"], 1)
+
+        assign_res = self.client.post(
+            "/rooms/assign",
+            data={"_csrf": csrf, "rid": str(rid), "room": "205"},
+            headers={"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(assign_res.status_code, 200)
+        self.assertEqual(assign_res.get_json()["room"], "205")
+
+        rooms_html = self.client.get("/rooms").get_data(as_text=True)
+        self.assertIn("C-101", rooms_html)
+        self.assertIn("205", rooms_html)
+        self.assertIn(wm, _plain(rooms_html))
+
+        rooms_csv = self.client.get("/rooms.csv")
+        self.assertEqual(rooms_csv.status_code, 200)
+        csv_txt = rooms_csv.get_data(as_text=True)
+        self.assertIn("205", csv_txt)
+        self.assertIn("C-101", csv_txt)
+        rooms_csv.close()
+
+        clubs_html = self.client.get("/clubs").get_data(as_text=True)
+        self.assertIn("Rotaract Diamond", clubs_html)
+        self.assertIn("WhatsApp Dues", clubs_html)
+
+        # 6. Role permissions: Finance blocked from /rooms; Viewer read-only on /rooms & /clubs
+        self.client.post(
+            "/account",
+            data={
+                "_csrf": csrf,
+                "form_kind": "team_bulk_create",
+                "roster_text": "fin_rm,Finance@123,finance\nview_rm,Viewer@123,viewer",
+            },
+            follow_redirects=True,
+        )
+        for uname, pw, expected_rooms_get in (("fin_rm", "Finance@123", 403), ("view_rm", "Viewer@123", 200)):
+            cli = self.app.test_client()
+            lg_csrf = self._get_csrf(cli.get("/login").get_data(as_text=True))
+            lg = cli.post("/login", data={"_csrf": lg_csrf, "username": uname, "password": pw}, follow_redirects=True)
+            u_csrf = self._get_csrf(lg.get_data(as_text=True))
+            self.assertEqual(cli.get("/rooms").status_code, expected_rooms_get)
+            self.assertEqual(cli.get("/clubs").status_code, 200)
+            self.assertEqual(
+                cli.post("/rooms/assign", data={"_csrf": u_csrf, "rid": str(rid), "room": "999"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                cli.post(f"/invoices/{iid}/update", data={"_csrf": u_csrf, "zone": "Zone 1"}).status_code,
+                403,
+            )
 
 
 if __name__ == "__main__":

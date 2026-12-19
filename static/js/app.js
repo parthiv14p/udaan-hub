@@ -156,9 +156,14 @@
     items.forEach((el) => {
       const itemStatus = (el.dataset.status || "").toLowerCase();
       const isDup = el.dataset.dup === "1";
+      const hasPhone = el.dataset.hasPhone === "1";
       const statusMatch =
         !activeStatusFilter ||
-        (activeStatusFilter === "Duplicates" ? isDup : itemStatus === activeStatusFilter.toLowerCase());
+        (activeStatusFilter === "Duplicates"
+          ? isDup
+          : activeStatusFilter === "PendingPhone"
+            ? (itemStatus === "pending" && hasPhone)
+            : itemStatus === activeStatusFilter.toLowerCase());
       const textMatch = !query || (el.dataset.search || el.textContent || "").toLowerCase().includes(query);
       const show = statusMatch && textMatch;
       el.hidden = !show;
@@ -172,7 +177,7 @@
     document.querySelectorAll("[data-export-filtered-csv]").forEach((exportLink) => {
       try {
         const u = new URL(exportLink.href, window.location.origin);
-        if (activeStatusFilter && activeStatusFilter !== "Duplicates") u.searchParams.set("status", activeStatusFilter);
+        if (activeStatusFilter && activeStatusFilter !== "Duplicates" && activeStatusFilter !== "PendingPhone") u.searchParams.set("status", activeStatusFilter);
         else u.searchParams.delete("status");
         if (query) u.searchParams.set("q", query);
         exportLink.href = u.pathname + u.search;
@@ -1291,12 +1296,23 @@
   if (document.body.dataset.authenticated === "1" && "EventSource" in window) {
     const livePill = document.getElementById("live-status-pill");
     const liveText = document.getElementById("live-status-text");
+    let activeEs = null;
+    let reconnectTimer = null;
 
-    function connectStream() {
+    function connectStream(force = false) {
+      if (activeEs && !force && activeEs.readyState !== 2) return;
+      if (activeEs) {
+        try {
+          activeEs.close();
+        } catch {}
+        activeEs = null;
+      }
       const es = new EventSource("/api/stream");
+      activeEs = es;
       es.addEventListener("connected", () => {
         if (livePill) livePill.classList.remove("offline");
         if (liveText) liveText.textContent = "Live";
+        clearTimeout(reconnectTimer);
         refreshLiveBadges(true);
       });
       es.addEventListener("update", (evt) => {
@@ -1321,18 +1337,27 @@
       es.onerror = () => {
         if (livePill) livePill.classList.add("offline");
         if (liveText) liveText.textContent = "Reconnecting";
+        clearTimeout(reconnectTimer);
+        if (es.readyState === 2) {
+          reconnectTimer = setTimeout(() => {
+            if (document.visibilityState === "visible") connectStream(true);
+          }, 3200);
+        }
       };
+    }
+
+    function ensureStreamAlive() {
+      if (document.visibilityState !== "visible") return;
+      if (!activeEs || activeEs.readyState === 2) connectStream(true);
+      refreshLiveBadges(true);
     }
 
     connectStream();
     refreshLiveBadges(false);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") refreshLiveBadges(true);
-    });
-    window.addEventListener("focus", () => refreshLiveBadges(true));
-    setInterval(() => {
-      if (document.visibilityState === "visible") refreshLiveBadges(true);
-    }, 20000);
+    document.addEventListener("visibilitychange", ensureStreamAlive);
+    window.addEventListener("focus", ensureStreamAlive);
+    window.addEventListener("online", () => connectStream(true));
+    setInterval(ensureStreamAlive, 20000);
     setInterval(() => {
       if (document.visibilityState === "visible" && document.querySelector("[data-activity-page]")) {
         refreshLiveBadges(true);

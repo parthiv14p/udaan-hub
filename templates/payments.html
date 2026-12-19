@@ -103,6 +103,7 @@
 <div class="chips" data-chips>
   <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
   <button type="button" class="chip" data-value="Pending" aria-pressed="false">Pending ({{ counts.get('Pending', 0) }})</button>
+  <button type="button" class="chip" data-value="PendingPhone" aria-pressed="false">Pending w/ Phone</button>
   <button type="button" class="chip" data-value="Paid" aria-pressed="false">Paid ({{ counts.get('Paid', 0) }})</button>
   <button type="button" class="chip" data-value="Rejected" aria-pressed="false">Rejected ({{ counts.get('Rejected', 0) }})</button>
   {% if dup_count %}
@@ -116,7 +117,7 @@
       {% set ocr_low = (r.ocr_status or '')|lower %}
       {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
       {% set is_sel = (r.id == sel_id) if sel_ns.found else loop.first %}
-      <button type="button" class="queue-item {{ 'selected' if is_sel else '' }}" data-filter-item data-status="{{ r.payment_status }}" data-dup="{{ '1' if (r.dup_phone or r.dup_utr) else '0' }}" data-target="p{{ r.id }}">
+      <button type="button" class="queue-item {{ 'selected' if is_sel else '' }}" data-filter-item data-status="{{ r.payment_status }}" data-dup="{{ '1' if (r.dup_phone or r.dup_utr) else '0' }}" data-has-phone="{{ '1' if r.phone else '0' }}" data-target="p{{ r.id }}">
         <div class="person-cell">
           <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ initials or 'U' }}</span>
           <div style="min-width:0">

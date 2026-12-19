@@ -18,48 +18,48 @@
 {% block content %}
 <div class="print-only-head">
   <h2>UDAAN : HIGH FIVE — Hotel Catering &amp; Kitchen Sheet</h2>
-  <p>Generated: {{ generated_at }} · Total Guests: {{ total_heads }} ({{ total_passes }} Passes)</p>
+  <p>Generated: {{ generated_at }} · Total Guests: {{ total_heads }} ({{ total_passes }} Passes) · Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</p>
 </div>
 
 <section class="kpi-grid" style="margin-bottom:18px">
-  <article class="kpi-card tone-blue">
-    <div class="kpi-square-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+  <article class="kpi-card">
+    <div class="kpi-circle-icon">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
     </div>
-    <div>
-      <div class="kpi-value tnum">{{ total_heads }}</div>
+    <div class="kpi-body">
       <div class="kpi-label">Total Meal Plates</div>
-      <div class="kpi-meta">{{ total_passes }} Passes (incl. Couples)</div>
+      <div class="kpi-value tnum">{{ total_heads }}</div>
+      <div class="kpi-delta">{{ total_passes }} Passes (incl. Couples)</div>
     </div>
   </article>
-  <article class="kpi-card tone-emerald">
-    <div class="kpi-square-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+  <article class="kpi-card">
+    <div class="kpi-circle-icon emerald">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
     </div>
-    <div>
-      <div class="kpi-value tnum" style="color:var(--success)">{{ paid_heads }}</div>
+    <div class="kpi-body">
       <div class="kpi-label">Confirmed (Paid) Plates</div>
-      <div class="kpi-meta">{{ paid_passes }} Paid Passes</div>
+      <div class="kpi-value tnum" style="color:var(--success)">{{ paid_heads }}</div>
+      <div class="kpi-delta good">{{ paid_passes }} Paid Passes</div>
     </div>
   </article>
-  <article class="kpi-card tone-amber">
-    <div class="kpi-square-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+  <article class="kpi-card">
+    <div class="kpi-circle-icon amber">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
     </div>
-    <div>
-      <div class="kpi-value tnum" style="color:var(--warning)">{{ pending_heads }}</div>
+    <div class="kpi-body">
       <div class="kpi-label">Pending Payment Plates</div>
-      <div class="kpi-meta">{{ pending_passes }} Pending Passes</div>
+      <div class="kpi-value tnum" style="color:var(--warning)">{{ pending_heads }}</div>
+      <div class="kpi-delta warn">{{ pending_passes }} Pending Passes</div>
     </div>
   </article>
-  <article class="kpi-card tone-violet">
-    <div class="kpi-square-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>
+  <article class="kpi-card">
+    <div class="kpi-circle-icon rose">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>
     </div>
-    <div>
-      <div class="kpi-value tnum">{{ foods|length }}</div>
+    <div class="kpi-body">
       <div class="kpi-label">Diet Categories</div>
-      <div class="kpi-meta">{{ zones|length }} Zones tracked</div>
+      <div class="kpi-value tnum">{{ foods|length }}</div>
+      <div class="kpi-delta">{{ zones|length }} Zones tracked</div>
     </div>
   </article>
 </section>

@@ -42,7 +42,7 @@ from flask import (
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
-from .config import SLAB_SOURCES, STATIC_DIR, UPLOAD_DIR, get_server_host_port
+from .config import DEVELOPER_WATERMARK, SLAB_SOURCES, STATIC_DIR, UPLOAD_DIR, get_server_host_port
 from .db import (
     DB_PATH,
     db_conn,
@@ -147,18 +147,23 @@ def _load_expense_budgets() -> dict[str, int]:
 def _attach_duplicate_flags(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     phone_counts: dict[str, int] = {}
     utr_counts: dict[str, int] = {}
+    invoice_phones: set[str] = set()
     for item in rows:
         p = normalize_phone_digits(item.get("phone") or "")
         if p:
             phone_counts[p] = phone_counts.get(p, 0) + 1
+            if str(item.get("source_key") or "").startswith("invoice:"):
+                invoice_phones.add(p)
         u = (item.get("ocr_reference") or "").strip()
         if u:
             utr_counts[u] = utr_counts.get(u, 0) + 1
     for item in rows:
         p = normalize_phone_digits(item.get("phone") or "")
         u = (item.get("ocr_reference") or "").strip()
+        is_inv = str(item.get("source_key") or "").startswith("invoice:")
         item["dup_phone"] = bool(p and phone_counts.get(p, 0) > 1)
         item["dup_utr"] = bool(u and utr_counts.get(u, 0) > 1)
+        item["dup_invoice"] = bool(p and (p in invoice_phones) and phone_counts.get(p, 0) > 1 and not is_inv)
     return rows
 
 
@@ -642,6 +647,7 @@ def inject_globals():
         "lan_urls": get_lan_urls(port) if need_network_meta else [],
         "public_url": get_public_base_url(request.url_root, port) if need_network_meta else "",
         "realtime_version": broker.version,
+        "dev_watermark": DEVELOPER_WATERMARK,
     }
 
 
@@ -4375,6 +4381,300 @@ def export_invoices_csv():
         out,
         mimetype="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="UDAAN-invoices.csv"'},
+    )
+
+
+@bp.post("/invoices/<int:iid>/update")
+@login_required
+@role_required("admin")
+def update_invoice(iid: int):
+    body = request.get_json(silent=True) or {}
+    with db_conn() as con:
+        row = con.execute("SELECT * FROM invoices WHERE id = ?", (iid,)).fetchone()
+        if not row:
+            return jsonify({"ok": False, "error": "Invoice not found."}), 404
+        delegate_name = " ".join(str(body.get("delegate_name") or request.form.get("delegate_name") or row["delegate_name"]).split())[:140] or row["delegate_name"]
+        email = str(body.get("email") if "email" in body else (request.form.get("email") if "email" in request.form else row["email"]) or "").strip()[:160]
+        phone = str(body.get("phone") if "phone" in body else (request.form.get("phone") if "phone" in request.form else row["phone"]) or "").strip()[:40]
+        zone = format_zone_label(str(body.get("zone") or request.form.get("zone") or row["zone"] or "Zone 3"))
+        if zone == "Unassigned":
+            zone = "Zone 3"
+        food = str(body.get("food") or request.form.get("food") or row["food"] or "Regular").strip()[:40] or "Regular"
+        partner_food = str(body.get("partner_food") if "partner_food" in body else (request.form.get("partner_food") if "partner_food" in request.form else row["partner_food"]) or "").strip()[:40]
+        utr_ref = str(body.get("utr_ref") if "utr_ref" in body else (request.form.get("utr_ref") if "utr_ref" in request.form else row["utr_ref"]) or "").strip()[:60]
+        raw_amt = body.get("total_amount") if "total_amount" in body else request.form.get("total_amount")
+        try:
+            total_amount = int(raw_amt) if raw_amt not in (None, "") and int(raw_amt) > 0 else int(row["total_amount"] or 0)
+        except (TypeError, ValueError):
+            total_amount = int(row["total_amount"] or 0)
+        entries = max(1, int(row["entry_count"] or 1))
+        unit_price = max(1, round(total_amount / entries))
+
+        con.execute(
+            """
+            UPDATE invoices
+            SET delegate_name = ?, email = ?, phone = ?, zone = ?, food = ?, partner_food = ?,
+                utr_ref = ?, total_amount = ?, unit_price = ?
+            WHERE id = ?
+            """,
+            (delegate_name, email, phone, zone, food, partner_food, utr_ref, total_amount, unit_price, iid),
+        )
+        updated = dict(con.execute("SELECT * FROM invoices WHERE id = ?", (iid,)).fetchone())
+        if updated.get("registration_id") or updated.get("invoice_status") == "Paid":
+            sync_invoice_to_registration(con, updated, create_if_missing=(updated.get("invoice_status") == "Paid"))
+            updated = dict(con.execute("SELECT * FROM invoices WHERE id = ?", (iid,)).fetchone())
+
+    updated["created_at_ist"] = format_ist_display(updated.get("created_at"))
+    updated["emailed_at_ist"] = format_ist_display(updated.get("emailed_at")) if updated.get("emailed_at") else ""
+    record_audit(_actor_name(), "Updated invoice details", f"{updated['invoice_no']} · {delegate_name}", f"{zone} · {food} · ₹{total_amount:,}")
+    publish_event("invoice_updated", f"Updated invoice {updated['invoice_no']} ({zone} · {food})", scope="all")
+    return jsonify({"ok": True, "invoice": updated, "message": f"Updated {updated['invoice_no']} ({zone} · {food})."})
+
+
+@bp.post("/invoices/email-unsent-paid")
+@login_required
+@role_required("admin")
+def email_unsent_paid_invoices():
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT id, invoice_no, email
+            FROM invoices
+            WHERE invoice_status = 'Paid'
+              AND COALESCE(emailed_at, '') = ''
+              AND COALESCE(email, '') LIKE '%@%'
+            ORDER BY id DESC
+            LIMIT 25
+            """
+        ).fetchall()
+    if not rows:
+        return jsonify({"ok": True, "sent": 0, "failed": 0, "message": "All Paid invoices with an email address have already been mailed."})
+    sent = 0
+    failed = 0
+    for r in rows:
+        try:
+            send_invoice_email(int(r["id"]))
+            sent += 1
+        except Exception:
+            failed += 1
+    record_audit(_actor_name(), "Bulk mailed Paid invoices", f"{sent} emailed", f"{failed} failed" if failed else "All succeeded")
+    publish_event("invoice_emailed", f"Bulk mailed {sent} Paid VIP invoice(s).", scope="admin")
+    return jsonify({"ok": True, "sent": sent, "failed": failed, "message": f"Mailed {sent} Paid VIP invoice(s)" + (f" ({failed} failed)." if failed else "!")})
+
+
+@bp.get("/rooms")
+@login_required
+def hotel_rooms():
+    if str(session.get("role") or "viewer") == "finance":
+        abort(403)
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.name, r.phone, r.payment_status, r.zone, r.food, r.home_club,
+                   r.guest_count, r.partner_name, r.partner_food, r.room, r.checked_in,
+                   s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY CASE WHEN COALESCE(r.room, '') = '' THEN 1 ELSE 0 END, COALESCE(r.room, ''), r.id DESC
+            """
+        ).fetchall()
+    items: list[dict[str, Any]] = []
+    rooms_used: set[str] = set()
+    assigned_cnt = 0
+    couple_rooms = 0
+    total_heads = 0
+    for r in rows:
+        d = dict(r)
+        d["zone_label"] = format_zone_label(d.get("zone"))
+        d["food_label"] = format_food_label(d.get("food"))
+        rm = (d.get("room") or "").strip()
+        guests = max(1, int(d.get("guest_count") or 1))
+        total_heads += guests
+        if rm:
+            assigned_cnt += 1
+            rooms_used.add(rm.upper())
+            if guests > 1:
+                couple_rooms += 1
+        items.append(d)
+    return render_template(
+        "rooms.html",
+        rows=items,
+        stats={
+            "total_passes": len(items),
+            "total_heads": total_heads,
+            "assigned_count": assigned_cnt,
+            "unassigned_count": len(items) - assigned_cnt,
+            "distinct_rooms": len(rooms_used),
+            "couple_rooms": couple_rooms,
+        },
+        generated_at=format_ist_display(now_ist_iso()),
+    )
+
+
+@bp.post("/rooms/assign")
+@login_required
+@role_required("admin")
+def assign_room():
+    body = request.get_json(silent=True) or {}
+    rid = request.form.get("rid", type=int) or int(body.get("rid") or 0)
+    room_val = str(request.form.get("room") if "room" in request.form else (body.get("room") or "")).strip()[:40]
+    if not rid:
+        return jsonify({"ok": False, "error": "Missing registration ID."}), 400
+    with db_conn() as con:
+        row = con.execute("SELECT id, name FROM registrations WHERE id = ?", (rid,)).fetchone()
+        if not row:
+            return jsonify({"ok": False, "error": "Registration not found."}), 404
+        con.execute("UPDATE registrations SET room = ? WHERE id = ?", (room_val or None, rid))
+    record_audit(_actor_name(), "Updated hotel room", f"UDAAN-{rid:04d} · {row['name']}", f"Room: {room_val or 'Cleared'}")
+    publish_event("room_updated", f"Assigned room {room_val or 'cleared'} for {row['name']}", scope="all")
+    if _is_json_request():
+        return jsonify({"ok": True, "rid": rid, "room": room_val, "message": f"Saved room '{room_val or 'Unassigned'}' for {row['name']}."})
+    flash(f"Saved room {room_val or 'Unassigned'} for {row['name']}.", "success")
+    return redirect(url_for("main.hotel_rooms"))
+
+
+@bp.post("/rooms/auto-couples")
+@login_required
+@role_required("admin")
+def auto_assign_couple_rooms():
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.room, r.guest_count, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+              AND (COALESCE(r.guest_count, 1) > 1 OR LOWER(s.name) LIKE '%couple%')
+            ORDER BY r.id
+            """
+        ).fetchall()
+        existing_rooms = {
+            str(x["room"]).strip().upper()
+            for x in con.execute("SELECT room FROM registrations WHERE COALESCE(room, '') != ''").fetchall()
+        }
+        next_num = 101
+        assigned = 0
+        for r in rows:
+            if (r["room"] or "").strip():
+                continue
+            while f"C-{next_num}" in existing_rooms:
+                next_num += 1
+            code = f"C-{next_num}"
+            existing_rooms.add(code)
+            con.execute("UPDATE registrations SET room = ? WHERE id = ?", (code, int(r["id"])))
+            assigned += 1
+    if assigned:
+        record_audit(_actor_name(), "Auto-assigned couple rooms", f"{assigned} couple(s)", "Private Couple Rooms C-101+")
+        publish_event("room_updated", f"Auto-assigned {assigned} private couple room(s).", scope="all")
+    msg = f"Assigned {assigned} private couple room(s)!" if assigned else "All couple passes already have room numbers."
+    if _is_json_request():
+        return jsonify({"ok": True, "assigned": assigned, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.hotel_rooms"))
+
+
+@bp.get("/rooms.csv")
+@login_required
+def export_rooms_csv():
+    if str(session.get("role") or "viewer") == "finance":
+        abort(403)
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.name, r.partner_name, r.phone, r.home_club, r.zone, r.food, r.partner_food,
+                   r.guest_count, r.payment_status, r.room, r.checked_in, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY CASE WHEN COALESCE(r.room, '') = '' THEN 1 ELSE 0 END, COALESCE(r.room, ''), r.id
+            """
+        ).fetchall()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Pass ID", "Room No", "Primary Delegate", "Partner", "Guests", "Phone", "Home Club", "Slab", "Zone", "Food", "Payment", "Checked In"])
+    for r in rows:
+        w.writerow([
+            f"UDAAN-{int(r['id']):04d}",
+            r["room"] or "Unassigned",
+            r["name"],
+            r["partner_name"] or "",
+            int(r["guest_count"] or 1),
+            r["phone"] or "",
+            r["home_club"] or "",
+            r["slab_name"],
+            format_zone_label(r["zone"]),
+            format_food_label(r["food"]) + (f" + {r['partner_food']}" if r["partner_food"] else ""),
+            r["payment_status"],
+            "Yes" if r["checked_in"] else "No",
+        ])
+    return Response(
+        ("\ufeff" + buf.getvalue()).encode("utf-8"),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="UDAAN-rooming-sheet.csv"'},
+    )
+
+
+@bp.get("/clubs")
+@login_required
+def clubs_leaderboard():
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.name, r.phone, r.home_club, r.amount, r.payment_status, r.guest_count, s.price AS slab_price
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY r.id DESC
+            """
+        ).fetchall()
+    clubs_map: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        club = (r["home_club"] or "").strip() or "Independent / Club TBD"
+        key = club.lower()
+        entry = clubs_map.setdefault(
+            key,
+            {
+                "club": club,
+                "passes": 0,
+                "heads": 0,
+                "paid_count": 0,
+                "pending_count": 0,
+                "paid_amount": 0,
+                "pending_amount": 0,
+                "pending_names": [],
+            },
+        )
+        guests = max(1, int(r["guest_count"] or 1))
+        amt = int(r["amount"] if r["amount"] is not None else (r["slab_price"] or 0))
+        entry["passes"] += 1
+        entry["heads"] += guests
+        if r["payment_status"] == "Paid":
+            entry["paid_count"] += 1
+            entry["paid_amount"] += amt
+        else:
+            entry["pending_count"] += 1
+            entry["pending_amount"] += amt
+            entry["pending_names"].append(f"{r['name']} (₹{amt:,})")
+    ranked = sorted(clubs_map.values(), key=lambda c: (-c["heads"], -c["paid_amount"], c["club"].lower()))
+    for c in ranked:
+        if c["pending_names"]:
+            dues_txt = (
+                f"*UDAAN : HIGH FIVE — Pending Payment Summary ({c['club']})*\n"
+                f"Pending Delegates ({c['pending_count']} · Total ₹{c['pending_amount']:,}):\n"
+                + "\n".join(f"• {nm}" for nm in c["pending_names"][:15])
+            )
+            c["wa_dues_url"] = f"https://wa.me/?text={quote(dues_txt)}"
+            c["copy_dues_text"] = dues_txt
+        else:
+            c["wa_dues_url"] = ""
+            c["copy_dues_text"] = ""
+    return render_template(
+        "clubs.html",
+        clubs=ranked,
+        total_clubs=len([c for c in ranked if c["club"] != "Independent / Club TBD"]),
+        total_pending_dues=sum(c["pending_amount"] for c in ranked),
+        total_collected=sum(c["paid_amount"] for c in ranked),
     )
 
 

@@ -557,7 +557,13 @@
           <p class="card-subtitle">Click <strong>Approve Paid</strong> on any Pending Bill to mark it Paid &amp; calculate it on Dashboard, Zones &amp; Catering.</p>
         </div>
       </div>
-      <a class="btn small" href="{{ url_for('main.export_invoices_csv') }}">Export CSV</a>
+      <div class="actions-row">
+        <button type="button" id="inv-bulk-mail-paid" class="btn small success inv-btn-icon">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+          Mail Unsent Paid
+        </button>
+        <a class="btn small" href="{{ url_for('main.export_invoices_csv') }}">Export CSV</a>
+      </div>
     </div>
 
     <div class="toolbar" style="margin-bottom:10px">
@@ -573,6 +579,67 @@
 
     <div id="inv-hist-list"></div>
   </section>
+</div>
+
+<!-- Inline Invoice Edit Modal (Admin) -->
+<div id="inv-edit-modal" class="modal-backdrop" hidden>
+  <div class="modal-panel" style="width:min(540px,100%)" role="dialog" aria-modal="true" aria-labelledby="inv-edit-title">
+    <div class="modal-head">
+      <h3 id="inv-edit-title" class="card-title">Edit Invoice Details</h3>
+      <button type="button" id="inv-edit-close" class="btn small">Close</button>
+    </div>
+    <form id="inv-edit-form" style="display:grid;gap:12px">
+      <input type="hidden" id="inv-edit-id" value="">
+      <div class="form-grid">
+        <div class="field">
+          <label for="inv-edit-name">Delegate Name</label>
+          <input id="inv-edit-name" type="text" required>
+        </div>
+        <div class="field">
+          <label for="inv-edit-amount">Total Amount (INR)</label>
+          <input id="inv-edit-amount" type="number" min="1" required>
+        </div>
+        <div class="field">
+          <label for="inv-edit-zone">Zone</label>
+          <select id="inv-edit-zone">
+            <option value="Zone 1">Zone 1</option>
+            <option value="Zone 2">Zone 2</option>
+            <option value="Zone 3">Zone 3</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="inv-edit-food">Food Preference</label>
+          <select id="inv-edit-food">
+            <option value="Regular">Regular</option>
+            <option value="Jain">Jain</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="inv-edit-pfood">Partner Food (Couple)</label>
+          <select id="inv-edit-pfood">
+            <option value="">Same as Delegate</option>
+            <option value="Regular">Regular</option>
+            <option value="Jain">Jain</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="inv-edit-utr">UTR / Reference</label>
+          <input id="inv-edit-utr" type="text" placeholder="Optional UTR">
+        </div>
+        <div class="field">
+          <label for="inv-edit-email">Delegate Email</label>
+          <input id="inv-edit-email" type="email" placeholder="delegate@email.com">
+        </div>
+        <div class="field">
+          <label for="inv-edit-phone">Phone</label>
+          <input id="inv-edit-phone" type="text" placeholder="9876543210">
+        </div>
+      </div>
+      <div class="actions-row" style="justify-content:flex-end">
+        <button type="submit" id="inv-edit-save" class="btn primary">Save &amp; Sync Hub</button>
+      </div>
+    </form>
+  </div>
 </div>
 <div id="inv-pdf-render-host" aria-hidden="true"></div>
 {% endblock %}

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+DEVELOPER_WATERMARK = "Parthiv Patel | AI & Software Developer | Founder : @KAVIQ"
 
 
 def _resolve_data_root() -> Path:

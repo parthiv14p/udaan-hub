@@ -134,6 +134,7 @@
                       <span class="sub-text mono" style="margin:0">UDAAN-{{ '%04d'|format(r.id) }}</span>
                       {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
                       {% if not r.phone %}<span class="pill warning" title="No contact info recorded yet">Unclaimed</span>{% endif %}
+                      {% if r.dup_invoice %}<span class="pill warning" title="Matches an Invoice Desk direct entry — safe to Merge">Invoice Match</span>{% endif %}
                       {% if r.dup_phone %}<span class="pill danger" title="Another registration uses this phone number">Dup Phone</span>{% endif %}
                       {% if r.dup_utr %}<span class="pill danger" title="Another registration shares this UTR reference">Dup UTR</span>{% endif %}
                     </div>
