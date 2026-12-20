@@ -2466,7 +2466,9 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(dash_z1["zone_food_matrix"][0]["cells"]["Jain"]["paid"], 1)
 
         # Verify Paid invoice JS removes QR image inside Paid stub
-        js_inv = self.client.get("/static/js/invoices.js?v=4").get_data(as_text=True)
+        _inv_js_r = self.client.get("/static/js/invoices.js?v=6")
+        js_inv = _inv_js_r.get_data(as_text=True)
+        _inv_js_r.close()
         paid_block = js_inv.split("const stubBody = isPaid", 1)[1].split(": `", 1)[0]
         self.assertNotIn('data-keep="qr"', paid_block)
         self.assertIn("OFFICIAL SEAT LOCKED · NO PAYMENT DUE", paid_block)
@@ -2669,6 +2671,75 @@ class UdaanHubTestCase(unittest.TestCase):
                 cli.post(f"/invoices/{iid}/update", data={"_csrf": u_csrf, "zone": "Zone 1"}).status_code,
                 403,
             )
+
+    def test_dual_invoice_designs_mobile_and_smooth_ux(self) -> None:
+        csrf = self._login()
+
+        # 1. Whole-app Quick Jump command palette & Back-to-Top button present on authenticated pages
+        home_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="cmdk-modal"', home_html)
+        self.assertIn('id="cmdk-open-btn"', home_html)
+        self.assertIn('id="scroll-top-btn"', home_html)
+        self.assertIn("app.css?v=30", home_html)
+        self.assertIn("app.js?v=25", home_html)
+        self.assertIn("invoices.js?v=6", home_html)
+
+        css_res = self.client.get("/static/css/app.css?v=30")
+        css_txt = css_res.get_data(as_text=True)
+        css_res.close()
+        self.assertIn("@view-transition", css_txt)
+        self.assertIn(".inv-paper.inv-min", css_txt)
+        self.assertIn("touch-action: manipulation", css_txt)
+
+        inv_js_res = self.client.get("/static/js/invoices.js?v=6")
+        inv_js = inv_js_res.get_data(as_text=True)
+        inv_js_res.close()
+        self.assertIn("buildPendingMinimalInvoiceHtml", inv_js)
+        self.assertIn("FALLBACK_SVG_LOGO", inv_js)
+        self.assertIn("inv-act-print", inv_js)
+
+        # 2. Dual invoice email HTML templates: Minimal Pending Bill vs Royal VIP Paid Receipt
+        pend_res = self.client.post(
+            "/invoices",
+            json={
+                "delegate_name": "Pending Minimal Delegate",
+                "email": "pendmin@example.com",
+                "phone": "9876500011",
+                "total_amount": 6555,
+                "zone": "Zone 2",
+                "food": "Jain",
+                "invoice_status": "Pending",
+            },
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(pend_res.status_code, 200)
+        pend_inv = pend_res.get_json()["invoice"]
+
+        paid_res = self.client.post(
+            "/invoices",
+            json={
+                "delegate_name": "Paid Luxury VIP",
+                "email": "paidlux@example.com",
+                "phone": "9876500022",
+                "total_amount": 14555,
+                "slab_key": "couple",
+                "slab_label": "Do Dil, Ek Bill",
+                "zone": "Zone 1",
+                "food": "Regular",
+                "utr_ref": "UTR55443322",
+                "invoice_status": "Paid",
+            },
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(paid_res.status_code, 200)
+        paid_inv = paid_res.get_json()["invoice"]
+
+        pend_mail = svc_mod.build_invoice_email(pend_inv)
+        paid_mail = svc_mod.build_invoice_email(paid_inv)
+        self.assertIn("Quick UPI Payment Details", pend_mail["htmlBody"])
+        self.assertNotIn("ALL-ACCESS VIP RECEIPT", pend_mail["htmlBody"])
+        self.assertIn("ALL-ACCESS VIP RECEIPT", paid_mail["htmlBody"])
+        self.assertNotIn("Quick UPI Payment Details", paid_mail["htmlBody"])
 
 
 if __name__ == "__main__":

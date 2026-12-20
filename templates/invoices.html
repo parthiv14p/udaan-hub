@@ -125,7 +125,7 @@
   <!-- PANEL 1: Create Invoice + Side-by-Side Live Preview -->
   <section data-inv-panel="create">
     <div class="inv-desk-grid">
-      <section class="card" style="padding:18px">
+      <section class="card inv-form-card">
         <div class="inv-hero-banner">
           <div class="inv-hero-fort" id="inv-hero-fort"></div>
           <div class="inv-hero-top">
@@ -276,7 +276,7 @@
             <div class="inv-ticket-tot tnum" id="inv-sum-total">{{ cfg.single_price|inr }}</div>
           </div>
 
-          <div class="actions-row" style="margin-top:4px">
+          <div class="inv-submit-row">
             <button type="submit" id="inv-btn-generate" class="btn primary inv-btn-icon" style="flex:1;justify-content:center">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
               GENERATE INVOICE
@@ -296,18 +296,18 @@
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
           </div>
           <div>
-            <h3 style="margin:0;font-size:17px;font-weight:800">Golden-Hour Boarding Pass Preview</h3>
-            <p class="sub-text" style="margin:6px auto 0;max-width:380px">Click <strong>GENERATE INVOICE</strong> on the left or tap <strong>Preview</strong> on any invoice in the ledger below to inspect, download A4 PDF, or email the delegate.</p>
+            <h3 style="margin:0;font-size:17px;font-weight:800">Live Dual Invoice Preview</h3>
+            <p class="sub-text" style="margin:6px auto 0;max-width:390px"><strong>Pending Bills</strong> generate a crisp minimal UPI payment bill; <strong>Paid Receipts</strong> generate a Royal Emerald &amp; Gold Boarding Pass. Tap <strong>GENERATE INVOICE</strong> or <strong>Preview</strong> below.</p>
           </div>
         </div>
 
         <section class="card" id="inv-preview-card" hidden>
           <div class="card-header">
-            <div>
+            <div style="min-width:0;flex:1 1 200px">
               <h3 class="card-title" id="inv-preview-title">Invoice Preview</h3>
-              <p class="card-subtitle" id="inv-preview-sub">A4 Golden-Hour Jaisalmer Boarding-Pass Invoice</p>
+              <p class="card-subtitle" id="inv-preview-sub">Minimal Pending Bill / Royal VIP Paid Receipt</p>
             </div>
-            <div class="actions-row">
+            <div class="actions-row inv-preview-actions">
               <button type="button" class="btn small primary inv-btn-icon" id="inv-act-dl">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 Download PDF
@@ -320,6 +320,7 @@
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
                 Mail Invoice
               </button>
+              <button type="button" class="btn small ghost inv-btn-icon" id="inv-act-print" title="Print / Native Save PDF">Print</button>
               <button type="button" class="btn small ghost" id="inv-act-close">Hide</button>
             </div>
           </div>

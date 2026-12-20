@@ -988,8 +988,14 @@
     if (isUserEditing()) return;
     const root = document.getElementById("live-view-root");
     if (!root) return;
-    // Do not wipe create/edit registration form while user has it open.
+    // Do not wipe create/edit registration form or dirty Invoice Desk inputs while user is entering details.
     if (root.dataset.noAutoRefresh === "1") return;
+    if (document.getElementById("invoice-desk-root")) {
+      const invEditOpen = !document.getElementById("inv-edit-modal")?.hidden;
+      const invDirty = ["inv-delegate-name", "inv-delegate-phone", "inv-delegate-email", "inv-up-name", "inv-upload-file"]
+        .some((id) => Boolean((document.getElementById(id)?.value || "").trim()));
+      if (invEditOpen || invDirty) return;
+    }
 
     const searchInput = document.querySelector("[data-live-search]");
     const wasSearchFocused = searchInput && document.activeElement === searchInput;
@@ -1570,58 +1576,72 @@
         return;
       }
 
-      const curBand = document.querySelector(".sapphire-band");
-      const freshBand = doc.querySelector(".sapphire-band");
-      if (curBand && freshBand) curBand.className = freshBand.className;
+      const applyDomSwap = () => {
+        const curBand = document.querySelector(".sapphire-band");
+        const freshBand = doc.querySelector(".sapphire-band");
+        if (curBand && freshBand) curBand.className = freshBand.className;
 
-      const curHero = document.querySelector(".hero-inner");
-      const freshHero = doc.querySelector(".hero-inner");
-      if (curHero && freshHero) curHero.innerHTML = freshHero.innerHTML;
+        const curHero = document.querySelector(".hero-inner");
+        const freshHero = doc.querySelector(".hero-inner");
+        if (curHero && freshHero) curHero.innerHTML = freshHero.innerHTML;
 
-      const curMain = document.querySelector("main.main-content");
-      if (curMain) {
-        curMain.className = freshMain.className;
-        curMain.innerHTML = freshMain.innerHTML;
+        const curMain = document.querySelector("main.main-content");
+        if (curMain) {
+          curMain.className = freshMain.className;
+          curMain.innerHTML = freshMain.innerHTML;
+          curMain.classList.remove("view-enter");
+          void curMain.offsetWidth;
+          curMain.classList.add("view-enter");
+        }
+
+        const freshSidebarNav = doc.querySelector(".sidebar-nav");
+        const curSidebarNav = document.querySelector(".sidebar-nav");
+        if (freshSidebarNav && curSidebarNav) curSidebarNav.innerHTML = freshSidebarNav.innerHTML;
+
+        const freshTopNav = doc.querySelector(".top-nav");
+        const curTopNav = document.querySelector(".top-nav");
+        if (freshTopNav && curTopNav) curTopNav.innerHTML = freshTopNav.innerHTML;
+
+        const freshMobileNav = doc.querySelector(".mobile-tabbar");
+        const curMobileNav = document.querySelector(".mobile-tabbar");
+        if (freshMobileNav && curMobileNav) curMobileNav.innerHTML = freshMobileNav.innerHTML;
+
+        const freshProfilePill = doc.querySelector(".profile-nav-pill");
+        const curProfilePill = document.querySelector(".profile-nav-pill");
+        if (freshProfilePill && curProfilePill) curProfilePill.className = freshProfilePill.className;
+
+        document.querySelector(".workspace-shell")?.classList.remove("mobile-sidebar-open");
+
+        if (doc.title) document.title = doc.title;
+        if (pushHistory && url !== window.location.href) {
+          history.pushState({ udaanNav: true }, "", url);
+        }
+
+        activeStatusFilter = "";
+        toggleSheet(false);
+        closePreview();
+        const mergeModalEl = document.getElementById("merge-modal");
+        if (mergeModalEl) mergeModalEl.hidden = true;
+        const profModalEl = document.getElementById("profile-edit-modal");
+        if (profModalEl) profModalEl.hidden = true;
+        const notifModalEl = document.getElementById("admin-notif-modal");
+        if (notifModalEl) notifModalEl.hidden = true;
+        const cmdkEl = document.getElementById("cmdk-modal");
+        if (cmdkEl) cmdkEl.hidden = true;
+        restorePaymentPane();
+        applyFilters();
+        syncBulkSelection();
+        initApexDashboardCharts();
+        if (typeof window.__udaanInitInvoicesPage === "function") window.__udaanInitInvoicesPage();
+        window.scrollTo({ top: 0, behavior: "auto" });
+      };
+
+      const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (document.startViewTransition && !prefersReduced) {
+        await document.startViewTransition(applyDomSwap).finished.catch(() => {});
+      } else {
+        applyDomSwap();
       }
-
-      const freshSidebarNav = doc.querySelector(".sidebar-nav");
-      const curSidebarNav = document.querySelector(".sidebar-nav");
-      if (freshSidebarNav && curSidebarNav) curSidebarNav.innerHTML = freshSidebarNav.innerHTML;
-
-      const freshTopNav = doc.querySelector(".top-nav");
-      const curTopNav = document.querySelector(".top-nav");
-      if (freshTopNav && curTopNav) curTopNav.innerHTML = freshTopNav.innerHTML;
-
-      const freshMobileNav = doc.querySelector(".mobile-tabbar");
-      const curMobileNav = document.querySelector(".mobile-tabbar");
-      if (freshMobileNav && curMobileNav) curMobileNav.innerHTML = freshMobileNav.innerHTML;
-
-      const freshProfilePill = doc.querySelector(".profile-nav-pill");
-      const curProfilePill = document.querySelector(".profile-nav-pill");
-      if (freshProfilePill && curProfilePill) curProfilePill.className = freshProfilePill.className;
-
-      document.querySelector(".workspace-shell")?.classList.remove("mobile-sidebar-open");
-
-      if (doc.title) document.title = doc.title;
-      if (pushHistory && url !== window.location.href) {
-        history.pushState({ udaanNav: true }, "", url);
-      }
-
-      activeStatusFilter = "";
-      toggleSheet(false);
-      closePreview();
-      const mergeModalEl = document.getElementById("merge-modal");
-      if (mergeModalEl) mergeModalEl.hidden = true;
-      const profModalEl = document.getElementById("profile-edit-modal");
-      if (profModalEl) profModalEl.hidden = true;
-      const notifModalEl = document.getElementById("admin-notif-modal");
-      if (notifModalEl) notifModalEl.hidden = true;
-      restorePaymentPane();
-      applyFilters();
-      syncBulkSelection();
-      initApexDashboardCharts();
-      if (typeof window.__udaanInitInvoicesPage === "function") window.__udaanInitInvoicesPage();
-      window.scrollTo({ top: 0, behavior: "auto" });
     } catch (err) {
       if (err && err.name === "AbortError") return;
       window.location.href = url;
@@ -2161,6 +2181,90 @@
     pollAdminAlerts(false);
     syncOsPermissionLabel();
   }
+
+  // ---------- Smooth Back-to-Top Floating Button & Quick Jump (Ctrl+K) ----------
+  const scrollTopBtn = document.getElementById("scroll-top-btn");
+  if (scrollTopBtn) {
+    let stTick = false;
+    window.addEventListener("scroll", () => {
+      if (stTick) return;
+      stTick = true;
+      requestAnimationFrame(() => {
+        scrollTopBtn.hidden = window.scrollY < 340;
+        stTick = false;
+      });
+    }, { passive: true });
+    scrollTopBtn.addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
+
+  const cmdkModal = document.getElementById("cmdk-modal");
+  const cmdkInput = document.getElementById("cmdk-input");
+  const cmdkSearchReg = document.getElementById("cmdk-search-reg");
+  const cmdkSearchLink = document.getElementById("cmdk-search-reg-link");
+
+  function openCmdk() {
+    if (!cmdkModal) return;
+    cmdkModal.hidden = false;
+    if (cmdkInput) {
+      cmdkInput.value = "";
+      cmdkInput.dispatchEvent(new Event("input"));
+      setTimeout(() => cmdkInput.focus(), 20);
+    }
+  }
+
+  function closeCmdk() {
+    if (cmdkModal) cmdkModal.hidden = true;
+  }
+
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#cmdk-open-btn")) {
+      openCmdk();
+      return;
+    }
+    if (e.target.closest("#cmdk-close") || e.target === cmdkModal) {
+      closeCmdk();
+    }
+  });
+
+  if (cmdkInput) {
+    cmdkInput.addEventListener("input", () => {
+      const q = cmdkInput.value.trim().toLowerCase();
+      document.querySelectorAll("#cmdk-list .cmdk-item").forEach((el) => {
+        el.hidden = Boolean(q) && !el.textContent.toLowerCase().includes(q);
+      });
+      if (cmdkSearchReg && cmdkSearchLink) {
+        cmdkSearchReg.hidden = !q;
+        if (q) {
+          cmdkSearchLink.href = `/registrations?q=${encodeURIComponent(cmdkInput.value.trim())}`;
+          cmdkSearchLink.textContent = `Search "${cmdkInput.value.trim()}" in Registrations →`;
+        }
+      }
+    });
+    cmdkInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const firstPage = document.querySelector("#cmdk-list .cmdk-item:not([hidden])");
+        if (firstPage && (!cmdkInput.value.trim() || firstPage.querySelector("strong")?.textContent.toLowerCase().startsWith(cmdkInput.value.trim().toLowerCase()))) {
+          softNavigate(firstPage.href, true);
+        } else if (cmdkSearchLink && cmdkInput.value.trim()) {
+          softNavigate(cmdkSearchLink.href, true);
+        }
+        closeCmdk();
+      }
+    });
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (cmdkModal && !cmdkModal.hidden) closeCmdk();
+      else openCmdk();
+    } else if (e.key === "Escape") {
+      closeCmdk();
+    }
+  });
 
   // Register Service Worker on HTTPS or localhost.
   if (

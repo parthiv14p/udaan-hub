@@ -23,7 +23,7 @@
       document.documentElement.setAttribute("data-theme", "dark");
     }
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=29">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=30">
 </head>
 <body data-authenticated="{{ '1' if session.get('user_id') else '0' }}" data-role="{{ current_role if session.get('user_id') else 'guest' }}">
   <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
@@ -57,6 +57,9 @@
           </span>
 
           <div class="topbar-icon-group">
+            <button type="button" id="cmdk-open-btn" class="topbar-icon-btn" title="Quick Search & Jump (Ctrl+K)" aria-label="Quick Search and Jump">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            </button>
             <a class="topbar-icon-btn mobile-hide-xs" href="{{ url_for('main.reports_csv') }}" title="Export Registrations CSV" aria-label="Export Registrations CSV">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             </a>
@@ -446,10 +449,48 @@
   {% block public %}{% endblock %}
 {% endif %}
 
+  <button type="button" id="scroll-top-btn" class="scroll-top-pill" hidden title="Back to top" aria-label="Scroll back to top">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+    <span>Top</span>
+  </button>
+
+  {% if session.get('user_id') %}
+    <div id="cmdk-modal" class="modal-backdrop cmdk-backdrop" hidden>
+      <div class="modal-panel cmdk-panel" role="dialog" aria-modal="true" aria-label="Quick Jump and Search">
+        <div class="cmdk-head">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="cmdk-input" type="search" placeholder="Jump to any page or type a delegate name / phone to search…" autocomplete="off">
+          <button type="button" id="cmdk-close" class="btn small ghost">Esc</button>
+        </div>
+        <div id="cmdk-list" class="cmdk-list">
+          <a class="cmdk-item" href="{{ url_for('main.dashboard') }}"><strong>Dashboard</strong><span>Live revenue, slab charts &amp; zone overview</span></a>
+          <a class="cmdk-item" href="{{ url_for('main.registrations') }}"><strong>Registrations</strong><span>Delegates, Pass IDs, zones &amp; food</span></a>
+          <a class="cmdk-item" href="{{ url_for('main.payments') }}"><strong>Payments Review</strong><span>Verify UTRs, screenshots &amp; UPI QR</span></a>
+          <a class="cmdk-item" href="{{ url_for('main.expenses') }}"><strong>Expenses</strong><span>Budgets, receipts &amp; category tracking</span></a>
+          <a class="cmdk-item" href="{{ url_for('main.sponsorships') }}"><strong>Sponsorships</strong><span>Sponsor deals &amp; collections</span></a>
+          <a class="cmdk-item" href="{{ url_for('main.catering_sheet') }}"><strong>Catering Sheet</strong><span>Kitchen plate counts (Zone × Regular/Jain)</span></a>
+          {% if current_role in ('admin', 'viewer') %}
+            <a class="cmdk-item" href="{{ url_for('main.hotel_rooms') }}"><strong>Hotel Room Allotment</strong><span>Couple &amp; twin rooming at SKK The Fern Jaisal</span></a>
+          {% endif %}
+          <a class="cmdk-item" href="{{ url_for('main.clubs_leaderboard') }}"><strong>Club Dues &amp; Leaderboard</strong><span>Club ranking &amp; WhatsApp dues summaries</span></a>
+          {% if current_role == 'admin' %}
+            <a class="cmdk-item" href="{{ url_for('main.invoices_desk') }}"><strong>Invoice Desk</strong><span>Minimal Pending bills &amp; VIP Paid receipts</span></a>
+            <a class="cmdk-item" href="{{ url_for('main.activity') }}"><strong>Activity &amp; Audit Log</strong><span>Live IST feed of approvals &amp; logins</span></a>
+            <a class="cmdk-item" href="{{ url_for('main.google_sync') }}"><strong>Google Sync</strong><span>Form connections &amp; manual sync</span></a>
+            <a class="cmdk-item" href="{{ url_for('main.account') }}"><strong>iOS &amp; BoD Access</strong><span>Team roles, iPhone setup &amp; backups</span></a>
+          {% endif %}
+        </div>
+        <div id="cmdk-search-reg" class="cmdk-search-footer" hidden>
+          <a id="cmdk-search-reg-link" class="btn primary block" href="{{ url_for('main.registrations') }}">Search in Registrations &rarr;</a>
+        </div>
+      </div>
+    </div>
+  {% endif %}
+
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='js/app.js') }}?v=24" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=25" defer></script>
   {% if session.get('user_id') and current_role == 'admin' %}
-    <script src="{{ url_for('static', filename='js/invoices.js') }}?v=5" defer></script>
+    <script src="{{ url_for('static', filename='js/invoices.js') }}?v=6" defer></script>
   {% endif %}
 </body>
 </html>

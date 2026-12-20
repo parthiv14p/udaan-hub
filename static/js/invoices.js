@@ -1,15 +1,4 @@
 (() => {
-  const STEPS = [
-    "Open any UPI payment application (Google Pay, PhonePe, Paytm, etc.).",
-    "Scan the UPI QR code displayed on this invoice.",
-    "Enter the exact amount mentioned in this invoice.",
-    "Verify the amount and recipient before completing the payment.",
-    "Complete the UPI transaction.",
-    "Take a screenshot of the successful payment.",
-    "Share the payment screenshot with the UDAAN organising team on WhatsApp.",
-    "Mention your name and invoice number while sharing the screenshot.",
-  ];
-
   let assetsCache = { logo: null, qr: null };
   let fontsInjected = false;
   let pdfLibsPromise = null;
@@ -166,11 +155,30 @@
     return { data: dataUrl, fmt };
   }
 
+  const FALLBACK_SVG_LOGO =
+    "data:image/svg+xml;charset=utf-8," +
+    encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 56"><rect width="180" height="56" rx="10" fill="#15183b"/><text x="90" y="34" text-anchor="middle" fill="#ffe28a" font-family="sans-serif" font-weight="800" font-size="18">UDAAN : HIGH FIVE</text></svg>');
+  const FALLBACK_SVG_QR =
+    "data:image/svg+xml;charset=utf-8," +
+    encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180"><rect width="180" height="180" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/><text x="90" y="84" text-anchor="middle" fill="#334155" font-family="sans-serif" font-weight="700" font-size="14">UPI PAYMENT</text><text x="90" y="106" text-anchor="middle" fill="#64748b" font-family="sans-serif" font-size="11">Upload QR in Settings</text></svg>');
+
   async function ensureAssets(root) {
-    const logoUrl = root.dataset.logoUrl || "/invoices/asset/logo";
-    const qrUrl = root.dataset.qrUrl || "/invoices/asset/qr";
-    if (!assetsCache.logo) assetsCache.logo = await loadImageAsAsset(logoUrl);
-    if (!assetsCache.qr) assetsCache.qr = await loadImageAsAsset(qrUrl);
+    const logoUrl = root?.dataset?.logoUrl || "/invoices/asset/logo";
+    const qrUrl = root?.dataset?.qrUrl || "/invoices/asset/qr";
+    if (!assetsCache.logo) {
+      try {
+        assetsCache.logo = await loadImageAsAsset(logoUrl);
+      } catch {
+        assetsCache.logo = { data: FALLBACK_SVG_LOGO, fmt: "PNG", isFallback: true };
+      }
+    }
+    if (!assetsCache.qr) {
+      try {
+        assetsCache.qr = await loadImageAsAsset(qrUrl);
+      } catch {
+        assetsCache.qr = { data: FALLBACK_SVG_QR, fmt: "PNG", isFallback: true };
+      }
+    }
     return assetsCache;
   }
 
@@ -186,6 +194,116 @@
       dates: root.dataset.dates || "8–10 January 2027",
       venue: root.dataset.venue || "SKK The Fern Jaisal, Jaisalmer, Rajasthan, India",
     };
+  }
+
+  function buildPendingMinimalInvoiceHtml(inv, cfg, assets, ctx) {
+    const {
+      name, isCouple, qty, amtHtml, unitHtml, dateTxt, regRef,
+    } = ctx;
+    const contactLine = [inv.phone, inv.email].filter(Boolean).map(esc).join(" · ") || "Contact details recorded in UDAAN HUB";
+    const minSteps = [
+      "Open GPay, PhonePe, Paytm, or any UPI app and scan the QR code.",
+      `Enter exact payable amount ${inr(inv.total_amount)} (static QR).`,
+      `Complete payment to ${cfg.upiVpa} (${cfg.upiPayee}).`,
+      `Share screenshot + Invoice No. ${inv.invoice_no} on WhatsApp to confirm.`,
+    ];
+    return `
+      <div class="inv-paper inv-min">
+        <div class="inv-min-accent"></div>
+        <div class="inv-pass-wm inv-min-wm" aria-hidden="true"><span>Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</span></div>
+
+        <header class="inv-min-head">
+          <div class="inv-min-brand">
+            <img data-keep="logo" src="${assets.logo.data}" alt="UDAAN: HIGH FIVE logo">
+            <div>
+              <strong>UDAAN : HIGH FIVE</strong>
+              <span>${esc(cfg.organizer)} · ${esc(cfg.dates)}</span>
+              <small>${esc(cfg.venue)}</small>
+            </div>
+          </div>
+          <div class="inv-min-meta">
+            <span class="inv-min-tag">PAYMENT INVOICE</span>
+            <div class="inv-min-no">${esc(inv.invoice_no)}</div>
+            <div class="inv-min-date">Issued: ${dateTxt}</div>
+          </div>
+        </header>
+
+        <section class="inv-min-billed">
+          <div>
+            <small class="inv-min-k">Billed To</small>
+            <h2 class="inv-min-name">${esc(name)}</h2>
+            <p class="inv-min-sub">${contactLine}</p>
+          </div>
+          <div class="inv-min-badge-col">
+            <span class="inv-min-status">PAYMENT PENDING</span>
+            <small>Ref: ${esc(regRef)}</small>
+          </div>
+        </section>
+
+        <section class="inv-min-table-wrap">
+          <table class="inv-min-table">
+            <thead>
+              <tr>
+                <th>Description &amp; Pass Allocation</th>
+                <th>Zone · Meal</th>
+                <th style="text-align:center">Qty</th>
+                <th style="text-align:right">Rate</th>
+                <th style="text-align:right">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <strong>${esc(inv.slab_label || cfg.singleLabel)}</strong>
+                  <span>${isCouple ? "Couple Pass (2 Guests per entry)" : "Single Delegate Pass"}</span>
+                </td>
+                <td>${esc(inv.zone || "Zone 3")} · ${esc(inv.food || "Regular")}${inv.partner_food ? ` + ${esc(inv.partner_food)}` : ""}</td>
+                <td style="text-align:center"><b>${qty}</b></td>
+                <td style="text-align:right">${unitHtml}</td>
+                <td style="text-align:right"><b>${amtHtml}</b></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="inv-min-total-bar">
+            <div>
+              <small class="inv-min-k">Payable Before Confirmation</small>
+              <span>Valid strictly for the delegate listed above</span>
+            </div>
+            <div class="inv-min-tot">${amtHtml}</div>
+          </div>
+        </section>
+
+        <section class="inv-min-paybox">
+          <div class="inv-min-qr">
+            <img data-keep="qr" src="${assets.qr.data}" alt="UPI payment QR code">
+            <small>Scan &amp; Pay Exact ${amtHtml}</small>
+          </div>
+          <div class="inv-min-payinfo">
+            <div class="inv-min-k" style="margin-bottom:8px">UPI Payment Instructions</div>
+            <div class="inv-min-upi-rows">
+              <div><span>UPI ID</span><b class="mono">${esc(cfg.upiVpa)}</b></div>
+              <div><span>Payee Name</span><b>${esc(cfg.upiPayee)}</b></div>
+              <div><span>Exact Amount</span><b style="color:#4f46e5">${amtHtml}</b></div>
+            </div>
+            <ol class="inv-min-steps">
+              ${minSteps.map((s, idx) => `<li><span>${idx + 1}</span>${esc(s)}</li>`).join("")}
+            </ol>
+            <div class="inv-min-note">
+              Registration seats confirm in <strong>UDAAN HUB</strong> once payment is verified by the organising team.
+            </div>
+          </div>
+        </section>
+
+        <footer class="inv-min-foot">
+          <div>
+            <span>${esc(cfg.organizer)} · Payment Invoice (Not a Paid Receipt)</span>
+            <div class="inv-min-wm-bar">Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</div>
+          </div>
+          <span class="mono">${esc(inv.invoice_no)}</span>
+        </footer>
+      </div>
+    `;
   }
 
   function buildBoardingPassHtml(inv, cfg, assets) {
@@ -241,26 +359,13 @@
             </div>
           </div>
         </div>`
-      : `
-        <div class="inv-pf"><i class="inv-nl"></i><i class="inv-nr"></i><span>Payment stub</span></div>
-        <div class="inv-ph">HOW TO COMPLETE YOUR PAYMENT</div>
-        <div class="inv-stub">
-          <div class="inv-sa">
-            <div class="inv-qf">
-              <img data-keep="qr" src="${assets.qr.data}" alt="UPI payment QR code">
-              <small>Scan to pay</small>
-            </div>
-            <div style="margin-top:6px">
-              <div class="inv-pdr"><span>UPI ID</span><b>${esc(cfg.upiVpa)}</b></div>
-              <div class="inv-pdr"><span>Payee name</span><b>${esc(cfg.upiPayee)}</b></div>
-              <div class="inv-pdr"><span>Payment amount</span><b class="hi">${amtHtml}</b></div>
-            </div>
-          </div>
-          <div class="inv-pr">
-            <ol>${STEPS.map((step, idx) => `<li><span class="n">${idx + 1}</span><span>${esc(step)}</span></li>`).join("")}</ol>
-            <div class="inv-co"><b>This is a static QR code.</b> The amount is not filled in when you scan. Enter exactly <b>${amtHtml}</b> yourself.</div>
-          </div>
-        </div>`;
+      : ``;
+
+    if (!isPaid) {
+      return buildPendingMinimalInvoiceHtml(inv, cfg, assets, {
+        name, isCouple, qty, amtHtml, unitHtml, dateTxt, regRef,
+      });
+    }
 
     const noticeBar = isPaid
       ? `<div class="inv-nb paid"><i>“Welcome aboard UDAAN : HIGH FIVE, Jaisalmer! Your conference registration, stay zone &amp; hospitality pass are officially confirmed.”</i><b>Payment status: PAID IN FULL · VIP VERIFIED</b></div>`
@@ -344,11 +449,12 @@
     const pvb = document.getElementById("inv-pvb");
     const stage = document.getElementById("inv-stage");
     if (!pvb || !stage) return;
-    const w = pvb.clientWidth;
-    if (!w) return;
+    const rectW = pvb.getBoundingClientRect().width;
+    const parentW = pvb.parentElement ? pvb.parentElement.clientWidth - 4 : 0;
+    const w = Math.max(240, rectW || pvb.clientWidth || parentW || Math.min(794, window.innerWidth - 36));
     const s = Math.min(1, w / 794);
     stage.style.transform = `scale(${s})`;
-    pvb.style.height = `${Math.round(1123 * s)}px`;
+    pvb.style.height = `${Math.max(320, Math.round(1123 * s))}px`;
   }
 
   async function renderPreview(inv, scrollToIt = true) {
@@ -369,12 +475,15 @@
     const cfg = getCfg(root);
     const assets = await ensureAssets(root);
 
-    document.getElementById("inv-preview-title").textContent = `Invoice ${inv.invoice_no}`;
+    const isPaid = String(inv.invoice_status || "Pending") === "Paid";
+    document.getElementById("inv-preview-title").textContent = `${isPaid ? "VIP Receipt" : "Minimal Bill"} · ${inv.invoice_no}`;
     document.getElementById("inv-preview-sub").textContent = `${inv.delegate_name} · ${inv.invoice_status} · ${inr(inv.total_amount)} (${inv.zone || "Zone 3"} · ${inv.food || "Regular"})`;
     stage.innerHTML = buildBoardingPassHtml(inv, cfg, assets);
     if (emptyEl) emptyEl.hidden = true;
     card.hidden = false;
     fitPreviewStage();
+    requestAnimationFrame(fitPreviewStage);
+    setTimeout(fitPreviewStage, 90);
     stage.querySelectorAll("img").forEach((im) => {
       im.decode?.().then(() => {
         const paper = stage.firstElementChild;
@@ -390,15 +499,16 @@
     if (!root || !host) throw new Error("Invoice workspace missing");
     await ensurePdfLibs();
     try {
-      await Promise.all([
+      const waitFonts = Promise.all([
         '800 40px "Bricolage Grotesque"',
         '700 40px "Cormorant Garamond"',
         '600 14px Hind',
         '400 14px Hind',
-      ].map((f) => document.fonts.load(f)));
-      await document.fonts.ready;
+      ].map((f) => document.fonts.load(f))).then(() => document.fonts.ready);
+      await Promise.race([waitFonts, new Promise((r) => setTimeout(r, 1200))]);
     } catch {}
 
+    const isPaid = String(inv.invoice_status || "Pending") === "Paid";
     const cfg = getCfg(root);
     const assets = await ensureAssets(root);
     host.innerHTML = buildBoardingPassHtml(inv, cfg, assets);
@@ -410,31 +520,46 @@
       const k = 210 / 794;
       const keeps = Array.from(el.querySelectorAll("[data-keep]")).map((node) => {
         const b = node.getBoundingClientRect();
+        const asset = assets[node.dataset.keep];
         return {
-          asset: assets[node.dataset.keep],
+          asset: asset && !asset.isFallback ? asset : null,
           x: (b.left - rr.left) * k,
           y: (b.top - rr.top) * k,
           w: b.width * k,
           h: b.height * k,
         };
       });
+      const renderScale = (window.innerWidth <= 860 || /iPad|iPhone|iPod/i.test(navigator.userAgent)) ? 2 : 2.5;
       const cv = await window.html2canvas(el, {
-        scale: 3,
-        backgroundColor: "#15183b",
+        scale: renderScale,
+        width: 794,
+        height: 1123,
+        windowWidth: 794,
+        windowHeight: 1123,
+        x: 0,
+        y: 0,
+        scrollX: 0,
+        scrollY: 0,
+        useCORS: true,
+        backgroundColor: isPaid ? "#041e19" : "#ffffff",
         logging: false,
         onclone: (clonedDoc) => {
           const h = clonedDoc.getElementById("inv-pdf-render-host");
           if (h) {
             h.style.left = "0";
+            h.style.top = "0";
+            h.style.opacity = "1";
             h.style.position = "absolute";
+            h.style.zIndex = "99999";
           }
           clonedDoc.querySelectorAll("[data-keep]").forEach((node) => {
-            node.style.visibility = "hidden";
+            const key = node.dataset.keep;
+            if (assets[key] && !assets[key].isFallback) node.style.visibility = "hidden";
           });
         },
       });
       const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
-      pdf.addImage(cv.toDataURL("image/jpeg", 0.94), "JPEG", 0, 0, 210, 297);
+      pdf.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 210, 297);
       keeps.forEach((o) => {
         if (o.asset?.data) pdf.addImage(o.asset.data, o.asset.fmt, o.x, o.y, o.w, o.h);
       });
@@ -445,14 +570,34 @@
     }
   }
 
-  function downloadBlob(blob, filename) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    toast(`Saved ${filename}`, "success");
+  async function downloadBlob(blob, filename) {
+    const isIos = /iPad|iPhone|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (isIos && navigator.share) {
+      try {
+        const file = new File([blob], filename, { type: "application/pdf" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: filename });
+          toast(`Shared / saved ${filename}`, "success");
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    if (isIos) {
+      window.open(url, "_blank", "noopener");
+      toast(`Opened ${filename} — tap Share (↑) → Save to Files`, "info");
+    } else {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast(`Saved ${filename}`, "success");
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   async function blobToBase64(blob) {
@@ -1015,8 +1160,12 @@
         setHistory([created, ...getHistory().filter((x) => x.id !== created.id)]);
         updateKpis();
         renderHistoryList();
-        await renderPreview(created, true);
         toast(data.message || `Created ${created.invoice_no}`, "success");
+        try {
+          await renderPreview(created, true);
+        } catch (previewErr) {
+          toast("Invoice saved! Tap Preview below to view.", "info");
+        }
         if (andMail) {
           await emailInvoiceWithOptionalPdf(created, mailBtn);
         }
@@ -1216,7 +1365,7 @@
       btn.textContent = "Building PDF…";
       try {
         const blob = await buildPdfBlob(currentInv);
-        downloadBlob(blob, formatPdfFilename(currentInv));
+        await downloadBlob(blob, formatPdfFilename(currentInv));
       } catch (err) {
         toast(err?.message || "Could not generate PDF.", "error");
       } finally {
@@ -1231,6 +1380,18 @@
 
     document.getElementById("inv-act-mail")?.addEventListener("click", (e) => {
       if (currentInv) emailInvoiceWithOptionalPdf(currentInv, e.currentTarget);
+    });
+
+    document.getElementById("inv-act-print")?.addEventListener("click", () => {
+      if (!currentInv) return;
+      const stageHtml = document.getElementById("inv-stage")?.innerHTML || "";
+      const win = window.open("", "_blank");
+      if (!win) {
+        window.print();
+        return;
+      }
+      win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(currentInv.invoice_no)}</title><link rel="stylesheet" href="/static/css/app.css?v=30"><style>@page{size:A4;margin:0}body{margin:0;background:#fff;display:flex;justify-content:center}.inv-paper{box-shadow:none!important}</style></head><body>${stageHtml}<script>setTimeout(()=>{window.print();},450);<\/script></body></html>`);
+      win.document.close();
     });
 
     document.getElementById("inv-bulk-mail-paid")?.addEventListener("click", async (e) => {
@@ -1260,6 +1421,9 @@
     document.getElementById("inv-edit-close")?.addEventListener("click", () => {
       const m = document.getElementById("inv-edit-modal");
       if (m) m.hidden = true;
+    });
+    document.getElementById("inv-edit-modal")?.addEventListener("click", (e) => {
+      if (e.target && e.target.id === "inv-edit-modal") e.target.hidden = true;
     });
     document.getElementById("inv-edit-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -1352,7 +1516,7 @@
           btn.disabled = true;
           try {
             const blob = await buildPdfBlob(inv);
-            downloadBlob(blob, formatPdfFilename(inv));
+            await downloadBlob(blob, formatPdfFilename(inv));
           } catch (err) {
             toast(err?.message || "Could not build PDF.", "error");
           } finally {
@@ -1431,6 +1595,10 @@
       if (resizeObs) resizeObs.disconnect();
       resizeObs = new ResizeObserver(fitPreviewStage);
       resizeObs.observe(pvb);
+    }
+    if (!window.__udaanInvResizeBound) {
+      window.__udaanInvResizeBound = true;
+      window.addEventListener("resize", fitPreviewStage);
     }
 
     syncFormCalc();
