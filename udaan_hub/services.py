@@ -110,25 +110,38 @@ def normalize_phone_digits(phone: str) -> str:
     return digits
 
 
-def pick_cell(headers: list[Any], values: list[Any], *needles: str) -> str:
-    """Find the first non-empty value whose header matches a requested label."""
+def _pick_cell_ex(
+    headers: list[Any],
+    values: list[Any],
+    *needles: str,
+    exclude: tuple[str, ...] = (),
+) -> str:
+    """Find first non-empty matching cell, optionally avoiding partner/secondary column collisions."""
     pairs = []
     for i, header in enumerate(headers or []):
         value = values[i] if i < len(values) else ""
         pairs.append((str(header or "").strip().lower(), str(value or "").strip()))
 
+    def _allowed(h: str) -> bool:
+        return not any(ex in h for ex in exclude)
+
     for wanted in needles:
         w = wanted.lower()
         for header, value in pairs:
-            if header == w and value:
+            if header == w and value and _allowed(header):
                 return value
 
     for wanted in needles:
         w = wanted.lower()
         for header, value in pairs:
-            if w in header and value:
+            if w in header and value and _allowed(header):
                 return value
     return ""
+
+
+def pick_cell(headers: list[Any], values: list[Any], *needles: str) -> str:
+    """Find the first non-empty value whose header matches a requested label."""
+    return _pick_cell_ex(headers, values, *needles)
 
 
 def source_config(source_key: str) -> tuple[str, str]:
@@ -158,6 +171,157 @@ def legacy_connection_info() -> dict[str, Any]:
     return {"connected": True, "url": legacy_url}
 
 
+_PRIMARY_EXCLUDE = (
+    "partner 2",
+    "guest 2",
+    "person 2",
+    "member 2",
+    "delegate 2",
+    "second guest",
+    "second food",
+    "second person",
+    "companion",
+    "spouse",
+    "partner's",
+    "partner name",
+    "partner food",
+)
+
+
+_PARTNER_EXCLUDE = (
+    "partner 1",
+    "guest 1",
+    "person 1",
+    "member 1",
+    "delegate 1",
+    "first person",
+    "primary",
+    "your name",
+)
+
+
+def _parse_google_form_row(
+    headers: list[Any],
+    values: list[Any],
+    slab_name: str,
+    slab_price: int | None,
+) -> dict[str, Any]:
+    is_couple = "couple" in str(slab_name or "").lower()
+    name = _pick_cell_ex(
+        headers,
+        values,
+        "delegate 1 name",
+        "participant 1 name",
+        "partner 1 name",
+        "person 1 name",
+        "member 1 name",
+        "full name",
+        "participant name",
+        "your name",
+        "name",
+        exclude=_PRIMARY_EXCLUDE,
+    ) or pick_cell(headers, values, "full name", "participant name", "name")
+    phone = _pick_cell_ex(
+        headers,
+        values,
+        "mobile number",
+        "whatsapp number",
+        "whatsapp",
+        "phone number",
+        "phone",
+        "contact number",
+        "contact",
+        exclude=_PRIMARY_EXCLUDE,
+    ) or pick_cell(headers, values, "mobile number", "phone number", "phone", "contact number")
+    email = pick_cell(headers, values, "email address", "email", "e-mail")
+    home_club = pick_cell(headers, values, "home club", "rotaract club", "club name", "club")
+    zone = pick_cell(headers, values, "zone", "rotaract zone", "club zone")
+    food = _pick_cell_ex(
+        headers,
+        values,
+        "food preference",
+        "meal preference",
+        "person 1 food",
+        "partner 1 food",
+        "delegate 1 food",
+        "food",
+        exclude=_PRIMARY_EXCLUDE,
+    ) or pick_cell(headers, values, "food preference", "food")
+    payment_method = pick_cell(headers, values, "payment method", "mode of payment", "payment mode")
+    payment_url = pick_cell(headers, values, "payment screenshot", "payment proof", "screenshot", "receipt")
+    id_url = pick_cell(headers, values, "id proof", "identity proof")
+    utr_ref = pick_cell(
+        headers,
+        values,
+        "utr",
+        "utr number",
+        "transaction id",
+        "txn id",
+        "upi reference",
+        "payment reference",
+        "reference number",
+    )
+    raw_ts = pick_cell(headers, values, "timestamp", "submitted at")
+    partner_name = _pick_cell_ex(
+        headers,
+        values,
+        "partner name",
+        "partner 2 name",
+        "partner 2 full name",
+        "partner's full name",
+        "partner's name",
+        "companion name",
+        "second guest name",
+        "guest 2 name",
+        "guest 2",
+        "spouse name",
+        "delegate 2 name",
+        "person 2 name",
+        "member 2 name",
+        "second person name",
+        "co-delegate",
+        "partner 2",
+        exclude=_PARTNER_EXCLUDE,
+    )
+    partner_food = _pick_cell_ex(
+        headers,
+        values,
+        "partner food",
+        "partner 2 food",
+        "partner's food",
+        "guest 2 food",
+        "second food",
+        "second guest food",
+        "spouse food",
+        "companion food",
+        "delegate 2 food",
+        "person 2 food",
+        "food preference 2",
+        "partner 2 meal",
+        exclude=_PARTNER_EXCLUDE,
+    )
+    effective_price = slab_price
+    if effective_price is None and is_couple:
+        effective_price = get_invoice_settings()["couple_price"]
+    return {
+        "name": name,
+        "phone": phone,
+        "email": email,
+        "home_club": home_club,
+        "zone": zone,
+        "food": food,
+        "payment_method": payment_method,
+        "payment_url": payment_url,
+        "id_url": id_url,
+        "utr_ref": utr_ref,
+        "raw_ts": raw_ts,
+        "partner_name": partner_name,
+        "partner_food": partner_food,
+        "guest_count": 2 if is_couple else 1,
+        "amount": effective_price,
+    }
+
+
 def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, token: str) -> tuple[int, int]:
     response = requests.get(script_url, params={"token": token}, timeout=35)
     response.raise_for_status()
@@ -182,19 +346,10 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
                 skipped += 1
                 continue
 
-            name = pick_cell(headers, values, "full name", "participant name", "name")
-            phone = pick_cell(headers, values, "mobile number", "phone number", "phone", "contact number")
-            email = pick_cell(headers, values, "email address", "email", "e-mail")
-            home_club = pick_cell(headers, values, "home club", "club")
-            zone = pick_cell(headers, values, "zone")
-            food = pick_cell(headers, values, "food preference", "food")
-            payment_method = pick_cell(headers, values, "payment method", "mode of payment")
-            payment_url = pick_cell(headers, values, "payment screenshot", "payment proof")
-            id_url = pick_cell(headers, values, "id proof", "identity proof")
-            raw_ts = pick_cell(headers, values, "timestamp", "submitted at")
-            partner_name = pick_cell(headers, values, "partner name", "companion name", "second guest name", "guest 2")
-            partner_food = pick_cell(headers, values, "partner food", "guest 2 food", "second food")
-            guest_count = 2 if "couple" in slab_name.lower() else 1
+            parsed = _parse_google_form_row(headers, values, slab_name, slab["price"])
+            name = parsed["name"]
+            phone = parsed["phone"]
+            raw_ts = parsed["raw_ts"]
             timestamp = raw_ts or datetime.now().isoformat(timespec="seconds")
 
             if not name or not phone:
@@ -229,34 +384,159 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
                 """
                 INSERT INTO registrations (
                     name, email, phone, slab_id, amount, payment_status,
-                    payment_file_url, id_file_url, home_club, zone, food,
+                    payment_file_url, id_file_url, ocr_reference, home_club, zone, food,
                     payment_method, source_key, qr_token, created_at,
                     guest_count, partner_name, partner_food
-                ) VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     name,
-                    email,
+                    parsed["email"],
                     phone,
                     slab["id"],
-                    slab["price"],
-                    payment_url,
-                    id_url,
-                    home_club,
-                    zone,
-                    food,
-                    payment_method,
+                    parsed["amount"],
+                    parsed["payment_url"],
+                    parsed["id_url"],
+                    parsed["utr_ref"] or None,
+                    parsed["home_club"],
+                    parsed["zone"],
+                    parsed["food"],
+                    parsed["payment_method"],
                     source_key_value,
                     secrets.token_urlsafe(20),
                     timestamp,
-                    guest_count,
-                    partner_name or None,
-                    partner_food or None,
+                    parsed["guest_count"],
+                    parsed["partner_name"] or None,
+                    parsed["partner_food"] or None,
                 ),
             )
             imported += 1
 
     return imported, skipped
+
+
+def inspect_google_sheet(source_key: str) -> dict[str, Any]:
+    """Fetch a connected slab sheet and audit headers, Couple fields, & row sync status."""
+    slab_map = dict(SLAB_SOURCES)
+    if source_key not in slab_map:
+        raise ValueError("Unknown form source.")
+    slab_name = slab_map[source_key]
+    script_url, token = source_config(source_key)
+    if not script_url or not token:
+        raise ValueError(f"{slab_name} Web App URL or Access Token is not saved yet.")
+
+    response = requests.get(script_url, params={"token": token}, timeout=25)
+    response.raise_for_status()
+    payload = response.json()
+    if not payload.get("ok"):
+        raise ValueError(payload.get("error", "Google Apps Script returned an error."))
+
+    headers = [str(h or "").strip() for h in (payload.get("headers") or [])]
+    rows = payload.get("rows") or []
+    is_couple = "couple" in slab_name.lower()
+
+    with db_conn() as con:
+        slab = con.execute("SELECT * FROM slabs WHERE name = ?", (slab_name,)).fetchone()
+        existing_rows = con.execute(
+            "SELECT id, source_key, created_at, phone, name, payment_status FROM registrations"
+        ).fetchall()
+        deleted_keys = {str(r["key"]) for r in con.execute("SELECT key FROM deleted_sources").fetchall()}
+
+    by_source = {str(r["source_key"] or ""): dict(r) for r in existing_rows if r["source_key"]}
+    by_ts_phone = {
+        (str(r["created_at"] or ""), str(r["phone"] or "")): dict(r)
+        for r in existing_rows
+        if str(r["source_key"] or "").startswith("google:")
+    }
+
+    slab_price = slab["price"] if slab else None
+    synced_count = 0
+    pending_sync_count = 0
+    incomplete_count = 0
+    previews: list[dict[str, Any]] = []
+    detected_flags = {
+        "name": False,
+        "phone": False,
+        "email": False,
+        "home_club": False,
+        "zone": False,
+        "food": False,
+        "payment_url": False,
+        "utr_ref": False,
+        "partner_name": False,
+        "partner_food": False,
+    }
+
+    # Check headers directly as well as parsed rows
+    low_headers = " | ".join(h.lower() for h in headers)
+    if any(k in low_headers for k in ("name",)):
+        detected_flags["name"] = True
+    if any(k in low_headers for k in ("phone", "mobile", "whatsapp", "contact")):
+        detected_flags["phone"] = True
+    if "email" in low_headers or "e-mail" in low_headers:
+        detected_flags["email"] = True
+    if "club" in low_headers:
+        detected_flags["home_club"] = True
+    if "zone" in low_headers:
+        detected_flags["zone"] = True
+    if "food" in low_headers or "meal" in low_headers:
+        detected_flags["food"] = True
+    if any(k in low_headers for k in ("payment screenshot", "payment proof", "screenshot", "receipt")):
+        detected_flags["payment_url"] = True
+    if any(k in low_headers for k in ("utr", "transaction id", "txn", "reference")):
+        detected_flags["utr_ref"] = True
+    if any(k in low_headers for k in ("partner", "companion", "guest 2", "spouse", "second guest")):
+        detected_flags["partner_name"] = True
+    if any(k in low_headers for k in ("partner food", "partner 2 food", "guest 2 food", "second food", "spouse food")):
+        detected_flags["partner_food"] = True
+
+    parsed_rows = []
+    for item in rows:
+        rn = item.get("rowNumber")
+        vals = item.get("values") or []
+        p = _parse_google_form_row(headers, vals, slab_name, slab_price)
+        for k in detected_flags:
+            if p.get(k):
+                detected_flags[k] = True
+        raw_ts = p["raw_ts"]
+        phone = p["phone"]
+        mark = f"{raw_ts}|{phone}" if raw_ts else f"row:{rn}|{phone}"
+        legacy_mark = f"row:{rn}"
+        src_k = f"google:{source_key}:{mark}"
+        leg_k = f"google:{source_key}:{legacy_mark}"
+        matched = by_source.get(src_k) or by_source.get(leg_k) or by_ts_phone.get((raw_ts, phone))
+        is_del = mark in deleted_keys or legacy_mark in deleted_keys
+        if not p["name"] or not phone:
+            state = "Incomplete (Missing Name/Phone)"
+            incomplete_count += 1
+        elif matched:
+            state = f"Synced in Hub (UDAAN-{int(matched['id']):04d} · {matched['payment_status']})"
+            synced_count += 1
+        elif is_del:
+            state = "Deleted in Hub (Skipped)"
+            synced_count += 1
+        else:
+            state = "Ready to Sync"
+            pending_sync_count += 1
+        parsed_rows.append({"row_number": rn, "state": state, "synced": bool(matched or is_del), **p})
+
+    for row in reversed(parsed_rows[-5:]):
+        previews.append(row)
+
+    return {
+        "ok": True,
+        "source_key": source_key,
+        "slab_name": slab_name,
+        "is_couple": is_couple,
+        "headers": headers,
+        "detected": detected_flags,
+        "total_rows": len(rows),
+        "synced_count": synced_count,
+        "pending_sync_count": pending_sync_count,
+        "incomplete_count": incomplete_count,
+        "previews": previews,
+        "effective_price": _parse_google_form_row([], [], slab_name, slab_price)["amount"],
+    }
 
 
 def sync_google_sheets(notify: bool = True) -> tuple[int, int]:

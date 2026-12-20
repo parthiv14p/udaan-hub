@@ -1684,6 +1684,83 @@
   }, { passive: true, capture: true });
 
   document.addEventListener("click", (e) => {
+    const gsBtn = e.target.closest("[data-gs-inspect]");
+    if (gsBtn) {
+      const box = document.getElementById("gs-inspect-results");
+      if (!box) return;
+      const sourceKey = gsBtn.dataset.gsInspect || "all";
+      const origTxt = gsBtn.textContent;
+      gsBtn.disabled = true;
+      gsBtn.textContent = "Checking Sheet…";
+      const escTxt = (val) => String(val ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
+      fetch("/google-sync/inspect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf, Accept: "application/json" },
+        body: JSON.stringify({ source_key: sourceKey }),
+      })
+        .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+        .then(({ ok, d }) => {
+          if (!ok || !d.ok) {
+            showToast(d.error || "Could not inspect Google Sheet.", "error");
+            return;
+          }
+          box.hidden = false;
+          const cards = (d.results || []).map((item) => {
+            if (!item.ok) {
+              return `<div class="flash error" style="margin-bottom:10px"><strong>${escTxt(item.slab_name)}:</strong> ${escTxt(item.error || "Connection failed")}</div>`;
+            }
+            const fieldOrder = [
+              ["name", "Name"],
+              ["phone", "Phone"],
+              ["email", "Email"],
+              ["home_club", "Club"],
+              ["zone", "Zone"],
+              ["food", "Food"],
+              ["payment_url", "Proof"],
+              ["utr_ref", "UTR"],
+              ...(item.is_couple ? [["partner_name", "Partner Name"], ["partner_food", "Partner Food"]] : []),
+            ];
+            const chips = fieldOrder.map(([k, lbl]) => {
+              const found = Boolean(item.detected && item.detected[k]);
+              return `<span class="pill ${found ? "paid" : "pending"}">${found ? "✓" : "!"} ${escTxt(lbl)}</span>`;
+            }).join(" ");
+            const rowsHtml = (item.previews || []).map((p) => `
+              <tr>
+                <td class="mono">#${escTxt(p.row_number)}</td>
+                <td><strong>${escTxt(p.name || "—")}</strong>${p.partner_name ? ` &amp; ${escTxt(p.partner_name)}` : ""}<span class="sub-text mono">${escTxt(p.phone || "No phone")}</span></td>
+                <td>${escTxt(p.zone || "Unassigned")} · ${escTxt(p.food || "Unspecified")}${p.partner_food ? ` + ${escTxt(p.partner_food)}` : ""}</td>
+                <td class="tnum">${p.amount != null ? `₹${Number(p.amount).toLocaleString("en-IN")}` : "TBD"} (${escTxt(p.guest_count)}G)</td>
+                <td><span class="pill ${p.synced ? "paid" : "pending"}">${escTxt(p.state)}</span></td>
+              </tr>`).join("") || '<tr><td colspan="5" class="empty-state">Sheet has headers only — submit a test form row to verify parsing.</td></tr>';
+            return `
+              <div style="margin-bottom:16px">
+                <div class="card-header" style="margin-bottom:8px">
+                  <div>
+                    <h4 class="card-title">${escTxt(item.slab_name)} · Connection Verified ✓</h4>
+                    <p class="card-subtitle">${item.total_rows} Sheet row(s) · ${item.synced_count} already in Hub · ${item.pending_sync_count} ready to import${item.incomplete_count ? ` · ${item.incomplete_count} incomplete` : ""}</p>
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${chips}</div>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>Row</th><th>Delegate &amp; Partner</th><th>Zone &amp; Food</th><th>Rate</th><th>Hub Status</th></tr></thead>
+                    <tbody>${rowsHtml}</tbody>
+                  </table>
+                </div>
+              </div>`;
+          }).join("");
+          box.innerHTML = `<div class="card-header"><h3 class="card-title">Live Google Sheet Field &amp; Sync Check</h3></div>${cards}`;
+          box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          showToast("Verified Google Sheet headers & sync state!", "success");
+        })
+        .catch(() => showToast("Network error inspecting Google Sheet.", "error"))
+        .finally(() => {
+          gsBtn.disabled = false;
+          gsBtn.textContent = origTxt;
+        });
+      return;
+    }
     const batchBtn = e.target.closest("[data-batch-ocr]");
     if (batchBtn) {
       runBatchOcr(batchBtn);

@@ -2683,7 +2683,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="cmdk-open-btn"', home_html)
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn("app.css?v=30", home_html)
-        self.assertIn("app.js?v=26", home_html)
+        self.assertIn("app.js?v=27", home_html)
         self.assertIn("invoices.js?v=7", home_html)
 
         css_res = self.client.get("/static/css/app.css?v=30")
@@ -2891,6 +2891,192 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(view_cli.get("/travel.pdf").status_code, 200)
         self.assertEqual(view_cli.get("/financial-report").status_code, 403)
         self.assertEqual(view_cli.post("/travel/assign", data={"_csrf": view_csrf, "rid": str(r2_id), "transport": "Bus 2"}).status_code, 403)
+
+    def test_couple_google_sync_save_and_inspect_fields(self) -> None:
+        csrf = self._login()
+        slab1_url = "https://script.google.com/macros/s/slab1-test/exec"
+        couple_url = "https://script.google.com/macros/s/couple-test/exec"
+
+        class FakeSheetResp:
+            def __init__(self, payload: dict) -> None:
+                self._payload = payload
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return self._payload
+
+        slab1_payload = {
+            "ok": True,
+            "headers": [
+                "Timestamp",
+                "Full Name",
+                "Mobile Number",
+                "Email Address",
+                "Home Club",
+                "Zone",
+                "Food Preference",
+                "UTR Number",
+            ],
+            "rows": [
+                {
+                    "rowNumber": 2,
+                    "values": [
+                        "2026-12-20 10:00:00",
+                        "Aarav Mehta",
+                        "9898112233",
+                        "aarav@example.com",
+                        "Rotaract Elite",
+                        "Zone 1",
+                        "Regular",
+                        "UTRSLAB1001",
+                    ],
+                }
+            ],
+        }
+        couple_payload = {
+            "ok": True,
+            "headers": [
+                "Timestamp",
+                "Partner 1 Name",
+                "Mobile Number",
+                "Email Address",
+                "Home Club",
+                "Zone",
+                "Food Preference",
+                "Partner 2 Name",
+                "Partner 2 Food",
+                "UTR Number",
+            ],
+            "rows": [
+                {
+                    "rowNumber": 2,
+                    "values": [
+                        "2026-12-20 10:15:00",
+                        "Rohan Shah",
+                        "9876543210",
+                        "rohan@example.com",
+                        "Rotaract Surat",
+                        "Zone 2",
+                        "Regular",
+                        "Meera Shah",
+                        "Jain",
+                        "UTRCOUPLE2026",
+                    ],
+                }
+            ],
+        }
+
+        def fake_get(url: str, params=None, timeout=20, **kwargs):
+            if "couple-test" in str(url):
+                return FakeSheetResp(couple_payload)
+            return FakeSheetResp(slab1_payload)
+
+        with patch("udaan_hub.services.requests.get", side_effect=fake_get):
+            save_res = self.client.post(
+                "/google-sync",
+                data={
+                    "_csrf": csrf,
+                    "url_og_gang": "",
+                    "token_og_gang": "",
+                    "url_slab_1": slab1_url,
+                    "token_slab_1": "tok-s1",
+                    "url_slab_2": "",
+                    "token_slab_2": "",
+                    "url_couple": couple_url,
+                    "token_couple": "tok-cp",
+                    "sync_now": "1",
+                },
+                follow_redirects=True,
+            )
+            self.assertEqual(save_res.status_code, 200)
+
+        with db_mod.db_conn() as con:
+            couple_row = con.execute(
+                "SELECT * FROM registrations WHERE source_key LIKE 'google:couple:%'"
+            ).fetchone()
+            slab1_row = con.execute(
+                "SELECT * FROM registrations WHERE source_key LIKE 'google:slab_1:%'"
+            ).fetchone()
+
+        self.assertIsNotNone(couple_row)
+        self.assertEqual(couple_row["name"], "Rohan Shah")
+        self.assertEqual(couple_row["partner_name"], "Meera Shah")
+        self.assertEqual(couple_row["food"], "Regular")
+        self.assertEqual(couple_row["partner_food"], "Jain")
+        self.assertEqual(couple_row["zone"], "Zone 2")
+        self.assertEqual(couple_row["ocr_reference"], "UTRCOUPLE2026")
+        self.assertEqual(couple_row["guest_count"], 2)
+        self.assertEqual(couple_row["amount"], 14555)
+
+        self.assertIsNotNone(slab1_row)
+        self.assertEqual(slab1_row["name"], "Aarav Mehta")
+        self.assertEqual(slab1_row["guest_count"], 1)
+        self.assertEqual(slab1_row["amount"], 6555)
+
+        with patch("udaan_hub.services.requests.get", side_effect=fake_get):
+            insp_cp = self.client.post(
+                "/google-sync/inspect",
+                json={"source_key": "couple"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(insp_cp.status_code, 200)
+            cp_data = insp_cp.get_json()
+            self.assertTrue(cp_data["ok"])
+            self.assertEqual(len(cp_data["results"]), 1)
+            cp_res = cp_data["results"][0]
+            self.assertEqual(cp_res["source_key"], "couple")
+            self.assertTrue(cp_res["is_couple"])
+            self.assertTrue(cp_res["detected"]["name"])
+            self.assertTrue(cp_res["detected"]["partner_name"])
+            self.assertTrue(cp_res["detected"]["partner_food"])
+            self.assertTrue(cp_res["detected"]["utr_ref"])
+            self.assertEqual(cp_res["total_rows"], 1)
+            self.assertEqual(cp_res["synced_count"], 1)
+            self.assertEqual(cp_res["pending_sync_count"], 0)
+            self.assertEqual(cp_res["incomplete_count"], 0)
+            self.assertEqual(cp_res["previews"][0]["partner_name"], "Meera Shah")
+            self.assertEqual(cp_res["previews"][0]["partner_food"], "Jain")
+            self.assertTrue(cp_res["previews"][0]["synced"])
+            self.assertIn("Synced in Hub", cp_res["previews"][0]["state"])
+
+            insp_all = self.client.post(
+                "/google-sync/inspect",
+                json={"source_key": "all"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(insp_all.status_code, 200)
+            all_data = insp_all.get_json()
+            self.assertTrue(all_data["ok"])
+            keys_seen = {r["source_key"] for r in all_data["results"]}
+            self.assertIn("slab_1", keys_seen)
+            self.assertIn("couple", keys_seen)
+
+        gs_html = self.client.get("/google-sync").get_data(as_text=True)
+        self.assertIn("Rohan Shah", gs_html)
+        self.assertIn("Meera Shah", gs_html)
+        self.assertIn("Regular + Jain", gs_html)
+        self.assertIn("₹14,555", gs_html)
+        self.assertIn("Couple rate", gs_html)
+
+        # Role checks: only Admin may inspect live Google Sync feeds
+        self.client.post(
+            "/account",
+            data={
+                "_csrf": csrf,
+                "form_kind": "team_bulk_create",
+                "roster_text": "fin_gs,FinGs@123,finance\nview_gs,ViewGs@123,viewer",
+            },
+            follow_redirects=True,
+        )
+        for uname, pwd in (("fin_gs", "FinGs@123"), ("view_gs", "ViewGs@123")):
+            cli = self.app.test_client()
+            l_csrf = self._get_csrf(cli.get("/login").get_data(as_text=True))
+            lg = cli.post("/login", data={"_csrf": l_csrf, "username": uname, "password": pwd}, follow_redirects=True)
+            u_csrf = self._get_csrf(lg.get_data(as_text=True))
+            resp = cli.post("/google-sync/inspect", json={"source_key": "couple"}, headers={"X-CSRF-Token": u_csrf})
+            self.assertEqual(resp.status_code, 403)
 
 
 if __name__ == "__main__":

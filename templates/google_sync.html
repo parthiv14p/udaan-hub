@@ -40,27 +40,33 @@
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <div class="slab-grid">
     {% for source in sources %}
-      <div class="card" style="display:grid;gap:10px;align-content:start">
+      <div class="card" style="display:grid;gap:10px;align-content:start;{{ 'border-color:rgba(79,70,229,.42);box-shadow:var(--shadow-md)' if source.key == 'couple' and not source.connected else '' }}">
         <div class="card-header" style="margin-bottom:0">
           <h3 class="card-title">{{ source.name }}</h3>
           <span class="pill {{ 'paid' if source.connected else 'pending' }}">
             {{ 'Connected' if source.connected else 'Not set' }}
           </span>
         </div>
-        <div class="card-subtitle tnum">Price: {{ source.price|inr }}</div>
+        <div class="card-subtitle tnum">
+          Price: {{ source.price|inr }}{% if source.price_is_fallback %} <span class="sub-text" style="display:inline">(Couple rate)</span>{% endif %}
+        </div>
         <div class="field">
           <label for="url-{{ source.key }}">Web App URL (/exec)</label>
-          <input id="url-{{ source.key }}" name="url_{{ source.key }}" type="url" value="{{ source.url }}" placeholder="https://script.google.com/macros/s/.../exec">
+          <input id="url-{{ source.key }}" name="url_{{ source.key }}" type="url" value="{{ source.url }}" placeholder="{{ 'Paste Couple Google Sheet /exec URL' if source.key == 'couple' else 'https://script.google.com/macros/s/.../exec' }}">
         </div>
         <div class="field">
           <label for="tok-{{ source.key }}">Access Token</label>
           <input id="tok-{{ source.key }}" name="token_{{ source.key }}" type="password" placeholder="{{ 'Saved — blank keeps current' if source.connected else 'Paste script token' }}">
         </div>
+        {% if source.connected %}
+          <button type="button" class="btn small ghost" data-gs-inspect="{{ source.key }}">Inspect &amp; Verify Fields</button>
+        {% endif %}
       </div>
     {% endfor %}
   </div>
   <div class="actions-row" style="margin-top:14px">
-    <button class="btn primary">Save form connections</button>
+    <button type="submit" name="sync_now" value="1" class="btn primary">Save &amp; Sync Immediately</button>
+    <button type="submit" class="btn">Save Connections Only</button>
   </div>
 </form>
 
@@ -68,8 +74,8 @@
   <div class="card">
     <div class="card-header">
       <div>
-        <h3 class="card-title">Live synchronization</h3>
-        <p class="card-subtitle">Background auto-sync checks connected forms every 20 seconds while running.</p>
+        <h3 class="card-title">Live Synchronization &amp; Field Verifier</h3>
+        <p class="card-subtitle">Auto-sync polls every 20s and webhook pushes in &lt;1s. Test after submitting any Google Form to verify every column.</p>
       </div>
     </div>
     {% if last_sync_message %}
@@ -77,24 +83,93 @@
         {{ last_sync_message }}{% if last_sync_at %} · <span class="mono">{{ last_sync_at[11:19] }}</span>{% endif %}
       </div>
     {% endif %}
-    <form method="post" action="{{ url_for('main.google_sync_run') }}" data-ajax>
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn primary">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-        Sync all connected forms now
-      </button>
-    </form>
+    <div class="actions-row">
+      <form method="post" action="{{ url_for('main.google_sync_run') }}" data-ajax>
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn primary">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          Sync all connected forms now
+        </button>
+      </form>
+      <button type="button" class="btn" data-gs-inspect="all">Verify All Forms &amp; Check Data</button>
+    </div>
   </div>
 
   <div class="card">
-    <h3 class="card-title" style="margin-bottom:8px">Apps Script bridge setup</h3>
+    <h3 class="card-title" style="margin-bottom:8px">How to Connect Couple Form (2 Minutes)</h3>
     <p class="card-subtitle" style="margin-bottom:10px">
-      In each response Google Sheet: <strong>Extensions → Apps Script</strong>, paste <code>google_apps_script.gs</code>, set a private <code>ACCESS_TOKEN</code>, run <code>authorizeServices</code>, and deploy as Web App (Execute as: Me, Access: Anyone). Do <strong>not</strong> reuse the same Web App URL across multiple slab cards.
-    </p>
-    <p class="card-subtitle" style="margin-bottom:14px">
-      For instant (&lt;1s) push on form submit, set <code>HUB_WEBHOOK_URL</code> to <code class="mono">{{ public_url }}/api/google-webhook</code> and add an <em>On form submit</em> trigger for <code>onFormSubmit</code>. To keep Render Free Tier awake with 0s delay, ping <code class="mono">{{ public_url }}/health</code> every 5 minutes via UptimeRobot.
+      1. Open your <strong>Couple Form's Response Google Sheet</strong> &rarr; <strong>Extensions &rarr; Apps Script</strong>.<br>
+      2. Paste <code>google_apps_script.gs</code>, set a new secret <code>ACCESS_TOKEN</code>, set <code>HUB_WEBHOOK_URL</code> to <code class="mono">{{ public_url }}/api/google-webhook</code>, run <code>authorizeServices</code>, and add an <em>On form submit</em> trigger for <code>onFormSubmit</code>.<br>
+      3. <strong>Deploy &rarr; Web App</strong> (Execute as: Me, Access: Anyone) &rarr; paste that new <code>/exec</code> URL + token in the <strong>Couple</strong> card above &rarr; click <strong>Save &amp; Sync Immediately</strong>.
     </p>
     <a class="btn" href="{{ url_for('static', filename='google_apps_script.gs') }}" download="google_apps_script.gs">Download google_apps_script.gs</a>
   </div>
 </div>
+
+<section id="gs-inspect-results" class="card" style="margin-top:16px" hidden></section>
+
+<section class="card" style="margin-top:16px">
+  <div class="card-header">
+    <div>
+      <h3 class="card-title">Recently Synced Google Form Submissions</h3>
+      <p class="card-subtitle">Check here right after a form submission to confirm Delegate Name, Partner Name, Zone, Food, Guests &amp; Proof synced properly.</p>
+    </div>
+    <a class="btn small" href="{{ url_for('main.registrations') }}">All Registrations &rarr;</a>
+  </div>
+  {% if recent_google %}
+    <div class="table-wrap desktop-table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Pass ID</th>
+            <th>Slab &amp; Guests</th>
+            <th>Delegate &amp; Partner</th>
+            <th>Zone &amp; Food</th>
+            <th>Amount</th>
+            <th>Status</th>
+            <th>Proof</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in recent_google %}
+            <tr>
+              <td class="mono"><a href="{{ url_for('main.payments', selected=r.id) }}"><strong>UDAAN-{{ '%04d'|format(r.id) }}</strong></a></td>
+              <td><strong>{{ r.slab_name }}</strong><span class="sub-text">{{ r.guest_count or 1 }} Guest(s)</span></td>
+              <td>
+                <strong>{{ r.name }}</strong>{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}
+                <span class="sub-text mono">{{ r.phone }}</span>
+              </td>
+              <td>{{ r.zone|zone_label }} · {{ r.food|food_label }}{% if r.partner_food %} + {{ r.partner_food }}{% endif %}</td>
+              <td class="tnum"><strong>{{ r.amount|inr }}</strong></td>
+              <td><span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span></td>
+              <td>
+                {% if r.payment_file_url %}
+                  <a class="btn small" target="_blank" rel="noopener" href="{{ r.payment_file_url }}">Drive Link ↗</a>
+                {% else %}
+                  <span class="sub-text">—</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="mobile-cards">
+      {% for r in recent_google %}
+        <article class="m-card">
+          <div class="m-card-head">
+            <div>
+              <strong>{{ r.name }}{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}</strong>
+              <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.slab_name }} ({{ r.guest_count or 1 }}G)</span>
+            </div>
+            <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
+          </div>
+          <div class="sub-text">{{ r.zone|zone_label }} · {{ r.food|food_label }}{% if r.partner_food %} + {{ r.partner_food }}{% endif %} · {{ r.amount|inr }}</div>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-state" style="padding:20px">No Google Form submissions imported yet. Save your Web App URL(s) and sync to verify.</div>
+  {% endif %}
+</section>
 {% endblock %}

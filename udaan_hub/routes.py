@@ -62,6 +62,7 @@ from .services import (
     build_confirmation_email,
     build_group_breakdowns,
     build_upi_uri,
+    configured_sources,
     export_backup_zip_bytes,
     extract_pdf_text_lightweight,
     find_sources_for_token,
@@ -74,6 +75,7 @@ from .services import (
     get_public_base_url,
     get_uploaded_file,
     import_registrations_csv,
+    inspect_google_sheet,
     legacy_connection_info,
     normalize_phone_digits,
     parse_invoice_text,
@@ -2975,21 +2977,47 @@ def google_sync():
             set_setting(f"google_source_{source_key}_url", url)
             set_setting(f"google_source_{source_key}_token", token_value)
 
-        flash("Google Form connections saved.", "success")
+        if request.form.get("sync_now") == "1":
+            try:
+                imported, skipped = sync_google_sheets(notify=True)
+                msg = f"Saved & synced: {imported} new imported, {skipped} unchanged."
+                if imported:
+                    record_audit(_actor_name(), "Synced Google Forms", details=msg)
+                flash(msg, "success")
+            except Exception as exc:
+                flash(f"Connections saved, but sync hit an error: {exc}", "error")
+        else:
+            flash("Google Form connections saved.", "success")
         return redirect(url_for("main.google_sync"))
 
     sources = []
+    inv_cfg = get_invoice_settings()
     with db_conn() as con:
         slab_prices = {r["name"]: r["price"] for r in con.execute("SELECT name, price FROM slabs").fetchall()}
+        recent_google = con.execute(
+            """
+            SELECT r.id, r.name, r.partner_name, r.phone, r.zone, r.food, r.partner_food,
+                   r.guest_count, r.amount, r.payment_status, r.payment_file_url,
+                   r.source_key, r.created_at, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.source_key LIKE 'google:%'
+            ORDER BY r.id DESC
+            LIMIT 12
+            """
+        ).fetchall()
     for source_key, slab_name in SLAB_SOURCES:
         url, token = source_config(source_key)
+        raw_p = slab_prices.get(slab_name)
+        eff_p = raw_p if raw_p is not None else (inv_cfg["couple_price"] if "couple" in slab_name.lower() else None)
         sources.append(
             {
                 "key": source_key,
                 "name": slab_name,
                 "url": url,
                 "connected": bool(url and token),
-                "price": slab_prices.get(slab_name),
+                "price": eff_p,
+                "price_is_fallback": raw_p is None and eff_p is not None,
             }
         )
 
@@ -2999,7 +3027,36 @@ def google_sync():
         sources=sources,
         legacy_url=legacy["url"],
         legacy_connected=legacy["connected"],
+        recent_google=[dict(r) for r in recent_google],
     )
+
+
+@bp.post("/google-sync/inspect")
+@login_required
+@role_required("admin")
+def google_sync_inspect():
+    body = request.get_json(silent=True) or {}
+    target = str(request.form.get("source_key") or body.get("source_key") or "all").strip()
+    valid_keys = [k for k, _ in SLAB_SOURCES]
+    if target != "all" and target not in valid_keys:
+        return jsonify({"ok": False, "error": "Invalid form source key."}), 400
+
+    targets = [k for k, _, _, _ in configured_sources()] if target == "all" else [target]
+    if not targets:
+        return jsonify({"ok": False, "error": "Connect at least one form URL and token first."}), 400
+
+    results = []
+    for key in targets:
+        try:
+            results.append(inspect_google_sheet(key))
+        except Exception as exc:
+            results.append({
+                "ok": False,
+                "source_key": key,
+                "slab_name": dict(SLAB_SOURCES).get(key, key),
+                "error": str(exc),
+            })
+    return jsonify({"ok": True, "results": results})
 
 
 @bp.post("/google-sync/run")
