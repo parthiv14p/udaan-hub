@@ -313,6 +313,10 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
             guest_count INTEGER NOT NULL DEFAULT 1,
             partner_name TEXT,
             partner_food TEXT,
+            kit_issued INTEGER NOT NULL DEFAULT 0,
+            kit_issued_at TEXT,
+            boarded INTEGER NOT NULL DEFAULT 0,
+            boarded_at TEXT,
             FOREIGN KEY(slab_id) REFERENCES slabs(id)
         );
         CREATE TABLE IF NOT EXISTS announcements (
@@ -430,6 +434,10 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
         ("guest_count", "INTEGER NOT NULL DEFAULT 1"),
         ("partner_name", "TEXT"),
         ("partner_food", "TEXT"),
+        ("kit_issued", "INTEGER NOT NULL DEFAULT 0"),
+        ("kit_issued_at", "TEXT"),
+        ("boarded", "INTEGER NOT NULL DEFAULT 0"),
+        ("boarded_at", "TEXT"),
     ]
     for col, definition in migrations:
         if col not in existing_cols:
@@ -551,7 +559,11 @@ def _init_postgres_schema(con: _PgConn) -> None:
             review_note TEXT,
             guest_count INTEGER NOT NULL DEFAULT 1,
             partner_name TEXT,
-            partner_food TEXT
+            partner_food TEXT,
+            kit_issued INTEGER NOT NULL DEFAULT 0,
+            kit_issued_at TEXT,
+            boarded INTEGER NOT NULL DEFAULT 0,
+            boarded_at TEXT
         )
         """,
         """
@@ -686,6 +698,10 @@ def _init_postgres_schema(con: _PgConn) -> None:
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS guest_count INTEGER NOT NULL DEFAULT 1",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS partner_name TEXT",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS partner_food TEXT",
+        "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS kit_issued INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS kit_issued_at TEXT",
+        "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS boarded INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS boarded_at TEXT",
         "CREATE INDEX IF NOT EXISTS idx_reg_slab_id ON registrations(slab_id)",
         "CREATE INDEX IF NOT EXISTS idx_reg_payment_status ON registrations(payment_status)",
         "CREATE INDEX IF NOT EXISTS idx_reg_checked_in ON registrations(checked_in)",

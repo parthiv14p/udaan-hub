@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block title %}Travel &amp; Coaches — UDAAN HUB{% endblock %}
+{% block heading %}Patan &rarr; Jaisalmer Travel Manifest{% endblock %}
+{% block subheading %}Assign coaches, trains &amp; arrival modes and track live departure boarding roll call{% endblock %}
+{% block header_actions %}
+  <div class="actions-row no-print">
+    <a class="hero-cta-ghost" href="{{ url_for('main.hotel_rooms') }}">Hotel Rooms</a>
+    <a class="hero-cta-white" href="{{ url_for('main.export_travel_pdf') }}" download="UDAAN-Travel-Manifest.pdf">Export Travel PDF</a>
+  </div>
+{% endblock %}
+{% block content %}
+<section class="kpi-grid" style="margin-bottom:18px">
+  <article class="kpi-card">
+    <div class="kpi-circle-icon">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="11" rx="2"/><circle cx="7" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Coaches Assigned</div>
+      <div class="kpi-value tnum">{{ stats.assigned }}</div>
+      <div class="kpi-delta good">{{ stats.unassigned }} awaiting coach</div>
+    </div>
+  </article>
+
+  <article class="kpi-card">
+    <div class="kpi-circle-icon emerald">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Boarded Count</div>
+      <div class="kpi-value tnum">{{ stats.boarded }}</div>
+      <div class="kpi-delta good">Out of {{ stats.total_passes }} passes</div>
+    </div>
+  </article>
+
+  <article class="kpi-card">
+    <div class="kpi-circle-icon sapphire">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Total Travellers</div>
+      <div class="kpi-value tnum">{{ stats.total_heads }}</div>
+      <div class="kpi-delta">Across {{ coaches|length }} group(s)</div>
+    </div>
+  </article>
+</section>
+
+{% if coaches %}
+  <div class="dist-legend-grid" style="margin:0 0 14px;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:14px">
+    {% for cname, cstat in coaches.items() %}
+      <span class="pill {{ 'pending' if cname == 'Unassigned' else 'neutral' }}" style="padding:5px 11px">
+        <strong>{{ cname }}</strong>: {{ cstat.heads }} guests · {{ cstat.boarded }}/{{ cstat.passes }} boarded
+      </span>
+    {% endfor %}
+  </div>
+{% endif %}
+
+<div class="toolbar no-print">
+  <div class="search-form" style="max-width:420px">
+    <input type="search" class="input" data-live-search placeholder="Search delegate, coach, club, zone, UDAAN ID…">
+  </div>
+  <div class="chips" data-chips style="margin:0">
+    <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
+    <button type="button" class="chip" data-value="Boarded" aria-pressed="false">Boarded ({{ stats.boarded }})</button>
+    <button type="button" class="chip" data-value="Waiting" aria-pressed="false">Waiting ({{ rows|length - stats.boarded }})</button>
+  </div>
+</div>
+
+<section class="card table-card desktop-table-wrap">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Pass ID &amp; Room</th>
+          <th>Delegate &amp; Club</th>
+          <th>Coach / Travel Mode</th>
+          <th>Boarding Roll Call</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+          <tr data-filter-item data-status="{{ 'Boarded' if r.boarded else 'Waiting' }}" data-search="{{ r.name }} {{ r.partner_name or '' }} {{ r.transport or '' }} {{ r.home_club or '' }} {{ r.zone_label }} UDAAN-{{ '%04d'|format(r.id) }}">
+            <td class="mono">
+              <strong>UDAAN-{{ '%04d'|format(r.id) }}</strong>
+              {% if r.room %}<span class="sub-text">Room {{ r.room }}</span>{% endif %}
+            </td>
+            <td>
+              <strong>{{ r.name }}</strong>{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}
+              <span class="sub-text">{{ r.guest_count or 1 }} Guest(s) · {{ r.zone_label }} · {{ r.home_club or 'Club TBD' }}</span>
+            </td>
+            <td>
+              {% if current_role == 'admin' %}
+                <form method="post" action="{{ url_for('main.assign_travel') }}" data-ajax style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <input type="hidden" name="rid" value="{{ r.id }}">
+                  <input name="transport" list="udaan-coach-presets" value="{{ r.transport or '' }}" placeholder="Bus 1 / Train / Own" style="max-width:190px;padding:6px 10px;font-size:13px">
+                  <button class="btn small primary">Save</button>
+                </form>
+              {% else %}
+                <strong class="mono">{{ r.transport or 'Unassigned' }}</strong>
+              {% endif %}
+            </td>
+            <td>
+              <div class="actions-row">
+                <span class="pill {{ 'paid' if r.boarded else 'pending' }}">{{ 'Boarded' if r.boarded else 'Waiting' }}</span>
+                {% if current_role == 'admin' %}
+                  <form method="post" action="{{ url_for('main.toggle_boarded') }}" data-ajax>
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="rid" value="{{ r.id }}">
+                    <button class="btn small {{ 'ghost' if r.boarded else 'success' }}">{{ 'Undo' if r.boarded else '✓ Mark Boarded' }}</button>
+                  </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="empty-state">No active registrations found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<div class="mobile-cards">
+  {% for r in rows %}
+    <article class="m-card" data-filter-item data-status="{{ 'Boarded' if r.boarded else 'Waiting' }}" data-search="{{ r.name }} {{ r.partner_name or '' }} {{ r.transport or '' }} {{ r.home_club or '' }} {{ r.zone_label }} UDAAN-{{ '%04d'|format(r.id) }}">
+      <div class="m-card-head">
+        <div>
+          <strong>{{ r.name }}</strong>
+          <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.zone_label }} · {{ r.home_club or 'Club TBD' }}</span>
+        </div>
+        <span class="pill {{ 'paid' if r.boarded else 'pending' }}">{{ 'Boarded' if r.boarded else 'Waiting' }}</span>
+      </div>
+      {% if current_role == 'admin' %}
+        <form method="post" action="{{ url_for('main.assign_travel') }}" data-ajax style="display:flex;gap:8px;margin-top:8px">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <input type="hidden" name="rid" value="{{ r.id }}">
+          <input name="transport" class="input" list="udaan-coach-presets" value="{{ r.transport or '' }}" placeholder="Bus 1 / Train / Self-Drive">
+          <button class="btn small primary">Save</button>
+        </form>
+        <form method="post" action="{{ url_for('main.toggle_boarded') }}" data-ajax style="margin-top:8px">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <input type="hidden" name="rid" value="{{ r.id }}">
+          <button class="btn small block {{ 'ghost' if r.boarded else 'success' }}">{{ 'Undo Boarding' if r.boarded else '✓ Mark Boarded' }}</button>
+        </form>
+      {% else %}
+        <div class="sub-text" style="margin-top:6px">Coach: <strong>{{ r.transport or 'Unassigned' }}</strong></div>
+      {% endif %}
+    </article>
+  {% endfor %}
+</div>
+
+<div class="card empty-state" data-filter-empty hidden style="margin-top:12px">No travellers match this filter.</div>
+
+<datalist id="udaan-coach-presets">
+  {% for p in presets %}
+    <option value="{{ p }}"></option>
+  {% endfor %}
+</datalist>
+{% endblock %}

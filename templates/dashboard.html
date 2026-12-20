@@ -20,7 +20,7 @@
       <a class="hero-cta-ghost" href="{{ url_for('main.reconcile_payments') }}">Bank CSV Match</a>
       <a class="hero-cta-white" href="{{ url_for('main.payments') }}">Manage Money</a>
     {% else %}
-      <a class="hero-cta-ghost" href="{{ url_for('main.reports_csv') }}">Export CSV</a>
+      <a class="hero-cta-ghost" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">Download PDF Report</a>
     {% endif %}
   </div>
 {% endblock %}
@@ -29,6 +29,18 @@
 {% set safe_total = total if total else 1 %}
 {% set paid_pct = ((paid / safe_total) * 100)|round(1) if total else 0 %}
 {% set due_amt = (expected_revenue - revenue) if expected_revenue > revenue else 0 %}
+
+{% if current_role == 'admin' and pending_invoices_count %}
+  <div class="budget-alert-item" style="margin-bottom:14px;border-color:rgba(79,70,229,.28);background:var(--blue-soft)">
+    <div class="budget-alert-main">
+      <span class="pill warning">INVOICES PENDING</span>
+      <div>
+        <strong>{{ pending_invoices_count }} Pending Invoice Bill{{ '' if pending_invoices_count == 1 else 's' }}</strong> totaling <strong>₹{{ "{:,}".format(pending_invoices_amount) }}</strong> awaiting payment approval on Invoice Desk.
+      </div>
+    </div>
+    <a class="btn small primary" href="{{ url_for('main.invoices_desk') }}">Review Bills &rarr;</a>
+  </div>
+{% endif %}
 
 {% if budget_alerts %}
   <section class="budget-alert-strip" aria-label="Expense budget alerts">
@@ -313,6 +325,43 @@
     </div>
   </div>
 </section>
+
+{% if current_role in ('admin', 'finance') %}
+  <section class="card" style="margin-bottom:16px">
+    <div class="card-header" style="margin-bottom:12px">
+      <div>
+        <h2 class="card-title">Live Event Net P&amp;L &amp; Projected Cashflow</h2>
+        <p class="card-subtitle">Combined Registrations + Sponsorships minus Expenses (Audited Balance View)</p>
+      </div>
+      <div class="actions-row">
+        <a class="btn small" href="{{ url_for('main.financial_report') }}">Full Balance Sheet</a>
+        <a class="btn small primary" href="{{ url_for('main.export_financial_pdf') }}" download="UDAAN-Financial-Balance-Sheet.pdf">Download P&amp;L PDF</a>
+      </div>
+    </div>
+    <div class="kpi-grid" style="margin-bottom:0">
+      <div class="detail-box">
+        <small>Cash In Hand Now</small>
+        <strong class="tnum" style="color:{{ 'var(--success)' if cash_in_hand >= 0 else 'var(--danger)' }}">{{ '-₹' ~ '{:,}'.format(cash_in_hand|abs) if cash_in_hand < 0 else '₹' ~ '{:,}'.format(cash_in_hand) }}</strong>
+        <span class="sub-text" style="margin:2px 0 0">Paid ₹{{ "{:,}".format(total_income) }} &minus; Paid Out ₹{{ "{:,}".format(expenses_paid) }}</span>
+      </div>
+      <div class="detail-box">
+        <small>Pending Receivables</small>
+        <strong class="tnum" style="color:var(--warning)">₹{{ "{:,}".format(due_amt + spon_pledged) }}</strong>
+        <span class="sub-text" style="margin:2px 0 0">Passes ₹{{ "{:,}".format(due_amt) }} + Pledges ₹{{ "{:,}".format(spon_pledged) }}</span>
+      </div>
+      <div class="detail-box">
+        <small>Total Expenses (Paid + Unpaid)</small>
+        <strong class="tnum" style="color:var(--danger)">₹{{ "{:,}".format(expenses_total) }}</strong>
+        <span class="sub-text" style="margin:2px 0 0">Unpaid vendor bills: ₹{{ "{:,}".format(expenses_pending) }}</span>
+      </div>
+      <div class="detail-box">
+        <small>Projected Final Net</small>
+        <strong class="tnum" style="color:{{ 'var(--success)' if projected_net >= 0 else 'var(--danger)' }}">{{ '-₹' ~ '{:,}'.format(projected_net|abs) if projected_net < 0 else '₹' ~ '{:,}'.format(projected_net) }}</strong>
+        <span class="sub-text" style="margin:2px 0 0">After collecting dues &amp; settling bills</span>
+      </div>
+    </div>
+  </section>
+{% endif %}
 
 <!-- Row 4: Mockup Bottom Summary Strip -->
 <section class="event-meta-strip" aria-label="Event summary bar">

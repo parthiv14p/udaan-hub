@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+{% block title %}Audited Financial P&amp;L — UDAAN HUB{% endblock %}
+{% block heading %}Conference Net P&amp;L &amp; Balance Sheet{% endblock %}
+{% block subheading %}Combined Cash-In-Hand, Sponsorships, Category Spending &amp; Projected Final Surplus{% endblock %}
+{% block header_actions %}
+  <div class="actions-row no-print">
+    <a class="hero-cta-ghost" href="{{ url_for('main.expenses') }}">Expenses Tracker</a>
+    <button type="button" class="hero-cta-ghost" data-print-page>Print Statement</button>
+    <a class="hero-cta-white" href="{{ url_for('main.export_financial_pdf') }}" download="UDAAN-Financial-Balance-Sheet.pdf">Download P&amp;L PDF</a>
+  </div>
+{% endblock %}
+{% block content %}
+<div class="print-only-head">
+  <h2>UDAAN : HIGH FIVE — Audited Event Balance Sheet &amp; Net P&amp;L</h2>
+  <p>Generated: {{ generated_at }} · Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</p>
+</div>
+
+<section class="kpi-grid-5" style="margin-bottom:18px">
+  <article class="kpi-card">
+    <div class="kpi-circle-icon emerald">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Actual Cash Received</div>
+      <div class="kpi-value tnum">₹{{ "{:,}".format(cash_received) }}</div>
+      <div class="kpi-delta good">Regs ₹{{ "{:,}".format(reg_paid) }} + Spon ₹{{ "{:,}".format(spon_received) }}</div>
+    </div>
+  </article>
+
+  <article class="kpi-card">
+    <div class="kpi-circle-icon rose">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Expenses Settled</div>
+      <div class="kpi-value tnum">₹{{ "{:,}".format(exp_paid) }}</div>
+      <div class="kpi-delta warn">₹{{ "{:,}".format(exp_pending) }} unpaid bills</div>
+    </div>
+  </article>
+
+  <article class="kpi-card">
+    <div class="kpi-circle-icon sapphire">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Cash In Hand Now</div>
+      <div class="kpi-value tnum">{{ '-₹' ~ '{:,}'.format(cash_in_hand|abs) if cash_in_hand < 0 else '₹' ~ '{:,}'.format(cash_in_hand) }}</div>
+      <div class="kpi-delta {{ 'good' if cash_in_hand >= 0 else 'warn' }}">Received &minus; Paid Out</div>
+    </div>
+  </article>
+
+  <article class="kpi-card">
+    <div class="kpi-circle-icon amber">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Pending Collectibles</div>
+      <div class="kpi-value tnum">₹{{ "{:,}".format(reg_pending + spon_pledged) }}</div>
+      <div class="kpi-delta warn">Regs ₹{{ "{:,}".format(reg_pending) }} + Pledged ₹{{ "{:,}".format(spon_pledged) }}</div>
+    </div>
+  </article>
+
+  <article class="kpi-card">
+    <div class="kpi-circle-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Projected Final Net</div>
+      <div class="kpi-value tnum">{{ '-₹' ~ '{:,}'.format(projected_net|abs) if projected_net < 0 else '₹' ~ '{:,}'.format(projected_net) }}</div>
+      <div class="kpi-delta {{ 'good' if projected_net >= 0 else 'warn' }}">{{ 'Net Surplus' if projected_net >= 0 else 'Net Deficit' }}</div>
+    </div>
+  </article>
+</section>
+
+<div class="grid-equal" style="margin-bottom:18px">
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Income Breakdown (Registrations by Slab)</h3>
+        <p class="card-subtitle">{{ reg_tot.paid_passes }} verified paid · {{ reg_tot.pending_passes }} pending dues · {{ reg_tot.total_guests }} guests</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Slab</th>
+            <th>Paid</th>
+            <th>Pending</th>
+            <th>Collected</th>
+            <th>Receivable</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in slabs %}
+            <tr>
+              <td><strong>{{ s.name }}</strong><span class="sub-text">{{ ('₹' ~ '{:,}'.format(s.price) ~ '/pass') if s.price else 'Custom / Variable Price' }}</span></td>
+              <td class="tnum"><span class="pill paid">{{ s.paid_cnt }}</span></td>
+              <td class="tnum"><span class="pill {{ 'pending' if s.pend_cnt else 'neutral' }}">{{ s.pend_cnt }}</span></td>
+              <td class="tnum"><strong>₹{{ "{:,}".format(s.paid_amt) }}</strong></td>
+              <td class="tnum">₹{{ "{:,}".format(s.pend_amt) }}</td>
+            </tr>
+          {% endfor %}
+          <tr>
+            <td><strong>Sponsorships</strong><span class="sub-text">{{ sponsors|length }} sponsor deal(s)</span></td>
+            <td colspan="2"><span class="pill neutral">Cash + Pledged</span></td>
+            <td class="tnum"><strong>₹{{ "{:,}".format(spon_received) }}</strong></td>
+            <td class="tnum">₹{{ "{:,}".format(spon_pledged) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Expense Categories vs. Budgets</h3>
+        <p class="card-subtitle">Total logged ₹{{ "{:,}".format(exp_total) }} · Paid ₹{{ "{:,}".format(exp_paid) }} · Unpaid ₹{{ "{:,}".format(exp_pending) }}</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th>Paid</th>
+            <th>Unpaid</th>
+            <th>Total Spent</th>
+            <th>Budget / Var</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ec in expense_cats %}
+            <tr>
+              <td><strong>{{ ec.category }}</strong><span class="sub-text">{{ ec.bills }} bill(s)</span></td>
+              <td class="tnum">₹{{ "{:,}".format(ec.paid_amt) }}</td>
+              <td class="tnum">₹{{ "{:,}".format(ec.pend_amt) }}</td>
+              <td class="tnum"><strong>₹{{ "{:,}".format(ec.tot_amt) }}</strong></td>
+              <td class="tnum">
+                {% if ec.budget %}
+                  <span class="pill {{ 'rejected' if ec.variance < 0 else 'paid' }}">
+                    {{ 'Over ₹' ~ '{:,}'.format(ec.variance|abs) if ec.variance < 0 else 'Left ₹' ~ '{:,}'.format(ec.variance) }}
+                  </span>
+                {% else %}
+                  <span class="sub-text">No limit</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5" class="empty-state">No expenses logged yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+{% if sponsors %}
+  <section class="card" style="margin-bottom:18px">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Sponsorships &amp; Patron Contributions</h3>
+        <p class="card-subtitle">Received ₹{{ "{:,}".format(spon_received) }} · Pledged ₹{{ "{:,}".format(spon_pledged) }}</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Sponsor Name</th>
+            <th>Tier</th>
+            <th>Mode &amp; UTR</th>
+            <th>Status</th>
+            <th>Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sp in sponsors %}
+            <tr>
+              <td><strong>{{ sp.sponsor_name }}</strong></td>
+              <td>{{ sp.tier }}</td>
+              <td class="mono">{{ sp.payment_method or '—' }}{% if sp.utr_reference %} · {{ sp.utr_reference }}{% endif %}</td>
+              <td><span class="pill {{ 'paid' if sp.payment_status == 'Received' else 'pending' }}">{{ sp.payment_status }}</span></td>
+              <td class="tnum"><strong>₹{{ "{:,}".format(sp.amount or 0) }}</strong></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+{% endblock %}

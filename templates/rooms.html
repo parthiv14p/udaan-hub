@@ -10,7 +10,7 @@
         <button class="hero-cta-ghost">Auto-Assign Couple Rooms</button>
       </form>
     {% endif %}
-    <a class="hero-cta-ghost" href="{{ url_for('main.export_rooms_csv') }}">Export Rooming CSV</a>
+    <a class="hero-cta-ghost" href="{{ url_for('main.export_rooms_pdf') }}" download="UDAAN-Rooming-Sheet.pdf">Export Rooming PDF</a>
     <button type="button" class="hero-cta-white" data-print-page>Print Room Sheet</button>
   </div>
 {% endblock %}

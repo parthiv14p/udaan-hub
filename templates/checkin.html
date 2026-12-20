@@ -26,8 +26,12 @@
       <strong>{{ row.food or '—' }}{% if row.home_club %} · {{ row.home_club }}{% endif %}</strong>
     </div>
     <div class="detail-box">
-      <small>Transport</small>
+      <small>Transport / Coach</small>
       <strong>{{ row.transport or '—' }}</strong>
+    </div>
+    <div class="detail-box">
+      <small>Welcome Kit &amp; Lanyard</small>
+      <strong style="color:{{ 'var(--success)' if row.kit_issued else 'var(--warning)' }}">{{ 'Given' if row.kit_issued else 'Not Given Yet' }}</strong>
     </div>
   </div>
 
@@ -49,6 +53,10 @@
         <button class="btn">Undo check-in</button>
       </form>
     {% endif %}
+    <form method="post" action="{{ url_for('main.toggle_kit_issued', rid=row.id) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn {{ 'ghost' if row.kit_issued else 'success' }}">{{ '✓ Kit Given (Undo)' if row.kit_issued else 'Give Welcome Kit' }}</button>
+    </form>
     <a class="btn" href="{{ url_for('main.desk') }}">Back to Check-in Desk</a>
   </div>
 </div>

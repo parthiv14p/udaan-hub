@@ -157,13 +157,19 @@
       const itemStatus = (el.dataset.status || "").toLowerCase();
       const isDup = el.dataset.dup === "1";
       const hasPhone = el.dataset.hasPhone === "1";
+      const noKit = el.dataset.kit === "0";
+      const isPendingPay = (el.dataset.payment || "").toLowerCase() === "pending";
       const statusMatch =
         !activeStatusFilter ||
         (activeStatusFilter === "Duplicates"
           ? isDup
           : activeStatusFilter === "PendingPhone"
             ? (itemStatus === "pending" && hasPhone)
-            : itemStatus === activeStatusFilter.toLowerCase());
+            : activeStatusFilter === "NoKit"
+              ? noKit
+              : activeStatusFilter === "PendingPay"
+                ? isPendingPay
+                : itemStatus === activeStatusFilter.toLowerCase());
       const textMatch = !query || (el.dataset.search || el.textContent || "").toLowerCase().includes(query);
       const show = statusMatch && textMatch;
       el.hidden = !show;
@@ -1521,6 +1527,8 @@
       p === "/logout" ||
       p === "/reports.csv" ||
       p === "/backup.zip" ||
+      p.endsWith(".pdf") ||
+      p.endsWith(".csv") ||
       p.startsWith("/uploads/") ||
       p.startsWith("/qr/") ||
       p.startsWith("/api/")

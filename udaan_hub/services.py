@@ -1283,7 +1283,256 @@ def _pick_ttf_font(size: int, bold: bool = False) -> Any:
                 return ImageFont.truetype(path, size=size)
             except Exception:
                 continue
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _pdf_font_supports(font: Any, ch: str) -> bool:
+    """Return True if font actually renders a distinct non-tofu glyph for ch."""
+    try:
+        return list(font.getmask(ch)) != list(font.getmask("\ufffd"))
+    except Exception:
+        return False
+
+
+def _pdf_safe_str(text: Any, supports_rupee: bool, supports_dot: bool = True) -> str:
+    s = str(text if text is not None else "")
+    if not supports_rupee:
+        s = s.replace("₹", "Rs.")
+    if not supports_dot:
+        s = s.replace("·", "|").replace("—", "-")
+    return s
+
+
+def _pdf_pill_colors(val: str) -> tuple[str, str, str] | None:
+    """Map status/zone/food tokens to crisp colorful pill (fill, text, border)."""
+    low = val.strip().lower()
+    if not low or low in ("—", "-", "none"):
+        return None
+    if low in ("paid", "received", "checked in", "kit given", "given", "issued", "boarded", "surplus", "yes"):
+        return ("#dcfce7", "#15803d", "#86efac")
+    if low in ("pending", "pledged", "waiting", "awaiting", "need kit", "no", "pending review"):
+        return ("#fef3c7", "#b45309", "#fcd34d")
+    if low in ("rejected", "unpaid", "deficit", "over budget", "over"):
+        return ("#fee2e2", "#b91c1c", "#fca5a5")
+    if low == "zone 1":
+        return ("#e0e7ff", "#3730a3", "#a5b4fc")
+    if low == "zone 2":
+        return ("#e0f2fe", "#0369a1", "#7dd3fc")
+    if low == "zone 3":
+        return ("#f3e8ff", "#6d28d9", "#d8b4fe")
+    if "jain" in low and len(low) <= 18:
+        return ("#fef9c3", "#854d0e", "#fde047")
+    if low == "regular":
+        return ("#ecfdf5", "#065f46", "#6ee7b7")
+    return None
+
+
+def _fit_text_ellipsis(draw: Any, text: str, font: Any, max_w: float) -> str:
+    if max_w <= 12:
+        return ""
+    if draw.textlength(text, font=font) <= max_w:
+        return text
+    ell = "..."
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if draw.textlength(text[:mid] + ell, font=font) <= max_w:
+            lo = mid
+        else:
+            hi = mid - 1
+    return (text[:lo].rstrip() + ell) if lo > 0 else text[:1]
+
+
+def render_colorful_report_pdf(
+    title: str,
+    subtitle: str,
+    headers: list[str],
+    rows: list[list[Any]],
+    *,
+    kpi_cards: list[tuple[str, str, str]] | None = None,
+    totals_row: list[Any] | None = None,
+    col_weights: list[float] | None = None,
+    pill_cols: set[int] | None = None,
+    landscape: bool = True,
+) -> io.BytesIO:
+    """Render a multi-page colorful A4 structured PDF report with KPI cards, zebra rows & @KAVIQ watermark."""
+    from PIL import Image, ImageDraw
+
+    w, h = (1754, 1240) if landscape else (1240, 1754)
+    margin = 44
+    inner_w = w - margin * 2
+    n_cols = max(1, len(headers))
+    weights = list(col_weights) if col_weights and len(col_weights) == n_cols else [1.0] * n_cols
+    tot_w = sum(weights) or float(n_cols)
+    col_widths = [int(round((cw / tot_w) * inner_w)) for cw in weights]
+    col_widths[-1] += inner_w - sum(col_widths)
+
+    f_title = _pick_ttf_font(34, bold=True)
+    f_sub = _pick_ttf_font(17, bold=False)
+    f_badge = _pick_ttf_font(14, bold=True)
+    f_kpi_val = _pick_ttf_font(26, bold=True)
+    f_kpi_lbl = _pick_ttf_font(14, bold=False)
+    f_th = _pick_ttf_font(15, bold=True)
+    f_td = _pick_ttf_font(14, bold=False)
+    f_td_bold = _pick_ttf_font(14, bold=True)
+    f_pill = _pick_ttf_font(13, bold=True)
+    f_foot = _pick_ttf_font(13, bold=False)
+
+    sup_rs = _pdf_font_supports(f_td, "₹") and _pdf_font_supports(f_kpi_val, "₹")
+    sup_dot = _pdf_font_supports(f_sub, "·")
+
+    def s(v: Any) -> str:
+        return _pdf_safe_str(v, sup_rs, sup_dot)
+
+    gen_str = format_ist_display(now_ist_iso())
+    pill_set = set(pill_cols or set())
+    row_h = 44
+    th_h = 42
+    footer_y = h - 54
+    kpis = (kpi_cards or [])[:5]
+
+    pages: list[Any] = []
+    idx = 0
+    total_rows = len(rows)
+
+    while True:
+        is_first = len(pages) == 0
+        img = Image.new("RGB", (w, h), "#f8fafc")
+        draw = ImageDraw.Draw(img)
+
+        # Header Gradient/Banner
+        hdr_h = 112 if is_first else 82
+        draw.rectangle([(0, 0), (w, hdr_h)], fill="#0f172a")
+        draw.rectangle([(0, hdr_h - 6), (w, hdr_h)], fill="#4f46e5")
+        draw.rectangle([(int(w * 0.55), hdr_h - 6), (w, hdr_h)], fill="#f59e0b")
+
+        tag_txt = s("UDAAN : HIGH FIVE  ·  JAISALMER")
+        tag_w = int(draw.textlength(tag_txt, font=f_badge)) + 26
+        draw.rounded_rectangle([(margin, 16), (margin + tag_w, 42)], radius=12, fill="#312e81", outline="#818cf8", width=1)
+        draw.text((margin + 13, 22), tag_txt, fill="#fde68a", font=f_badge)
+
+        if is_first:
+            draw.text((margin, 50), s(title), fill="#ffffff", font=f_title)
+            draw.text((w - margin - int(draw.textlength(s(subtitle), font=f_sub)), 24), s(subtitle), fill="#cbd5e1", font=f_sub)
+            gen_lbl = s(f"Generated: {gen_str}  |  Records: {total_rows}")
+            draw.text((w - margin - int(draw.textlength(gen_lbl, font=f_sub)), 56), gen_lbl, fill="#93c5fd", font=f_sub)
+            y = hdr_h + 18
+        else:
+            cont_lbl = s(f"{title} (Continued)")
+            draw.text((margin + tag_w + 16, 20), cont_lbl, fill="#ffffff", font=f_th)
+            draw.text((w - margin - int(draw.textlength(s(gen_str), font=f_foot)), 22), s(gen_str), fill="#94a3b8", font=f_foot)
+            y = hdr_h + 16
+
+        # Colorful KPI Summary Cards (Page 1 only)
+        if is_first and kpis:
+            gap = 14
+            card_w = (inner_w - gap * (len(kpis) - 1)) // len(kpis)
+            card_h = 84
+            for k_i, (k_lbl, k_val, k_hex) in enumerate(kpis):
+                cx1 = margin + k_i * (card_w + gap)
+                cx2 = cx1 + card_w
+                draw.rounded_rectangle([(cx1, y), (cx2, y + card_h)], radius=12, fill="#ffffff", outline="#e2e8f0", width=1)
+                draw.rounded_rectangle([(cx1, y), (cx1 + 8, y + card_h)], radius=4, fill=k_hex)
+                draw.text((cx1 + 20, y + 14), _fit_text_ellipsis(draw, s(k_lbl), f_kpi_lbl, card_w - 28), fill="#64748b", font=f_kpi_lbl)
+                draw.text((cx1 + 20, y + 40), _fit_text_ellipsis(draw, s(k_val), f_kpi_val, card_w - 28), fill="#0f172a", font=f_kpi_val)
+            y += card_h + 16
+
+        # Outer Table Card Frame & Column Header Row
+        table_top = y
+        draw.rounded_rectangle([(margin, y), (margin + inner_w, y + th_h)], radius=8, fill="#1e293b")
+        draw.rectangle([(margin, y + th_h - 10), (margin + inner_w, y + th_h)], fill="#1e293b")
+        cx = margin
+        for c_i, h_txt in enumerate(headers):
+            cw = col_widths[c_i]
+            txt = _fit_text_ellipsis(draw, s(h_txt), f_th, cw - 16)
+            draw.text((cx + 10, y + 12), txt, fill="#ffffff", font=f_th)
+            cx += cw
+        y += th_h
+
+        # Render as many data rows as fit cleanly above footer
+        max_y = footer_y - 14 - (row_h + 6 if totals_row else 0)
+        if total_rows == 0 and is_first:
+            draw.rectangle([(margin, y), (margin + inner_w, y + 64)], fill="#ffffff", outline="#e2e8f0", width=1)
+            draw.text((margin + 20, y + 22), "No matching records available for this report.", fill="#64748b", font=f_td)
+            y += 64
+        else:
+            row_start = idx
+            while idx < total_rows and (y + row_h) <= (footer_y - 14):
+                # Reserve room for totals row on final page if this is last item
+                is_last_item = idx == total_rows - 1
+                if is_last_item and totals_row and (y + row_h * 2 + 8) > (footer_y - 10):
+                    break
+                row_vals = rows[idx]
+                bg = "#ffffff" if ((idx - row_start) % 2 == 0) else "#f1f5f9"
+                draw.rectangle([(margin, y), (margin + inner_w, y + row_h)], fill=bg)
+                draw.line([(margin, y + row_h), (margin + inner_w, y + row_h)], fill="#cbd5e1", width=1)
+
+                cx = margin
+                for c_i in range(n_cols):
+                    cw = col_widths[c_i]
+                    raw_val = row_vals[c_i] if c_i < len(row_vals) else ""
+                    txt_val = s(raw_val)
+                    pill_style = _pdf_pill_colors(txt_val) if (c_i in pill_set or not pill_set) else None
+                    if pill_style and c_i in pill_set:
+                        p_bg, p_fg, p_bd = pill_style
+                        p_txt = _fit_text_ellipsis(draw, txt_val, f_pill, cw - 24)
+                        tw = int(draw.textlength(p_txt, font=f_pill))
+                        px1 = cx + 8
+                        py1 = y + 9
+                        px2 = min(cx + cw - 8, px1 + tw + 18)
+                        draw.rounded_rectangle([(px1, py1), (px2, y + row_h - 9)], radius=12, fill=p_bg, outline=p_bd, width=1)
+                        draw.text((px1 + 9, y + 14), p_txt, fill=p_fg, font=f_pill)
+                    else:
+                        use_f = f_td_bold if c_i == 0 else f_td
+                        t_col = "#1e293b" if c_i == 0 else "#334155"
+                        fit_t = _fit_text_ellipsis(draw, txt_val, use_f, cw - 16)
+                        draw.text((cx + 10, y + 14), fit_t, fill=t_col, font=use_f)
+                    cx += cw
+                y += row_h
+                idx += 1
+
+        # Draw Totals Row cleanly once all rows are exhausted
+        if idx >= total_rows and totals_row and (y + row_h) <= (footer_y - 8):
+            draw.rounded_rectangle([(margin, y + 4), (margin + inner_w, y + row_h + 4)], radius=8, fill="#eef2ff", outline="#4f46e5", width=2)
+            cx = margin
+            for c_i in range(n_cols):
+                cw = col_widths[c_i]
+                raw_val = totals_row[c_i] if c_i < len(totals_row) else ""
+                fit_t = _fit_text_ellipsis(draw, s(raw_val), f_th, cw - 16)
+                draw.text((cx + 10, y + 16), fit_t, fill="#312e81", font=f_th)
+                cx += cw
+
+        # Table border outline
+        draw.line([(margin, table_top), (margin, y)], fill="#cbd5e1", width=1)
+        draw.line([(margin + inner_w, table_top), (margin + inner_w, y)], fill="#cbd5e1", width=1)
+
+        pages.append(img)
+        if idx >= total_rows:
+            break
+
+    # Stamp consistent @KAVIQ watermark & "Page X of Y" footer across every page
+    total_pages = len(pages)
+    wm_txt = s(DEVELOPER_WATERMARK)
+    for p_i, p_img in enumerate(pages, start=1):
+        d = ImageDraw.Draw(p_img)
+        d.line([(margin, footer_y), (w - margin, footer_y)], fill="#cbd5e1", width=1)
+        d.text((margin, footer_y + 12), s("UDAAN : HIGH FIVE  ·  Official PDF Report"), fill="#64748b", font=f_foot)
+        wm_w = d.textlength(wm_txt, font=f_badge)
+        d.text(((w - wm_w) / 2, footer_y + 11), wm_txt, fill="#4f46e5", font=f_badge)
+        pg_lbl = f"Page {p_i} of {total_pages}"
+        pg_w = d.textlength(pg_lbl, font=f_foot)
+        d.text((w - margin - pg_w, footer_y + 12), pg_lbl, fill="#475569", font=f_foot)
+
+    buf = io.BytesIO()
+    if len(pages) == 1:
+        pages[0].save(buf, format="PDF", resolution=150.0)
+    else:
+        pages[0].save(buf, format="PDF", save_all=True, append_images=pages[1:], resolution=150.0)
+    buf.seek(0)
+    return buf
 
 
 def render_pass_receipt_png(row: dict[str, Any], pass_url: str = "") -> io.BytesIO:

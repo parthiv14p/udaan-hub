@@ -78,6 +78,7 @@ from .services import (
     normalize_phone_digits,
     parse_invoice_text,
     reconcile_bank_statement_csv,
+    render_colorful_report_pdf,
     render_invoice_static_qr_png,
     render_pass_receipt_png,
     render_upi_qr_png,
@@ -855,6 +856,9 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         recent_sponsorships = con.execute(
             "SELECT * FROM sponsorships ORDER BY id DESC LIMIT 6"
         ).fetchall()
+        inv_pend = con.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_amount), 0) AS amt FROM invoices WHERE invoice_status = 'Pending'"
+        ).fetchone()
 
     breakdowns = build_group_breakdowns(all_for_groups)
     slab_list = [
@@ -882,6 +886,11 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
     expenses_pending = int(exp_summary["exp_pending"] or 0) if exp_summary else 0
     expenses_count = int(exp_summary["exp_count"] or 0) if exp_summary else 0
     net_balance = total_income - expenses_total
+    cash_in_hand = total_income - expenses_paid
+    projected_income = expected_rev_val + spon_total
+    projected_net = projected_income - expenses_total
+    pending_invoices_count = int(inv_pend["cnt"] or 0) if inv_pend else 0
+    pending_invoices_amount = int(inv_pend["amt"] or 0) if inv_pend else 0
     margin_pct = round((net_balance / total_income) * 100, 1) if total_income > 0 else 0.0
     exp_cat_list = [{"category": str(c["category"]), "total": int(c["total"] or 0)} for c in exp_cats]
     budgets = _load_expense_budgets()
@@ -932,6 +941,11 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         "expenses_pending": expenses_pending,
         "expenses_count": expenses_count,
         "net_balance": net_balance,
+        "cash_in_hand": cash_in_hand,
+        "projected_income": projected_income,
+        "projected_net": projected_net,
+        "pending_invoices_count": pending_invoices_count,
+        "pending_invoices_amount": pending_invoices_amount,
         "margin_pct": margin_pct,
         "expense_categories": exp_cat_list,
         "budget_alerts": budget_alerts,
@@ -2727,7 +2741,30 @@ def desk():
             ORDER BY r.checked_in ASC, r.name ASC
             """
         ).fetchall()
-    return render_template("desk.html", rows=rows)
+    kit_count = sum(1 for r in rows if int(r["kit_issued"] or 0) == 1)
+    pending_gate_count = sum(1 for r in rows if r["payment_status"] not in ("Paid", "Rejected"))
+    return render_template("desk.html", rows=rows, kit_count=kit_count, pending_gate_count=pending_gate_count)
+
+
+@bp.post("/desk/<int:rid>/kit")
+@login_required
+@role_required("admin")
+def toggle_kit_issued(rid: int):
+    with db_conn() as con:
+        row = con.execute("SELECT id, name, kit_issued FROM registrations WHERE id = ?", (rid,)).fetchone()
+        if not row:
+            abort(404)
+        nxt = 0 if int(row["kit_issued"] or 0) else 1
+        ts = now_ist_iso() if nxt else None
+        con.execute("UPDATE registrations SET kit_issued = ?, kit_issued_at = ? WHERE id = ?", (nxt, ts, rid))
+    verb = "issued Welcome Kit" if nxt else "marked Welcome Kit pending"
+    record_audit(_actor_name(), "Updated welcome kit", f"UDAAN-{rid:04d} · {row['name']}", "Kit Given" if nxt else "Kit Pending")
+    publish_event("kit_updated", f"{row['name']}: {verb}", scope="all")
+    msg = f"{row['name']}: Welcome Kit marked {'Given' if nxt else 'Pending'}."
+    if _is_json_request():
+        return jsonify({"ok": True, "rid": rid, "kit_issued": nxt, "message": msg})
+    flash(msg, "success")
+    return redirect(request.referrer or url_for("main.desk"))
 
 
 def _set_checkin_state(token: str, checked_in: int) -> dict[str, Any]:
@@ -3015,9 +3052,7 @@ def google_webhook():
     return jsonify({"ok": True, "imported": total_imported, "skipped": total_skipped})
 
 
-@bp.get("/reports.csv")
-@login_required
-def reports_csv():
+def _query_filtered_registrations_export() -> tuple[list[Any], bool]:
     q = request.args.get("q", "").strip().lower()
     status_filter = request.args.get("status", "").strip().lower()
     zone_filter = request.args.get("zone", "").strip().lower()
@@ -3030,7 +3065,7 @@ def reports_csv():
             SELECT r.id, r.name, r.email, r.phone, s.name AS slab, r.amount,
                    r.payment_status, r.home_club, r.zone, r.food, r.guest_count,
                    r.partner_name, r.partner_food, r.ocr_reference,
-                   r.room, r.transport, r.checked_in, r.checked_in_at, r.created_at
+                   r.room, r.transport, r.checked_in, r.checked_in_at, r.kit_issued, r.boarded, r.created_at
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
             ORDER BY r.id
@@ -3058,6 +3093,14 @@ def reports_csv():
         if slab_filter and s_lbl != slab_filter:
             continue
         filtered.append(row)
+    has_filters = any((q, status_filter, zone_filter, food_filter, slab_filter))
+    return filtered, has_filters
+
+
+@bp.get("/reports.csv")
+@login_required
+def reports_csv():
+    filtered, has_filters = _query_filtered_registrations_export()
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -3110,8 +3153,59 @@ def reports_csv():
             ["'" + v if isinstance(v, str) and re.match(r"[=@\t]|[+-](?![\d ]+$)", v) else v for v in vals]
         )
     mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
-    fname = "udaan-hub-filtered.csv" if any((q, status_filter, zone_filter, food_filter, slab_filter)) else "udaan-hub-report.csv"
+    fname = "udaan-hub-filtered.csv" if has_filters else "udaan-hub-report.csv"
     return send_file(mem, mimetype="text/csv", as_attachment=True, download_name=fname)
+
+
+@bp.get("/reports.pdf")
+@login_required
+def export_registrations_pdf():
+    filtered, has_filters = _query_filtered_registrations_export()
+    paid_rows = [r for r in filtered if r["payment_status"] == "Paid"]
+    pend_rows = [r for r in filtered if r["payment_status"] == "Pending"]
+    total_guests = sum(max(1, int(r["guest_count"] or 1)) for r in filtered if r["payment_status"] != "Rejected")
+    paid_amt = sum(int(r["amount"] or 0) for r in paid_rows)
+    pend_amt = sum(int(r["amount"] or 0) for r in pend_rows)
+    checked_cnt = sum(1 for r in filtered if int(r["checked_in"] or 0) == 1)
+
+    table_rows = []
+    for r in filtered:
+        guest_lbl = r["name"] + (f" & {r['partner_name']}" if r["partner_name"] else "")
+        food_lbl = format_food_label(r["food"]) + (f"+{r['partner_food']}" if r["partner_food"] else "")
+        loc = " / ".join(x for x in (r["room"] or "", r["transport"] or "") if x) or "—"
+        gate_lbl = "Checked In" if int(r["checked_in"] or 0) == 1 else "Waiting"
+        amt_val = int(r["amount"] or 0)
+        table_rows.append([
+            f"UDAAN-{int(r['id']):04d}",
+            guest_lbl,
+            r["phone"] or "—",
+            r["home_club"] or "Club TBD",
+            r["slab"],
+            format_zone_label(r["zone"]),
+            food_lbl,
+            f"₹{amt_val:,}",
+            r["payment_status"],
+            loc,
+            gate_lbl,
+        ])
+
+    pdf_buf = render_colorful_report_pdf(
+        title="Registrations & Delegate Report",
+        subtitle="Filtered View · Complete Zone, Food, Payment & Logistics Roster" if has_filters else "Complete Delegate Roster · Zones, Catering, Payments & Logistics",
+        kpi_cards=[
+            ("Visible Passes", f"{len(filtered)} ({total_guests} Guests)", "#4f46e5"),
+            ("Paid Revenue", f"₹{paid_amt:,} ({len(paid_rows)})", "#10b981"),
+            ("Pending Dues", f"₹{pend_amt:,} ({len(pend_rows)})", "#f59e0b"),
+            ("Gate Checked In", f"{checked_cnt} / {len(filtered)}", "#0ea5e9"),
+        ],
+        headers=["Pass ID", "Delegate & Partner", "Phone", "Home Club", "Slab", "Zone", "Food", "Amount", "Status", "Room / Coach", "Gate"],
+        rows=table_rows,
+        totals_row=["TOTAL", f"{len(filtered)} Passes", "", f"{total_guests} Guests", "", "", "", f"₹{paid_amt + pend_amt:,}", f"{len(paid_rows)} Paid", "", f"{checked_cnt} In"],
+        col_weights=[1.0, 1.85, 1.15, 1.4, 1.1, 0.85, 0.9, 0.95, 0.95, 1.25, 0.95],
+        pill_cols={5, 6, 8, 10},
+    )
+    fname = "UDAAN-Registrations-Filtered.pdf" if has_filters else "UDAAN-Registrations-Report.pdf"
+    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name=fname)
 
 
 @bp.get("/backup.zip")
@@ -4435,20 +4529,33 @@ def update_invoice(iid: int):
 @login_required
 @role_required("admin")
 def email_unsent_paid_invoices():
+    return _bulk_email_invoices_by_status("Paid")
+
+
+@bp.post("/invoices/email-unsent-pending")
+@login_required
+@role_required("admin")
+def email_unsent_pending_invoices():
+    return _bulk_email_invoices_by_status("Pending")
+
+
+def _bulk_email_invoices_by_status(status: str):
     with db_conn() as con:
         rows = con.execute(
             """
             SELECT id, invoice_no, email
             FROM invoices
-            WHERE invoice_status = 'Paid'
+            WHERE invoice_status = ?
               AND COALESCE(emailed_at, '') = ''
               AND COALESCE(email, '') LIKE '%@%'
             ORDER BY id DESC
             LIMIT 25
-            """
+            """,
+            (status,),
         ).fetchall()
+    kind_lbl = "Paid VIP invoice(s)" if status == "Paid" else "Pending bill(s)"
     if not rows:
-        return jsonify({"ok": True, "sent": 0, "failed": 0, "message": "All Paid invoices with an email address have already been mailed."})
+        return jsonify({"ok": True, "sent": 0, "failed": 0, "message": f"All {status} invoices with an email address have already been mailed."})
     sent = 0
     failed = 0
     for r in rows:
@@ -4457,9 +4564,9 @@ def email_unsent_paid_invoices():
             sent += 1
         except Exception:
             failed += 1
-    record_audit(_actor_name(), "Bulk mailed Paid invoices", f"{sent} emailed", f"{failed} failed" if failed else "All succeeded")
-    publish_event("invoice_emailed", f"Bulk mailed {sent} Paid VIP invoice(s).", scope="admin")
-    return jsonify({"ok": True, "sent": sent, "failed": failed, "message": f"Mailed {sent} Paid VIP invoice(s)" + (f" ({failed} failed)." if failed else "!")})
+    record_audit(_actor_name(), f"Bulk mailed {status} invoices", f"{sent} emailed", f"{failed} failed" if failed else "All succeeded")
+    publish_event("invoice_emailed", f"Bulk mailed {sent} {kind_lbl}.", scope="admin")
+    return jsonify({"ok": True, "sent": sent, "failed": failed, "message": f"Mailed {sent} {kind_lbl}" + (f" ({failed} failed)." if failed else "!")})
 
 
 @bp.get("/rooms")
@@ -4735,6 +4842,486 @@ def api_admin_notification_test():
         "Real-time login, registration & activity alerts are active!",
     )
     return jsonify({"ok": True, "message": "Test notification dispatched to Admin Desktop & iPhone!"})
+
+
+@bp.get("/expenses.pdf")
+@login_required
+def export_expenses_pdf():
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM expenses ORDER BY expense_date DESC, id DESC").fetchall()
+    paid_amt = sum(int(r["amount"] or 0) for r in rows if r["payment_status"] == "Paid")
+    pend_amt = sum(int(r["amount"] or 0) for r in rows if r["payment_status"] != "Paid")
+    tot_amt = paid_amt + pend_amt
+    table_rows = [
+        [
+            f"EXP-{int(r['id']):04d}",
+            r["title"],
+            r["category"],
+            r["vendor"] or "—",
+            f"₹{int(r['amount'] or 0):,}",
+            r["payment_status"],
+            r["payment_method"] or "—",
+            r["expense_date"] or "—",
+            r["notes"] or "",
+        ]
+        for r in rows
+    ]
+    pdf_buf = render_colorful_report_pdf(
+        title="Conference Expenses Report",
+        subtitle="Vendor Bills, Category Spending & Payout Settlement Tracker",
+        kpi_cards=[
+            ("Total Bills Logged", str(len(rows)), "#4f46e5"),
+            ("Total Expenses", f"₹{tot_amt:,}", "#ef4444"),
+            ("Paid Bills", f"₹{paid_amt:,}", "#10b981"),
+            ("Pending Payouts", f"₹{pend_amt:,}", "#f59e0b"),
+        ],
+        headers=["ID", "Expense Title", "Category", "Vendor", "Amount", "Status", "Mode", "Date", "Notes"],
+        rows=table_rows,
+        totals_row=["TOTAL", f"{len(rows)} Bills", "", "", f"₹{tot_amt:,}", f"Paid: ₹{paid_amt:,}", "", "", f"Pend: ₹{pend_amt:,}"],
+        col_weights=[0.8, 1.8, 1.2, 1.2, 1.0, 0.9, 0.9, 0.95, 1.4],
+        pill_cols={5},
+    )
+    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Expenses-Report.pdf")
+
+
+@bp.get("/sponsorships.pdf")
+@login_required
+def export_sponsorships_pdf():
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM sponsorships ORDER BY received_date DESC, id DESC").fetchall()
+    rec_amt = sum(int(r["amount"] or 0) for r in rows if r["payment_status"] == "Received")
+    plg_amt = sum(int(r["amount"] or 0) for r in rows if r["payment_status"] != "Received")
+    tot_amt = rec_amt + plg_amt
+    table_rows = [
+        [
+            f"SPN-{int(r['id']):04d}",
+            r["sponsor_name"],
+            r["tier"],
+            r["contact_person"] or "—",
+            r["phone"] or "—",
+            f"₹{int(r['amount'] or 0):,}",
+            r["payment_status"],
+            r["payment_method"] or "—",
+            r["utr_reference"] or "—",
+            r["received_date"] or "—",
+        ]
+        for r in rows
+    ]
+    pdf_buf = render_colorful_report_pdf(
+        title="Sponsorships & Incoming Funds Report",
+        subtitle="Confirmed Sponsor Tiers, Pledges & UTR Verification Ledger",
+        kpi_cards=[
+            ("Total Sponsors", str(len(rows)), "#4f46e5"),
+            ("Received Cash", f"₹{rec_amt:,}", "#10b981"),
+            ("Pledged / Pending", f"₹{plg_amt:,}", "#f59e0b"),
+            ("Total Committed", f"₹{tot_amt:,}", "#0ea5e9"),
+        ],
+        headers=["ID", "Sponsor Name", "Tier", "Contact", "Phone", "Amount", "Status", "Mode", "UTR / Ref", "Date"],
+        rows=table_rows,
+        totals_row=["TOTAL", f"{len(rows)} Sponsors", "", "", "", f"₹{tot_amt:,}", f"Rec: ₹{rec_amt:,}", "", "", f"Pend: ₹{plg_amt:,}"],
+        col_weights=[0.8, 1.8, 1.15, 1.1, 1.05, 1.0, 0.95, 0.85, 1.15, 0.95],
+        pill_cols={6},
+    )
+    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Sponsorships-Report.pdf")
+
+
+@bp.get("/invoices/export.pdf")
+@login_required
+@role_required("admin")
+def export_invoices_pdf():
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM invoices ORDER BY id DESC").fetchall()
+    paid_rows = [r for r in rows if r["invoice_status"] == "Paid"]
+    pend_rows = [r for r in rows if r["invoice_status"] != "Paid"]
+    paid_amt = sum(int(r["total_amount"] or 0) for r in paid_rows)
+    pend_amt = sum(int(r["total_amount"] or 0) for r in pend_rows)
+    table_rows = [
+        [
+            r["invoice_no"],
+            r["delegate_name"],
+            r["phone"] or "—",
+            r["slab_label"],
+            format_zone_label(r["zone"] or "Zone 3"),
+            r["food"] or "Regular",
+            f"₹{int(r['total_amount'] or 0):,}",
+            r["invoice_status"],
+            r["utr_ref"] or "—",
+            r["emailed_to"] or (r["email"] or "—"),
+        ]
+        for r in rows
+    ]
+    pdf_buf = render_colorful_report_pdf(
+        title="Invoice Desk Complete Ledger",
+        subtitle="Minimal Pending Bills & Royal VIP Paid Receipts Audit",
+        kpi_cards=[
+            ("Total Invoices", str(len(rows)), "#4f46e5"),
+            ("Paid Receipts", f"₹{paid_amt:,} ({len(paid_rows)})", "#10b981"),
+            ("Pending Bills", f"₹{pend_amt:,} ({len(pend_rows)})", "#f59e0b"),
+            ("Total Billed", f"₹{paid_amt + pend_amt:,}", "#8b5cf6"),
+        ],
+        headers=["Invoice No.", "Delegate Name", "Phone", "Slab", "Zone", "Food", "Amount", "Status", "UTR / Ref", "Email"],
+        rows=table_rows,
+        totals_row=["TOTAL", f"{len(rows)} Invoices", "", "", "", "", f"₹{paid_amt + pend_amt:,}", f"{len(paid_rows)} Paid", "", f"{len(pend_rows)} Pending"],
+        col_weights=[1.35, 1.6, 1.05, 1.1, 0.8, 0.8, 0.95, 0.9, 1.05, 1.45],
+        pill_cols={4, 5, 7},
+    )
+    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Invoices-Ledger.pdf")
+
+
+@bp.get("/rooms.pdf")
+@login_required
+def export_rooms_pdf():
+    if str(session.get("role") or "viewer") == "finance":
+        abort(403)
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.name, r.partner_name, r.phone, r.home_club, r.zone, r.food, r.partner_food,
+                   r.guest_count, r.payment_status, r.room, r.checked_in, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY CASE WHEN COALESCE(r.room, '') = '' THEN 1 ELSE 0 END, COALESCE(r.room, ''), r.id
+            """
+        ).fetchall()
+    assigned = sum(1 for r in rows if (r["room"] or "").strip())
+    total_heads = sum(max(1, int(r["guest_count"] or 1)) for r in rows)
+    table_rows = [
+        [
+            (r["room"] or "Unassigned"),
+            f"UDAAN-{int(r['id']):04d}",
+            r["name"],
+            r["partner_name"] or "—",
+            str(int(r["guest_count"] or 1)),
+            r["phone"] or "—",
+            r["home_club"] or "Club TBD",
+            format_zone_label(r["zone"]),
+            format_food_label(r["food"]) + (f"+{r['partner_food']}" if r["partner_food"] else ""),
+            r["payment_status"],
+        ]
+        for r in rows
+    ]
+    pdf_buf = render_colorful_report_pdf(
+        title="SKK The Fern Jaisal · Hotel Rooming Sheet",
+        subtitle="Reception Check-In Allocation · Couple Suites & Delegate Rooms",
+        kpi_cards=[
+            ("Active Passes", str(len(rows)), "#4f46e5"),
+            ("Total Guests", str(total_heads), "#0ea5e9"),
+            ("Rooms Assigned", f"{assigned} / {len(rows)}", "#10b981"),
+            ("Unassigned", str(len(rows) - assigned), "#f59e0b"),
+        ],
+        headers=["Room No.", "Pass ID", "Primary Delegate", "Partner", "Guests", "Phone", "Home Club", "Zone", "Food", "Payment"],
+        rows=table_rows,
+        totals_row=["TOTAL", f"{len(rows)} Passes", f"{assigned} Assigned", "", str(total_heads), "", "", "", "", f"{len(rows) - assigned} Pending"],
+        col_weights=[0.95, 1.0, 1.65, 1.35, 0.65, 1.05, 1.35, 0.85, 0.9, 0.9],
+        pill_cols={7, 8, 9},
+    )
+    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Rooming-Sheet.pdf")
+
+
+def _fetch_financial_pnl() -> dict[str, Any]:
+    with db_conn() as con:
+        reg_tot = con.execute(
+            """
+            SELECT
+                COUNT(*) AS active_passes,
+                COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN 1 ELSE 0 END), 0) AS paid_passes,
+                COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending_passes,
+                COALESCE(SUM(COALESCE(guest_count, 1)), 0) AS total_guests,
+                COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS reg_paid,
+                COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS reg_pending
+            FROM registrations
+            WHERE payment_status != 'Rejected'
+            """
+        ).fetchone()
+        slab_rows = con.execute(
+            """
+            SELECT s.name, s.price,
+                   COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN 1 ELSE 0 END), 0) AS paid_cnt,
+                   COALESCE(SUM(CASE WHEN r.payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pend_cnt,
+                   COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS paid_amt,
+                   COALESCE(SUM(CASE WHEN r.payment_status = 'Pending' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS pend_amt
+            FROM slabs s
+            LEFT JOIN registrations r ON r.slab_id = s.id AND r.payment_status != 'Rejected'
+            GROUP BY s.id, s.name, s.price
+            ORDER BY s.id
+            """
+        ).fetchall()
+        spon_rows = con.execute("SELECT * FROM sponsorships ORDER BY amount DESC, id DESC").fetchall()
+        exp_rows = con.execute(
+            """
+            SELECT category,
+                   COUNT(*) AS bills,
+                   COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN amount ELSE 0 END), 0) AS paid_amt,
+                   COALESCE(SUM(CASE WHEN payment_status != 'Paid' THEN amount ELSE 0 END), 0) AS pend_amt,
+                   COALESCE(SUM(amount), 0) AS tot_amt
+            FROM expenses
+            GROUP BY category
+            ORDER BY tot_amt DESC
+            """
+        ).fetchall()
+        inv_pend = con.execute(
+            "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_amount), 0) AS amt FROM invoices WHERE invoice_status = 'Pending'"
+        ).fetchone()
+
+    budgets = _load_expense_budgets()
+    exp_list = []
+    for row in exp_rows:
+        d = dict(row)
+        b = int(budgets.get(d["category"], 0) or 0)
+        d["budget"] = b
+        d["variance"] = (b - int(d["tot_amt"] or 0)) if b > 0 else 0
+        exp_list.append(d)
+
+    reg_paid = int(reg_tot["reg_paid"] or 0)
+    reg_pending = int(reg_tot["reg_pending"] or 0)
+    spon_received = sum(int(s["amount"] or 0) for s in spon_rows if s["payment_status"] == "Received")
+    spon_pledged = sum(int(s["amount"] or 0) for s in spon_rows if s["payment_status"] != "Received")
+    exp_paid = sum(int(e["paid_amt"] or 0) for e in exp_list)
+    exp_pending = sum(int(e["pend_amt"] or 0) for e in exp_list)
+    exp_total = exp_paid + exp_pending
+
+    cash_received = reg_paid + spon_received
+    cash_in_hand = cash_received - exp_paid
+    net_current = cash_received - exp_total
+    projected_income = cash_received + reg_pending + spon_pledged
+    projected_net = projected_income - exp_total
+
+    return {
+        "reg_tot": dict(reg_tot),
+        "slabs": [dict(s) for s in slab_rows],
+        "sponsors": [dict(s) for s in spon_rows],
+        "expense_cats": exp_list,
+        "reg_paid": reg_paid,
+        "reg_pending": reg_pending,
+        "spon_received": spon_received,
+        "spon_pledged": spon_pledged,
+        "exp_paid": exp_paid,
+        "exp_pending": exp_pending,
+        "exp_total": exp_total,
+        "cash_received": cash_received,
+        "cash_in_hand": cash_in_hand,
+        "net_current": net_current,
+        "projected_income": projected_income,
+        "projected_net": projected_net,
+        "pending_invoices_count": int(inv_pend["cnt"] or 0) if inv_pend else 0,
+        "pending_invoices_amount": int(inv_pend["amt"] or 0) if inv_pend else 0,
+    }
+
+
+@bp.get("/financial-report")
+@login_required
+@role_required("admin", "finance")
+def financial_report():
+    pnl = _fetch_financial_pnl()
+    return render_template("financial_report.html", generated_at=format_ist_display(now_ist_iso()), **pnl)
+
+
+@bp.get("/financial-report.pdf")
+@login_required
+@role_required("admin", "finance")
+def export_financial_pdf():
+    pnl = _fetch_financial_pnl()
+    rows: list[list[Any]] = []
+    for s in pnl["slabs"]:
+        rows.append([
+            "Income · Registrations",
+            s["name"],
+            f"{int(s['paid_cnt'] or 0)} Paid / {int(s['pend_cnt'] or 0)} Pend",
+            f"₹{int(s['paid_amt'] or 0):,}",
+            f"₹{int(s['pend_amt'] or 0):,}",
+            f"₹{int(s['paid_amt'] or 0) + int(s['pend_amt'] or 0):,}",
+            "Paid" if int(s["pend_cnt"] or 0) == 0 else "Pending",
+        ])
+    rows.append([
+        "Income · Sponsorships",
+        f"{len(pnl['sponsors'])} Sponsor Deal(s)",
+        "Confirmed + Pledged",
+        f"₹{pnl['spon_received']:,}",
+        f"₹{pnl['spon_pledged']:,}",
+        f"₹{pnl['spon_received'] + pnl['spon_pledged']:,}",
+        "Received" if pnl["spon_pledged"] == 0 else "Pending",
+    ])
+    for ec in pnl["expense_cats"]:
+        rows.append([
+            "Expense Category",
+            ec["category"],
+            f"{int(ec['bills'] or 0)} Bill(s)",
+            f"-₹{int(ec['paid_amt'] or 0):,}",
+            f"-₹{int(ec['pend_amt'] or 0):,}",
+            f"-₹{int(ec['tot_amt'] or 0):,}",
+            "Over Budget" if (ec["budget"] and int(ec["tot_amt"] or 0) > ec["budget"]) else ("Paid" if int(ec["pend_amt"] or 0) == 0 else "Pending"),
+        ])
+
+    net_tag = "Surplus" if pnl["projected_net"] >= 0 else "Deficit"
+    pdf_buf = render_colorful_report_pdf(
+        title="Audited Conference P&L & Net Balance Sheet",
+        subtitle="Verified Income, Sponsorships, Category Spending & Projected Event Net",
+        kpi_cards=[
+            ("Actual Funds Received", f"₹{pnl['cash_received']:,}", "#4f46e5"),
+            ("Cash In Hand", f"₹{pnl['cash_in_hand']:,}", "#10b981"),
+            ("Total Expenses", f"₹{pnl['exp_total']:,}", "#ef4444"),
+            ("Projected Final Net", f"₹{pnl['projected_net']:,}", "#0ea5e9" if pnl["projected_net"] >= 0 else "#ef4444"),
+        ],
+        headers=["Section", "Line Item / Category", "Volume", "Settled / Paid", "Pending / Due", "Projected Total", "Health"],
+        rows=rows,
+        totals_row=["NET BALANCE", "Current Cash vs Final Projection", "", f"₹{pnl['cash_in_hand']:,}", f"₹{pnl['reg_pending'] + pnl['spon_pledged']:,}", f"₹{pnl['projected_net']:,}", net_tag],
+        col_weights=[1.35, 1.8, 1.25, 1.1, 1.1, 1.15, 0.9],
+        pill_cols={6},
+    )
+    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Financial-Balance-Sheet.pdf")
+
+
+TRAVEL_PRESETS = ("Bus 1 (AC Sleeper)", "Bus 2 (AC Seater)", "Train (Jaisalmer Exp)", "Self-Drive / Own", "Direct Jaisalmer")
+
+
+@bp.get("/travel")
+@login_required
+def travel_manifest():
+    if str(session.get("role") or "viewer") == "finance":
+        abort(403)
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.name, r.partner_name, r.phone, r.home_club, r.zone, r.guest_count,
+                   r.payment_status, r.transport, r.boarded, r.boarded_at, r.room, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY CASE WHEN COALESCE(r.transport, '') = '' THEN 1 ELSE 0 END, COALESCE(r.transport, ''), r.boarded DESC, r.id DESC
+            """
+        ).fetchall()
+    items = []
+    coaches: dict[str, dict[str, int]] = {}
+    boarded_cnt = 0
+    assigned_cnt = 0
+    total_heads = 0
+    for r in rows:
+        d = dict(r)
+        d["zone_label"] = format_zone_label(d.get("zone"))
+        heads = max(1, int(d.get("guest_count") or 1))
+        total_heads += heads
+        coach = (d.get("transport") or "").strip() or "Unassigned"
+        if coach != "Unassigned":
+            assigned_cnt += 1
+        if int(d.get("boarded") or 0) == 1:
+            boarded_cnt += 1
+        c_stat = coaches.setdefault(coach, {"passes": 0, "heads": 0, "boarded": 0})
+        c_stat["passes"] += 1
+        c_stat["heads"] += heads
+        if int(d.get("boarded") or 0) == 1:
+            c_stat["boarded"] += 1
+        items.append(d)
+    return render_template(
+        "travel.html",
+        rows=items,
+        coaches=coaches,
+        presets=TRAVEL_PRESETS,
+        stats={
+            "total_passes": len(items),
+            "total_heads": total_heads,
+            "assigned": assigned_cnt,
+            "unassigned": len(items) - assigned_cnt,
+            "boarded": boarded_cnt,
+        },
+    )
+
+
+@bp.post("/travel/assign")
+@login_required
+@role_required("admin")
+def assign_travel():
+    body = request.get_json(silent=True) or {}
+    rid = request.form.get("rid", type=int) or int(body.get("rid") or 0)
+    transport_val = str(request.form.get("transport") if "transport" in request.form else (body.get("transport") or "")).strip()[:80]
+    if not rid:
+        return jsonify({"ok": False, "error": "Missing registration ID."}), 400
+    with db_conn() as con:
+        row = con.execute("SELECT id, name FROM registrations WHERE id = ?", (rid,)).fetchone()
+        if not row:
+            return jsonify({"ok": False, "error": "Registration not found."}), 404
+        con.execute("UPDATE registrations SET transport = ? WHERE id = ?", (transport_val or None, rid))
+    record_audit(_actor_name(), "Updated travel coach", f"UDAAN-{rid:04d} · {row['name']}", transport_val or "Cleared")
+    publish_event("travel_updated", f"Assigned coach {transport_val or 'cleared'} for {row['name']}", scope="all")
+    msg = f"Saved coach '{transport_val or 'Unassigned'}' for {row['name']}."
+    if _is_json_request():
+        return jsonify({"ok": True, "rid": rid, "transport": transport_val, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.travel_manifest"))
+
+
+@bp.post("/travel/board")
+@login_required
+@role_required("admin")
+def toggle_boarded():
+    body = request.get_json(silent=True) or {}
+    rid = request.form.get("rid", type=int) or int(body.get("rid") or 0)
+    if not rid:
+        return jsonify({"ok": False, "error": "Missing registration ID."}), 400
+    with db_conn() as con:
+        row = con.execute("SELECT id, name, boarded FROM registrations WHERE id = ?", (rid,)).fetchone()
+        if not row:
+            return jsonify({"ok": False, "error": "Registration not found."}), 404
+        nxt = 0 if int(row["boarded"] or 0) else 1
+        ts = now_ist_iso() if nxt else None
+        con.execute("UPDATE registrations SET boarded = ?, boarded_at = ? WHERE id = ?", (nxt, ts, rid))
+    record_audit(_actor_name(), "Updated travel boarding", f"UDAAN-{rid:04d} · {row['name']}", "Boarded" if nxt else "Waiting")
+    publish_event("travel_updated", f"{row['name']} marked {'Boarded' if nxt else 'Waiting'}", scope="all")
+    msg = f"{row['name']} marked {'Boarded' if nxt else 'Waiting'}."
+    if _is_json_request():
+        return jsonify({"ok": True, "rid": rid, "boarded": nxt, "message": msg})
+    flash(msg, "success")
+    return redirect(url_for("main.travel_manifest"))
+
+
+@bp.get("/travel.pdf")
+@login_required
+def export_travel_pdf():
+    if str(session.get("role") or "viewer") == "finance":
+        abort(403)
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.name, r.partner_name, r.phone, r.home_club, r.zone, r.guest_count,
+                   r.payment_status, r.transport, r.boarded, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY CASE WHEN COALESCE(r.transport, '') = '' THEN 1 ELSE 0 END, COALESCE(r.transport, ''), r.id
+            """
+        ).fetchall()
+    assigned = sum(1 for r in rows if (r["transport"] or "").strip())
+    boarded = sum(1 for r in rows if int(r["boarded"] or 0) == 1)
+    total_heads = sum(max(1, int(r["guest_count"] or 1)) for r in rows)
+    table_rows = [
+        [
+            r["transport"] or "Unassigned",
+            f"UDAAN-{int(r['id']):04d}",
+            r["name"] + (f" & {r['partner_name']}" if r["partner_name"] else ""),
+            str(int(r["guest_count"] or 1)),
+            r["phone"] or "—",
+            r["home_club"] or "Club TBD",
+            format_zone_label(r["zone"]),
+            "Boarded" if int(r["boarded"] or 0) == 1 else "Waiting",
+        ]
+        for r in rows
+    ]
+    pdf_buf = render_colorful_report_pdf(
+        title="Patan -> Jaisalmer Travel & Coach Manifest",
+        subtitle="Bus / Train Allocation & Departure Boarding Roll Call",
+        kpi_cards=[
+            ("Active Passes", str(len(rows)), "#4f46e5"),
+            ("Total Travellers", str(total_heads), "#0ea5e9"),
+            ("Coaches Assigned", f"{assigned} / {len(rows)}", "#8b5cf6"),
+            ("Boarded Count", f"{boarded} / {len(rows)}", "#10b981"),
+        ],
+        headers=["Coach / Mode", "Pass ID", "Delegate & Partner", "Guests", "Phone", "Home Club", "Zone", "Boarding"],
+        rows=table_rows,
+        totals_row=["TOTAL", f"{len(rows)} Passes", f"{assigned} Assigned", str(total_heads), "", "", "", f"{boarded} Boarded"],
+        col_weights=[1.5, 1.0, 2.0, 0.7, 1.1, 1.4, 0.9, 1.0],
+        pill_cols={6, 7},
+    )
+    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Travel-Manifest.pdf")
 
 
 @bp.get("/api/stream")

@@ -132,6 +132,8 @@ class UdaanHubTestCase(unittest.TestCase):
             "/invoices",
             "/rooms",
             "/clubs",
+            "/travel",
+            "/financial-report",
         ]
         for path in pages:
             res = self.client.get(path)
@@ -2681,8 +2683,8 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="cmdk-open-btn"', home_html)
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn("app.css?v=30", home_html)
-        self.assertIn("app.js?v=25", home_html)
-        self.assertIn("invoices.js?v=6", home_html)
+        self.assertIn("app.js?v=26", home_html)
+        self.assertIn("invoices.js?v=7", home_html)
 
         css_res = self.client.get("/static/css/app.css?v=30")
         css_txt = css_res.get_data(as_text=True)
@@ -2691,7 +2693,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn(".inv-paper.inv-min", css_txt)
         self.assertIn("touch-action: manipulation", css_txt)
 
-        inv_js_res = self.client.get("/static/js/invoices.js?v=6")
+        inv_js_res = self.client.get("/static/js/invoices.js?v=7")
         inv_js = inv_js_res.get_data(as_text=True)
         inv_js_res.close()
         self.assertIn("buildPendingMinimalInvoiceHtml", inv_js)
@@ -2740,6 +2742,155 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertNotIn("ALL-ACCESS VIP RECEIPT", pend_mail["htmlBody"])
         self.assertIn("ALL-ACCESS VIP RECEIPT", paid_mail["htmlBody"])
         self.assertNotIn("Quick UPI Payment Details", paid_mail["htmlBody"])
+
+    def test_pdf_exports_pnl_travel_kit_and_pending_followup(self) -> None:
+        csrf = self._login()
+
+        # 1. Seed registration (Paid & Pending), expense, sponsorship & unlinked Pending Invoice
+        with db_mod.db_conn() as con:
+            r1_id = int(con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, home_club, room, qr_token, created_at)
+                VALUES ('Rohan Paid', 'rohan@example.com', '9876540001', 2, 6555, 'Paid', 'Zone 1', 'Regular', 'RC Patan', '101', 'tok-pdf-1', '2026-12-20T09:00:00')
+                RETURNING id
+                """
+            ).fetchone()["id"])
+            r2_id = int(con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, home_club, qr_token, created_at)
+                VALUES ('Meera Gate', 'meera@example.com', '9876540002', 2, 6555, 'Pending', 'Zone 2', 'Jain', 'RC Patan', 'tok-pdf-2', '2026-12-20T09:05:00')
+                RETURNING id
+                """
+            ).fetchone()["id"])
+            con.execute(
+                "INSERT INTO expenses (title, category, vendor, amount, payment_status, created_at) VALUES ('Hotel Advance', 'Venue', 'The Fern', 4000, 'Paid', '2026-12-20T09:10:00')"
+            )
+            con.execute(
+                "INSERT INTO sponsorships (sponsor_name, tier, amount, payment_status, created_at) VALUES ('Kaviq Gold', 'Gold Sponsor', 10000, 'Received', '2026-12-20T09:15:00')"
+            )
+
+        pend_inv = self.client.post(
+            "/invoices",
+            json={
+                "delegate_name": "Pending Dash Bill",
+                "email": "p_bill@example.com",
+                "phone": "9876540009",
+                "total_amount": 6555,
+                "invoice_status": "Pending",
+                "sync_to_hub": False,
+            },
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        ).get_json()["invoice"]
+        self.assertIsNotNone(pend_inv["id"])
+
+        # 2. Dashboard displays Pending Invoices notice & Net P&L card
+        dash_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("INVOICES PENDING", dash_html)
+        self.assertIn("Live Event Net P&amp;L &amp; Projected Cashflow", dash_html)
+        self.assertIn("/financial-report.pdf", dash_html)
+
+        # 3. Audited Financial P&L page shows exact Cash-In-Hand (6555 + 10000 - 4000 = 12,555)
+        pnl_html = self.client.get("/financial-report").get_data(as_text=True)
+        self.assertIn("₹12,555", pnl_html)
+        self.assertIn("Kaviq Gold", pnl_html)
+
+        # 4. Travel & Coaches assignment + boarding roll call
+        coach_res = self.client.post(
+            "/travel/assign",
+            json={"rid": r1_id, "transport": "Bus 1 (AC Sleeper)"},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(coach_res.status_code, 200)
+        self.assertEqual(coach_res.get_json()["transport"], "Bus 1 (AC Sleeper)")
+
+        board_res = self.client.post(
+            "/travel/board",
+            json={"rid": r1_id},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(board_res.status_code, 200)
+        self.assertEqual(board_res.get_json()["boarded"], 1)
+
+        travel_html = self.client.get("/travel").get_data(as_text=True)
+        self.assertIn("Bus 1 (AC Sleeper)", travel_html)
+        self.assertIn("Boarded", travel_html)
+
+        # 5. Venue Desk Welcome Kit toggle & Gate Payment Alert
+        kit_res = self.client.post(
+            f"/desk/{r1_id}/kit",
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(kit_res.status_code, 200)
+        self.assertEqual(kit_res.get_json()["kit_issued"], 1)
+        desk_html = self.client.get("/desk").get_data(as_text=True)
+        self.assertIn("Kit Given", desk_html)
+        self.assertIn("Gate Alert: Payment Pending", desk_html)
+
+        # 6. Batch Mail Unsent Pending Invoices
+        db_mod.set_setting("google_source_og_gang_url", "https://script.google.com/macros/s/og/exec")
+        db_mod.set_setting("google_source_og_gang_token", "og-tok")
+
+        class FakePendingMailResp:
+            ok = True
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return {"ok": True}
+
+        with patch("udaan_hub.services.requests.post", return_value=FakePendingMailResp()):
+            pm_res = self.client.post("/invoices/email-unsent-pending", headers={"X-CSRF-Token": csrf})
+            self.assertEqual(pm_res.status_code, 200)
+            self.assertEqual(pm_res.get_json()["sent"], 1)
+
+        # 7. ALL Colorful Structured PDF Exports return valid %PDF- binary documents
+        for pdf_url in (
+            "/reports.pdf",
+            "/reports.pdf?status=Paid&zone=Zone+1",
+            "/expenses.pdf",
+            "/sponsorships.pdf",
+            "/invoices/export.pdf",
+            "/rooms.pdf",
+            "/travel.pdf",
+            "/financial-report.pdf",
+        ):
+            r_pdf = self.client.get(pdf_url)
+            self.assertEqual(r_pdf.status_code, 200, f"Expected 200 on {pdf_url}")
+            self.assertEqual(r_pdf.mimetype, "application/pdf", f"Expected application/pdf on {pdf_url}")
+            pdf_bytes = r_pdf.get_data()
+            r_pdf.close()
+            self.assertTrue(pdf_bytes.startswith(b"%PDF-"), f"Invalid PDF magic bytes on {pdf_url}")
+
+        # 8. Role guards on new routes
+        self.client.post(
+            "/account",
+            data={
+                "_csrf": csrf,
+                "form_kind": "team_bulk_create",
+                "roster_text": "fin_u2,FinU2@123,finance\nview_u2,ViewU2@123,viewer",
+            },
+            follow_redirects=True,
+        )
+        fin_cli = self.app.test_client()
+        f_csrf = self._get_csrf(fin_cli.get("/login").get_data(as_text=True))
+        fin_lg = fin_cli.post("/login", data={"_csrf": f_csrf, "username": "fin_u2", "password": "FinU2@123"}, follow_redirects=True)
+        fin_csrf = self._get_csrf(fin_lg.get_data(as_text=True))
+        self.assertEqual(fin_cli.get("/financial-report").status_code, 200)
+        self.assertEqual(fin_cli.get("/financial-report.pdf").status_code, 200)
+        self.assertEqual(fin_cli.get("/travel").status_code, 403)
+        self.assertEqual(fin_cli.get("/travel.pdf").status_code, 403)
+        self.assertEqual(fin_cli.get("/rooms.pdf").status_code, 403)
+        self.assertEqual(fin_cli.post(f"/desk/{r2_id}/kit", data={"_csrf": fin_csrf}).status_code, 403)
+
+        view_cli = self.app.test_client()
+        v_csrf = self._get_csrf(view_cli.get("/login").get_data(as_text=True))
+        view_lg = view_cli.post("/login", data={"_csrf": v_csrf, "username": "view_u2", "password": "ViewU2@123"}, follow_redirects=True)
+        view_csrf = self._get_csrf(view_lg.get_data(as_text=True))
+        self.assertEqual(view_cli.get("/travel").status_code, 200)
+        self.assertEqual(view_cli.get("/travel.pdf").status_code, 200)
+        self.assertEqual(view_cli.get("/financial-report").status_code, 403)
+        self.assertEqual(view_cli.post("/travel/assign", data={"_csrf": view_csrf, "rid": str(r2_id), "transport": "Bus 2"}).status_code, 403)
 
 
 if __name__ == "__main__":

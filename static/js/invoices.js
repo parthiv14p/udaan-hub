@@ -1418,6 +1418,49 @@
       }
     });
 
+    document.getElementById("inv-bulk-mail-pending")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Mailing Pending…";
+      try {
+        const res = await fetch("/invoices/email-unsent-pending", {
+          method: "POST",
+          headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": getCsrf(), Accept: "application/json" },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          toast(data.error || "Bulk mail failed.", "error");
+          return;
+        }
+        toast(data.message || "Finished mailing Pending bills.", "success");
+        if (data.sent > 0) window.location.reload();
+      } catch {
+        toast("Network error during bulk pending mail.", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Mail Unsent Pending";
+      }
+    });
+
+    document.getElementById("inv-copy-pending")?.addEventListener("click", async () => {
+      const pend = getHistory().filter((x) => x.invoice_status !== "Paid");
+      if (!pend.length) {
+        toast("Zero pending bills left!", "info");
+        return;
+      }
+      const tot = pend.reduce((acc, x) => acc + Number(x.total_amount || 0), 0);
+      const lines = [
+        `*UDAAN : HIGH FIVE — Pending Invoice Bills (${pend.length} · ${inr(tot)})*`,
+        ...pend.slice(0, 30).map((x, idx) => `${idx + 1}. ${x.delegate_name} · ${x.invoice_no} · ${inr(x.total_amount)}`),
+      ];
+      try {
+        await navigator.clipboard.writeText(lines.join("\n"));
+        toast(`Copied ${pend.length} Pending bill(s) summary!`, "success");
+      } catch {
+        toast("Could not copy automatically.", "error");
+      }
+    });
+
     document.getElementById("inv-edit-close")?.addEventListener("click", () => {
       const m = document.getElementById("inv-edit-modal");
       if (m) m.hidden = true;

@@ -64,7 +64,7 @@
     {% if zone_filter or food_filter or slab_filter %}
       <a class="btn small ghost" href="{{ url_for('main.registrations', q=q, group=group_by) }}">Clear</a>
     {% endif %}
-    <a class="btn small" data-export-filtered-csv href="{{ url_for('main.reports_csv', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}">Export CSV</a>
+    <a class="btn small primary" data-export-filtered-csv href="{{ url_for('main.export_registrations_pdf', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}" download="UDAAN-Registrations-Report.pdf">Download PDF Report</a>
     <a class="btn small" href="{{ url_for('main.catering_sheet') }}">Catering Sheet</a>
     <button type="button" class="btn small ghost" data-copy-text="{{ catering_copy_text }}" data-copy-toast="Copied WhatsApp catering count report!">Copy Catering</button>
   </div>

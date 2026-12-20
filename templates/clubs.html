@@ -5,7 +5,7 @@
 {% block header_actions %}
   <div class="actions-row">
     <a class="hero-cta-ghost" href="{{ url_for('main.registrations') }}">All Registrations</a>
-    <a class="hero-cta-white" href="{{ url_for('main.reports_csv') }}">Export CSV</a>
+    <a class="hero-cta-white" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">Download PDF Report</a>
   </div>
 {% endblock %}
 {% block content %}

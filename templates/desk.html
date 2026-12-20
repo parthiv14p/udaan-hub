@@ -27,6 +27,10 @@
     </div>
     <div class="actions-row">
       <span class="pill paid tnum">{{ badges.checked_in }} Checked in</span>
+      <span class="pill neutral tnum">{{ kit_count|default(0) }} Kits Given</span>
+      {% if pending_gate_count %}
+        <span class="pill pending tnum">{{ pending_gate_count }} Unpaid at Gate</span>
+      {% endif %}
       <span class="pill neutral tnum">{{ badges.total }} Total</span>
     </div>
   </div>
@@ -35,28 +39,47 @@
     <button type="button" class="chip" data-value="" aria-pressed="true">All ({{ rows|length }})</button>
     <button type="button" class="chip" data-value="Waiting" aria-pressed="false">Not checked in</button>
     <button type="button" class="chip" data-value="Checked" aria-pressed="false">Checked in</button>
+    <button type="button" class="chip" data-value="NoKit" aria-pressed="false">Need Welcome Kit</button>
+    <button type="button" class="chip" data-value="PendingPay" aria-pressed="false">Pending Payment</button>
   </div>
 </div>
 
 <div style="display:grid;gap:10px">
   {% for r in rows %}
-    <article class="card" style="padding:14px 16px" data-filter-item data-status="{{ 'Checked' if r.checked_in else 'Waiting' }}" data-search="{{ r.name }} {{ r.phone }} {{ r.email }} {{ r.home_club or '' }} {{ r.slab_name }} UDAAN-{{ '%04d'|format(r.id) }} {{ r.qr_token }}">
+    <article class="card" style="padding:14px 16px" data-filter-item data-status="{{ 'Checked' if r.checked_in else 'Waiting' }}" data-kit="{{ 1 if r.kit_issued else 0 }}" data-payment="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.phone }} {{ r.email }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone|zone_label }} UDAAN-{{ '%04d'|format(r.id) }} {{ r.qr_token }}">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div style="min-width:0">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <strong style="font-size:15.5px">{{ r.name }}</strong>
             <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
             <span class="pill {{ 'paid' if r.checked_in else 'neutral' }}">{{ 'Checked in' if r.checked_in else 'Waiting' }}</span>
+            <span class="pill {{ 'paid' if r.kit_issued else 'pending' }}">{{ 'Kit Given' if r.kit_issued else 'Need Kit' }}</span>
           </div>
           <div class="sub-text" style="margin-top:4px">
-            <span class="mono">UDAAN-{{ '%04d'|format(r.id) }}</span> · {{ r.slab_name }} · {{ r.phone }}
+            <span class="mono">UDAAN-{{ '%04d'|format(r.id) }}</span> · {{ r.slab_name }} · {{ r.zone|zone_label }} · {{ r.phone }}
             {% if r.room %} · Room: <strong>{{ r.room }}</strong>{% endif %}
+            {% if r.transport %} · Coach: <strong>{{ r.transport }}</strong>{% endif %}
             {% if r.food %} · {{ r.food }}{% endif %}
           </div>
+          {% if r.payment_status == 'Pending' %}
+            <div class="sub-text" style="margin-top:4px;color:var(--warning);font-weight:700">
+              Gate Alert: Payment Pending (₹{{ "{:,}".format(r.amount or 0) }}) — verify or approve on Spot before issuing key/kit.
+            </div>
+          {% endif %}
         </div>
 
         <div class="actions-row">
           <a class="btn small" href="{{ url_for('main.checkin_landing', token=r.qr_token) }}">Details</a>
+          <form method="post" action="{{ url_for('main.toggle_kit_issued', rid=r.id) }}" data-ajax>
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small {{ 'ghost' if r.kit_issued else '' }}">{{ '✓ Kit Given' if r.kit_issued else 'Give Welcome Kit' }}</button>
+          </form>
+          {% if r.payment_status == 'Pending' %}
+            <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='approve') }}" data-ajax>
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small success">Mark Paid</button>
+            </form>
+          {% endif %}
           {% if r.checked_in %}
             <form method="post" action="{{ url_for('main.checkout', token=r.qr_token) }}" data-ajax>
               <input type="hidden" name="_csrf" value="{{ csrf }}">
