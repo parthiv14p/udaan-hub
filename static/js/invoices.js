@@ -6,6 +6,7 @@
   let tessPromise = null;
   let currentInv = null;
   let resizeObs = null;
+  let previewZoom100 = false;
 
   function esc(val) {
     return String(val ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -207,101 +208,104 @@
       `Complete payment to ${cfg.upiVpa} (${cfg.upiPayee}).`,
       `Share screenshot + Invoice No. ${inv.invoice_no} on WhatsApp to confirm.`,
     ];
+    const minFs = name.length <= 22 ? 28 : name.length <= 34 ? 23 : 19;
     return `
       <div class="inv-paper inv-min">
         <div class="inv-min-accent"></div>
         <div class="inv-pass-wm inv-min-wm" aria-hidden="true"><span>Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</span></div>
 
-        <header class="inv-min-head">
-          <div class="inv-min-brand">
-            <img data-keep="logo" src="${assets.logo.data}" alt="UDAAN: HIGH FIVE logo">
+        <div class="inv-min-inner">
+          <header class="inv-min-head">
+            <div class="inv-min-brand">
+              <img data-keep="logo" src="${assets.logo.data}" alt="UDAAN: HIGH FIVE logo">
+              <div>
+                <strong>UDAAN : HIGH FIVE</strong>
+                <span>${esc(cfg.organizer)} · ${esc(cfg.dates)}</span>
+                <small>${esc(cfg.venue)}</small>
+              </div>
+            </div>
+            <div class="inv-min-meta">
+              <span class="inv-min-tag">PAYMENT INVOICE</span>
+              <div class="inv-min-no">${esc(inv.invoice_no)}</div>
+              <div class="inv-min-date">Issued: ${dateTxt}</div>
+            </div>
+          </header>
+
+          <section class="inv-min-billed">
+            <div style="min-width:0">
+              <small class="inv-min-k">Billed To</small>
+              <h2 class="inv-min-name" style="font-size:${minFs}px">${esc(name)}</h2>
+              <p class="inv-min-sub">${contactLine}</p>
+            </div>
+            <div class="inv-min-badge-col">
+              <span class="inv-min-status">PAYMENT PENDING</span>
+              <small>Ref: ${esc(regRef)}</small>
+            </div>
+          </section>
+
+          <section class="inv-min-table-wrap">
+            <table class="inv-min-table">
+              <thead>
+                <tr>
+                  <th>Description &amp; Pass Allocation</th>
+                  <th>Zone · Meal</th>
+                  <th style="text-align:center">Qty</th>
+                  <th style="text-align:right">Rate</th>
+                  <th style="text-align:right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <strong>${esc(inv.slab_label || cfg.singleLabel)}</strong>
+                    <span>${isCouple ? "Couple Pass (2 Guests per entry)" : "Single Delegate Pass"}</span>
+                  </td>
+                  <td>${esc(inv.zone || "Zone 3")} · ${esc(inv.food || "Regular")}${inv.partner_food ? ` + ${esc(inv.partner_food)}` : ""}</td>
+                  <td style="text-align:center"><b>${qty}</b></td>
+                  <td style="text-align:right">${unitHtml}</td>
+                  <td style="text-align:right"><b>${amtHtml}</b></td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div class="inv-min-total-bar">
+              <div>
+                <small class="inv-min-k">Payable Before Confirmation</small>
+                <span>Valid strictly for the delegate listed above</span>
+              </div>
+              <div class="inv-min-tot">${amtHtml}</div>
+            </div>
+          </section>
+
+          <section class="inv-min-paybox">
+            <div class="inv-min-qr">
+              <img data-keep="qr" src="${assets.qr.data}" alt="UPI payment QR code">
+              <small>Scan &amp; Pay Exact ${amtHtml}</small>
+            </div>
+            <div class="inv-min-payinfo" style="min-width:0">
+              <div class="inv-min-k" style="margin-bottom:8px">UPI Payment Instructions</div>
+              <div class="inv-min-upi-rows">
+                <div><span>UPI ID</span><b class="mono">${esc(cfg.upiVpa)}</b></div>
+                <div><span>Payee Name</span><b>${esc(cfg.upiPayee)}</b></div>
+                <div><span>Exact Amount</span><b style="color:#4f46e5">${amtHtml}</b></div>
+              </div>
+              <ol class="inv-min-steps">
+                ${minSteps.map((s, idx) => `<li><span>${idx + 1}</span>${esc(s)}</li>`).join("")}
+              </ol>
+              <div class="inv-min-note">
+                Registration seats confirm in <strong>UDAAN HUB</strong> once payment is verified by the organising team.
+              </div>
+            </div>
+          </section>
+
+          <footer class="inv-min-foot">
             <div>
-              <strong>UDAAN : HIGH FIVE</strong>
-              <span>${esc(cfg.organizer)} · ${esc(cfg.dates)}</span>
-              <small>${esc(cfg.venue)}</small>
+              <span>${esc(cfg.organizer)} · Payment Invoice (Not a Paid Receipt)</span>
+              <div class="inv-min-wm-bar">Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</div>
             </div>
-          </div>
-          <div class="inv-min-meta">
-            <span class="inv-min-tag">PAYMENT INVOICE</span>
-            <div class="inv-min-no">${esc(inv.invoice_no)}</div>
-            <div class="inv-min-date">Issued: ${dateTxt}</div>
-          </div>
-        </header>
-
-        <section class="inv-min-billed">
-          <div>
-            <small class="inv-min-k">Billed To</small>
-            <h2 class="inv-min-name">${esc(name)}</h2>
-            <p class="inv-min-sub">${contactLine}</p>
-          </div>
-          <div class="inv-min-badge-col">
-            <span class="inv-min-status">PAYMENT PENDING</span>
-            <small>Ref: ${esc(regRef)}</small>
-          </div>
-        </section>
-
-        <section class="inv-min-table-wrap">
-          <table class="inv-min-table">
-            <thead>
-              <tr>
-                <th>Description &amp; Pass Allocation</th>
-                <th>Zone · Meal</th>
-                <th style="text-align:center">Qty</th>
-                <th style="text-align:right">Rate</th>
-                <th style="text-align:right">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>
-                  <strong>${esc(inv.slab_label || cfg.singleLabel)}</strong>
-                  <span>${isCouple ? "Couple Pass (2 Guests per entry)" : "Single Delegate Pass"}</span>
-                </td>
-                <td>${esc(inv.zone || "Zone 3")} · ${esc(inv.food || "Regular")}${inv.partner_food ? ` + ${esc(inv.partner_food)}` : ""}</td>
-                <td style="text-align:center"><b>${qty}</b></td>
-                <td style="text-align:right">${unitHtml}</td>
-                <td style="text-align:right"><b>${amtHtml}</b></td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div class="inv-min-total-bar">
-            <div>
-              <small class="inv-min-k">Payable Before Confirmation</small>
-              <span>Valid strictly for the delegate listed above</span>
-            </div>
-            <div class="inv-min-tot">${amtHtml}</div>
-          </div>
-        </section>
-
-        <section class="inv-min-paybox">
-          <div class="inv-min-qr">
-            <img data-keep="qr" src="${assets.qr.data}" alt="UPI payment QR code">
-            <small>Scan &amp; Pay Exact ${amtHtml}</small>
-          </div>
-          <div class="inv-min-payinfo">
-            <div class="inv-min-k" style="margin-bottom:8px">UPI Payment Instructions</div>
-            <div class="inv-min-upi-rows">
-              <div><span>UPI ID</span><b class="mono">${esc(cfg.upiVpa)}</b></div>
-              <div><span>Payee Name</span><b>${esc(cfg.upiPayee)}</b></div>
-              <div><span>Exact Amount</span><b style="color:#4f46e5">${amtHtml}</b></div>
-            </div>
-            <ol class="inv-min-steps">
-              ${minSteps.map((s, idx) => `<li><span>${idx + 1}</span>${esc(s)}</li>`).join("")}
-            </ol>
-            <div class="inv-min-note">
-              Registration seats confirm in <strong>UDAAN HUB</strong> once payment is verified by the organising team.
-            </div>
-          </div>
-        </section>
-
-        <footer class="inv-min-foot">
-          <div>
-            <span>${esc(cfg.organizer)} · Payment Invoice (Not a Paid Receipt)</span>
-            <div class="inv-min-wm-bar">Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</div>
-          </div>
-          <span class="mono">${esc(inv.invoice_no)}</span>
-        </footer>
+            <span class="mono">${esc(inv.invoice_no)}</span>
+          </footer>
+        </div>
       </div>
     `;
   }
@@ -445,16 +449,48 @@
     `;
   }
 
+  function checkPaperTight(stageEl) {
+    const paper = stageEl?.firstElementChild;
+    if (!paper) return;
+    paper.classList.remove("tight");
+    if (paper.scrollHeight > paper.clientHeight + 2) {
+      paper.classList.add("tight");
+    }
+  }
+
+  function syncZoomButtonState() {
+    const btn = document.getElementById("inv-act-zoom");
+    if (!btn) return;
+    btn.textContent = previewZoom100 ? "Fit Sheet" : "100% Zoom";
+    btn.classList.toggle("primary", previewZoom100);
+  }
+
   function fitPreviewStage() {
     const pvb = document.getElementById("inv-pvb");
     const stage = document.getElementById("inv-stage");
     if (!pvb || !stage) return;
+    const isPaid = String(currentInv?.invoice_status || "") === "Paid";
+    pvb.classList.toggle("is-paid-bg", isPaid);
+    pvb.classList.toggle("is-min-bg", !isPaid);
+
     const rectW = pvb.getBoundingClientRect().width;
     const parentW = pvb.parentElement ? pvb.parentElement.clientWidth - 4 : 0;
     const w = Math.max(240, rectW || pvb.clientWidth || parentW || Math.min(794, window.innerWidth - 36));
-    const s = Math.min(1, w / 794);
-    stage.style.transform = `scale(${s})`;
-    pvb.style.height = `${Math.max(320, Math.round(1123 * s))}px`;
+    if (previewZoom100 && w < 780) {
+      pvb.classList.add("is-zoomed");
+      stage.style.transform = "scale(1)";
+      stage.style.marginBottom = "0px";
+      pvb.style.height = "";
+    } else {
+      pvb.classList.remove("is-zoomed");
+      const s = Math.min(1, w / 794);
+      stage.style.transform = `scale(${s})`;
+      stage.style.marginBottom = `-${Math.max(0, Math.round(1123 * (1 - s)))}px`;
+      pvb.style.height = `${Math.max(300, Math.round(1123 * s))}px`;
+    }
+    const zoomBtn = document.getElementById("inv-act-zoom");
+    if (zoomBtn) zoomBtn.hidden = w >= 780;
+    syncZoomButtonState();
   }
 
   async function renderPreview(inv, scrollToIt = true) {
@@ -478,16 +514,28 @@
     const isPaid = String(inv.invoice_status || "Pending") === "Paid";
     document.getElementById("inv-preview-title").textContent = `${isPaid ? "VIP Receipt" : "Minimal Bill"} · ${inv.invoice_no}`;
     document.getElementById("inv-preview-sub").textContent = `${inv.delegate_name} · ${inv.invoice_status} · ${inr(inv.total_amount)} (${inv.zone || "Zone 3"} · ${inv.food || "Regular"})`;
+    const pill = document.getElementById("inv-preview-pill");
+    if (pill) {
+      pill.textContent = isPaid ? "Paid VIP" : "Pending Bill";
+      pill.className = `pill ${isPaid ? "paid" : "pending"}`;
+    }
     stage.innerHTML = buildBoardingPassHtml(inv, cfg, assets);
     if (emptyEl) emptyEl.hidden = true;
     card.hidden = false;
+    checkPaperTight(stage);
     fitPreviewStage();
-    requestAnimationFrame(fitPreviewStage);
-    setTimeout(fitPreviewStage, 90);
+    requestAnimationFrame(() => {
+      checkPaperTight(stage);
+      fitPreviewStage();
+    });
+    setTimeout(() => {
+      checkPaperTight(stage);
+      fitPreviewStage();
+    }, 100);
     stage.querySelectorAll("img").forEach((im) => {
       im.decode?.().then(() => {
-        const paper = stage.firstElementChild;
-        if (paper && paper.scrollHeight > paper.clientHeight + 1) paper.classList.add("tight");
+        checkPaperTight(stage);
+        fitPreviewStage();
       }).catch(() => {});
     });
     if (scrollToIt) card.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -658,6 +706,7 @@
       targetEmail = entered.trim();
     }
 
+    const origHtml = triggerBtn ? triggerBtn.innerHTML : "";
     if (triggerBtn) {
       triggerBtn.disabled = true;
       triggerBtn.textContent = "Mailing…";
@@ -701,7 +750,7 @@
     } finally {
       if (triggerBtn) {
         triggerBtn.disabled = false;
-        triggerBtn.textContent = inv.id === currentInv?.id ? "Mail Invoice" : "Mail";
+        triggerBtn.innerHTML = origHtml || (inv.id === currentInv?.id ? "Mail Invoice" : "Mail");
       }
     }
   }
@@ -786,8 +835,8 @@
       const mailInfo = item.emailed_to ? `<span class="pill paid">Mailed</span>` : "";
       const utrInfo = item.utr_ref ? `<span class="pill neutral mono">${esc(item.utr_ref)}</span>` : "";
       const fileLink = item.invoice_file ? `<a class="btn small" target="_blank" rel="noopener" href="/uploads/${encodeURIComponent(item.invoice_file)}">File ↗</a>` : "";
-      const actions = `
-        <div class="actions-row">
+      const desktopActions = `
+        <div class="actions-row inv-table-actions">
           ${isPaid
             ? `<button type="button" class="btn small ghost" data-inv-act="toggle">Set Pending</button>`
             : `<button type="button" class="btn small success inv-btn-icon" data-inv-act="approve">${ICONS.check} Approve Paid</button>`}
@@ -798,6 +847,27 @@
           <button type="button" class="btn small ${isPaid ? "success" : ""} inv-btn-icon" data-inv-act="mail">${ICONS.mail} ${item.emailed_to ? "Resend" : "Mail"}</button>
           ${fileLink}
           <button type="button" class="btn small danger inv-btn-icon" data-inv-act="del" title="Delete invoice">${ICONS.trash} Delete</button>
+        </div>`;
+
+      const mobileActions = `
+        <div class="inv-card-actions">
+          <div class="inv-card-act-primary">
+            ${isPaid
+              ? `<button type="button" class="btn small primary inv-btn-icon" data-inv-act="open">${ICONS.eye} Preview Receipt</button>
+                 <button type="button" class="btn small inv-btn-icon" data-inv-act="dl">${ICONS.pdf} PDF</button>`
+              : `<button type="button" class="btn small success inv-btn-icon" data-inv-act="approve">${ICONS.check} Approve Paid</button>
+                 <button type="button" class="btn small primary inv-btn-icon" data-inv-act="open">${ICONS.eye} Preview</button>`}
+          </div>
+          <div class="inv-card-act-grid">
+            ${isPaid
+              ? `<button type="button" class="btn small ghost" data-inv-act="toggle">Reopen</button>`
+              : `<button type="button" class="btn small" data-inv-act="dl">${ICONS.pdf} PDF</button>`}
+            <button type="button" class="btn small" data-inv-act="edit">Edit</button>
+            <button type="button" class="btn small" data-inv-act="wa">WhatsApp</button>
+            <button type="button" class="btn small ${isPaid ? "success" : ""}" data-inv-act="mail">${ICONS.mail} ${item.emailed_to ? "Resend" : "Mail"}</button>
+            ${fileLink}
+            <button type="button" class="btn small danger" data-inv-act="del" title="Delete invoice">${ICONS.trash} Delete</button>
+          </div>
         </div>`;
 
       return {
@@ -827,7 +897,7 @@
                 ${utrInfo}
               </div>
             </td>
-            <td>${actions}</td>
+            <td>${desktopActions}</td>
           </tr>`,
         mobileCard: `
           <article class="inv-hist-row ${isPaid ? "is-paid" : ""}" data-inv-id="${item.id}">
@@ -842,8 +912,8 @@
                 <span class="pill ${isPaid ? "paid" : "pending"}">${esc(item.invoice_status)}</span>
               </div>
             </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">${regLink}${mailInfo}${utrInfo}</div>
-            ${actions}
+            ${(regLink || mailInfo || utrInfo) ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${regLink}${mailInfo}${utrInfo}</div>` : ""}
+            ${mobileActions}
           </article>`,
       };
     });
@@ -974,9 +1044,13 @@
       if (entriesWrap) entriesWrap.hidden = selSlab === "single";
       const pFoodWrap = document.getElementById("inv-partner-food-wrap");
       if (pFoodWrap) pFoodWrap.hidden = selSlab !== "couple";
+      const foodRow = document.getElementById("inv-food-row");
+      if (foodRow) foodRow.classList.toggle("is-couple", selSlab === "couple");
 
       const curZone = document.getElementById("inv-zone")?.value || "Zone 3";
       const curFood = document.getElementById("inv-food")?.value || "Regular";
+      const heroChip = document.getElementById("inv-hero-chip");
+      if (heroChip) heroChip.textContent = `${selStatus === "Paid" ? "Paid VIP" : "Pending"} · ${curZone} · ${curFood}`;
 
       let label = cfg.singleLabel;
       let unit = cfg.singlePrice;
@@ -1361,6 +1435,7 @@
     document.getElementById("inv-act-dl")?.addEventListener("click", async (e) => {
       if (!currentInv) return;
       const btn = e.currentTarget;
+      const origHtml = btn.innerHTML;
       btn.disabled = true;
       btn.textContent = "Building PDF…";
       try {
@@ -1370,7 +1445,7 @@
         toast(err?.message || "Could not generate PDF.", "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Download PDF";
+        btn.innerHTML = origHtml;
       }
     });
 
@@ -1390,7 +1465,8 @@
         window.print();
         return;
       }
-      win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(currentInv.invoice_no)}</title><link rel="stylesheet" href="/static/css/app.css?v=30"><style>@page{size:A4;margin:0}body{margin:0;background:#fff;display:flex;justify-content:center}.inv-paper{box-shadow:none!important}</style></head><body>${stageHtml}<script>setTimeout(()=>{window.print();},450);<\/script></body></html>`);
+      const cssHref = document.querySelector('link[href*="/static/css/app.css"]')?.getAttribute("href") || "/static/css/app.css?v=31";
+      win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(currentInv.invoice_no)}</title><link rel="stylesheet" href="${esc(cssHref)}"><style>@page{size:A4;margin:0}body{margin:0;background:#fff;display:flex;justify-content:center}.inv-paper{box-shadow:none!important}</style></head><body>${stageHtml}<script>setTimeout(()=>{window.print();},450);<\/script></body></html>`);
       win.document.close();
     });
 
@@ -1509,6 +1585,16 @@
       } finally {
         if (saveBtn) saveBtn.disabled = false;
       }
+    });
+
+    document.getElementById("inv-act-zoom")?.addEventListener("click", () => {
+      previewZoom100 = !previewZoom100;
+      fitPreviewStage();
+    });
+
+    document.getElementById("inv-empty-preview-latest")?.addEventListener("click", () => {
+      const latest = getHistory()[0];
+      if (latest) renderPreview(latest, true).catch(() => {});
     });
 
     document.getElementById("inv-act-close")?.addEventListener("click", () => {
@@ -1649,7 +1735,7 @@
 
     const histListAll = getHistory();
     const savedId = sessionStorage.getItem("udaan-selected-invoice");
-    if (savedId !== "__closed__" && histListAll.length) {
+    if (histListAll.length && (window.innerWidth > 900 || (savedId && savedId !== "__closed__"))) {
       const match = (savedId && histListAll.find((x) => String(x.id) === savedId || x.invoice_no === savedId)) || histListAll[0];
       if (match) renderPreview(match, false).catch(() => {});
     }

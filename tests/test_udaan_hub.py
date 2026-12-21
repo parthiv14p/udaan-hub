@@ -2682,23 +2682,32 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="cmdk-modal"', home_html)
         self.assertIn('id="cmdk-open-btn"', home_html)
         self.assertIn('id="scroll-top-btn"', home_html)
-        self.assertIn("app.css?v=30", home_html)
+        self.assertIn('id="topbar-logout-btn"', home_html)
+        self.assertIn("app.css?v=31", home_html)
         self.assertIn("app.js?v=27", home_html)
-        self.assertIn("invoices.js?v=7", home_html)
+        self.assertIn("invoices.js?v=8", home_html)
 
-        css_res = self.client.get("/static/css/app.css?v=30")
+        css_res = self.client.get("/static/css/app.css?v=31")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn("@view-transition", css_txt)
         self.assertIn(".inv-paper.inv-min", css_txt)
+        self.assertIn(".inv-min-inner", css_txt)
+        self.assertIn(".topbar-logout-btn", css_txt)
         self.assertIn("touch-action: manipulation", css_txt)
 
-        inv_js_res = self.client.get("/static/js/invoices.js?v=7")
+        inv_page = self.client.get("/invoices").get_data(as_text=True)
+        self.assertIn("inv-structured-form", inv_page)
+        self.assertIn('id="inv-act-zoom"', inv_page)
+        self.assertIn('id="inv-hero-chip"', inv_page)
+
+        inv_js_res = self.client.get("/static/js/invoices.js?v=8")
         inv_js = inv_js_res.get_data(as_text=True)
         inv_js_res.close()
         self.assertIn("buildPendingMinimalInvoiceHtml", inv_js)
         self.assertIn("FALLBACK_SVG_LOGO", inv_js)
         self.assertIn("inv-act-print", inv_js)
+        self.assertIn("checkPaperTight", inv_js)
 
         # 2. Dual invoice email HTML templates: Minimal Pending Bill vs Royal VIP Paid Receipt
         pend_res = self.client.post(

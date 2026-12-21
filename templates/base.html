@@ -23,7 +23,7 @@
       document.documentElement.setAttribute("data-theme", "dark");
     }
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=30">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=31">
 </head>
 <body data-authenticated="{{ '1' if session.get('user_id') else '0' }}" data-role="{{ current_role if session.get('user_id') else 'guest' }}">
   <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
@@ -89,7 +89,7 @@
             <span class="profile-nav-name">{{ current_role|title }}</span>
           </a>
 
-          <a class="topbar-icon-btn" href="{{ url_for('main.logout') }}" title="Sign out" aria-label="Sign out">
+          <a id="topbar-logout-btn" class="topbar-icon-btn topbar-logout-btn" href="{{ url_for('main.logout') }}" title="Sign out" aria-label="Sign out">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
           </a>
         </div>
@@ -283,7 +283,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
       Expenses
     </a>
-    <button type="button" id="open-more-sheet" class="tab-item {{ 'active' if ep in ('main.slabs', 'main.google_sync', 'main.account', 'main.sponsorships', 'main.activity', 'main.reconcile_payments', 'main.profile', 'main.member_profile') else '' }}">
+    <button type="button" id="open-more-sheet" class="tab-item {{ 'active' if ep in ('main.invoices_desk', 'main.slabs', 'main.google_sync', 'main.account', 'main.sponsorships', 'main.activity', 'main.reconcile_payments', 'main.hotel_rooms', 'main.travel_manifest', 'main.financial_report', 'main.clubs_leaderboard', 'main.desk', 'main.catering_sheet', 'main.profile', 'main.member_profile') else '' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
       More
     </button>
@@ -520,7 +520,7 @@
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   <script src="{{ url_for('static', filename='js/app.js') }}?v=27" defer></script>
   {% if session.get('user_id') and current_role == 'admin' %}
-    <script src="{{ url_for('static', filename='js/invoices.js') }}?v=7" defer></script>
+    <script src="{{ url_for('static', filename='js/invoices.js') }}?v=8" defer></script>
   {% endif %}
 </body>
 </html>
