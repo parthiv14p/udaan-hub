@@ -93,6 +93,18 @@
       </form>
       <button type="button" class="btn" data-gs-inspect="all">Verify All Forms &amp; Check Data</button>
     </div>
+    {% if deleted_block_count %}
+      <div class="flash warning" style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div>
+          <strong>{{ deleted_block_count }} deleted registration key(s) blocked from re-syncing.</strong>
+          <span class="sub-text" style="display:block;margin:2px 0 0">Deleted an entry so they could refill the Google Form? Clear the blocklist to re-import them.</span>
+        </div>
+        <form method="post" action="{{ url_for('main.google_sync_reset_deleted') }}" data-ajax>
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <button class="btn small primary">Allow Deleted &amp; Re-Sync</button>
+        </form>
+      </div>
+    {% endif %}
   </div>
 
   <div class="card">

@@ -1731,17 +1731,28 @@
                 <td><strong>${escTxt(p.name || "—")}</strong>${p.partner_name ? ` &amp; ${escTxt(p.partner_name)}` : ""}<span class="sub-text mono">${escTxt(p.phone || "No phone")}</span></td>
                 <td>${escTxt(p.zone || "Unassigned")} · ${escTxt(p.food || "Unspecified")}${p.partner_food ? ` + ${escTxt(p.partner_food)}` : ""}</td>
                 <td class="tnum">${p.amount != null ? `₹${Number(p.amount).toLocaleString("en-IN")}` : "TBD"} (${escTxt(p.guest_count)}G)</td>
-                <td><span class="pill ${p.synced ? "paid" : "pending"}">${escTxt(p.state)}</span></td>
+                <td><span class="pill ${p.synced ? "paid" : (p.deleted ? "warning" : "pending")}">${escTxt(p.state)}</span></td>
               </tr>`).join("") || '<tr><td colspan="5" class="empty-state">Sheet has headers only — submit a test form row to verify parsing.</td></tr>';
+            const delBanner = item.deleted_count
+              ? `<div class="flash warning" style="margin:8px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                  <span><strong>${item.deleted_count} row(s) blocked</strong> because a matching registration was deleted earlier in UDAAN HUB.</span>
+                  <button type="button" class="btn small primary" data-gs-reset-deleted>Allow Deleted &amp; Re-Sync Now</button>
+                </div>`
+              : "";
+            const hdrList = Array.isArray(item.headers) && item.headers.length
+              ? `<p class="sub-text" style="margin:0 0 8px">Sheet columns: <span class="mono">${escTxt(item.headers.join(" · "))}</span></p>`
+              : "";
             return `
               <div style="margin-bottom:16px">
                 <div class="card-header" style="margin-bottom:8px">
                   <div>
                     <h4 class="card-title">${escTxt(item.slab_name)} · Connection Verified ✓</h4>
-                    <p class="card-subtitle">${item.total_rows} Sheet row(s) · ${item.synced_count} already in Hub · ${item.pending_sync_count} ready to import${item.incomplete_count ? ` · ${item.incomplete_count} incomplete` : ""}</p>
+                    <p class="card-subtitle">${item.total_rows} Sheet row(s) · ${item.synced_count} in Hub${item.deleted_count ? ` (${item.deleted_count} deleted-skipped)` : ""} · ${item.pending_sync_count} ready to import${item.incomplete_count ? ` · ${item.incomplete_count} incomplete` : ""}</p>
                   </div>
                 </div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${chips}</div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${chips}</div>
+                ${hdrList}
+                ${delBanner}
                 <div class="table-wrap">
                   <table>
                     <thead><tr><th>Row</th><th>Delegate &amp; Partner</th><th>Zone &amp; Food</th><th>Rate</th><th>Hub Status</th></tr></thead>
@@ -1758,6 +1769,26 @@
         .finally(() => {
           gsBtn.disabled = false;
           gsBtn.textContent = origTxt;
+        });
+      return;
+    }
+    const gsResetBtn = e.target.closest("[data-gs-reset-deleted]");
+    if (gsResetBtn) {
+      gsResetBtn.disabled = true;
+      gsResetBtn.textContent = "Re-Syncing…";
+      fetch("/google-sync/reset-deleted", {
+        method: "POST",
+        headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf, Accept: "application/json" },
+      })
+        .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+        .then(({ ok, d }) => {
+          showToast(d.message || d.error || "Finished re-sync.", ok ? "success" : "error");
+          if (ok) setTimeout(() => window.location.reload(), 650);
+        })
+        .catch(() => showToast("Network error clearing deleted blocklist.", "error"))
+        .finally(() => {
+          gsResetBtn.disabled = false;
+          gsResetBtn.textContent = "Allow Deleted & Re-Sync Now";
         });
       return;
     }

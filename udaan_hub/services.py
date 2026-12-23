@@ -200,6 +200,9 @@ _PARTNER_EXCLUDE = (
 )
 
 
+_MOBILE_FALLBACK_RE = re.compile(r"(?<!\d)(?:\+?91[\s-]*)?([6-9]\d{9})(?!\d)")
+
+
 def _parse_google_form_row(
     headers: list[Any],
     values: list[Any],
@@ -215,9 +218,18 @@ def _parse_google_form_row(
         "partner 1 name",
         "person 1 name",
         "member 1 name",
+        "guest 1 name",
+        "lead name",
         "full name",
         "participant name",
         "your name",
+        "partner 1",
+        "delegate 1",
+        "participant 1",
+        "member 1",
+        "person 1",
+        "guest 1",
+        "first person",
         "name",
         exclude=_PRIMARY_EXCLUDE,
     ) or pick_cell(headers, values, "full name", "participant name", "name")
@@ -228,11 +240,32 @@ def _parse_google_form_row(
         "whatsapp number",
         "whatsapp",
         "phone number",
+        "contact number",
+        "mobile no.",
+        "mobile no",
+        "contact no.",
+        "contact no",
+        "phone no.",
+        "phone no",
+        "mob no",
+        "mobile",
+        "phone",
+        "contact",
+        "cell",
+        "telephone",
+        exclude=_PRIMARY_EXCLUDE,
+    ) or pick_cell(
+        headers,
+        values,
+        "mobile number",
+        "whatsapp number",
+        "phone number",
+        "mobile no",
+        "phone no",
+        "mobile",
         "phone",
         "contact number",
-        "contact",
-        exclude=_PRIMARY_EXCLUDE,
-    ) or pick_cell(headers, values, "mobile number", "phone number", "phone", "contact number")
+    )
     email = pick_cell(headers, values, "email address", "email", "e-mail")
     home_club = pick_cell(headers, values, "home club", "rotaract club", "club name", "club")
     zone = pick_cell(headers, values, "zone", "rotaract zone", "club zone")
@@ -248,20 +281,36 @@ def _parse_google_form_row(
         exclude=_PRIMARY_EXCLUDE,
     ) or pick_cell(headers, values, "food preference", "food")
     payment_method = pick_cell(headers, values, "payment method", "mode of payment", "payment mode")
-    payment_url = pick_cell(headers, values, "payment screenshot", "payment proof", "screenshot", "receipt")
+    payment_url = pick_cell(headers, values, "payment screenshot", "payment proof", "screenshot", "receipt", "upload payment")
     id_url = pick_cell(headers, values, "id proof", "identity proof")
     utr_ref = pick_cell(
         headers,
         values,
         "utr",
         "utr number",
+        "utr no",
         "transaction id",
         "txn id",
         "upi reference",
+        "upi ref",
         "payment reference",
         "reference number",
+        "ref no",
     )
-    raw_ts = pick_cell(headers, values, "timestamp", "submitted at")
+    raw_ts = pick_cell(headers, values, "timestamp", "submitted at", "submission time", "submitted time")
+    if not phone:
+        # Fallback: locate a valid 10-digit Indian mobile number across non-URL, non-UTR cells.
+        for i, raw_val in enumerate(values or []):
+            val = str(raw_val or "").strip()
+            if not val or "http" in val.lower() or "@" in val or val == utr_ref or val == raw_ts:
+                continue
+            hdr = str(headers[i] if i < len(headers or []) else "").lower()
+            if any(x in hdr for x in ("utr", "transaction", "txn", "reference", "amount", "fee", "price", "time", "date")):
+                continue
+            m = _MOBILE_FALLBACK_RE.search(val)
+            if m:
+                phone = m.group(1)
+                break
     partner_name = _pick_cell_ex(
         headers,
         values,
@@ -322,7 +371,48 @@ def _parse_google_form_row(
     }
 
 
-def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, token: str) -> tuple[int, int]:
+def _resolve_slab_row(con: Any, source_key: str, slab_name: str) -> Any:
+    slab = con.execute("SELECT * FROM slabs WHERE name = ?", (slab_name,)).fetchone()
+    if slab:
+        return slab
+    if source_key == "couple" or "couple" in str(slab_name or "").lower():
+        slab = con.execute("SELECT * FROM slabs WHERE lower(name) LIKE '%couple%' ORDER BY id LIMIT 1").fetchone()
+        if not slab:
+            con.execute("INSERT INTO slabs (name, price, is_open) VALUES (?, ?, 1)", ("Couple", None))
+            slab = con.execute("SELECT * FROM slabs WHERE name = 'Couple'").fetchone()
+    return slab
+
+
+def _row_tombstone_blocked(
+    con: Any,
+    source_key: str,
+    mark: str,
+    legacy_mark: str,
+    has_raw_ts: bool,
+) -> bool:
+    scoped_mark = f"{source_key}:{mark}"
+    scoped_legacy = f"{source_key}:{legacy_mark}"
+    if has_raw_ts:
+        # Timestamped submissions only respect exact submission tombstones (not generic row:N).
+        row = con.execute(
+            "SELECT 1 FROM deleted_sources WHERE key = ? OR key = ? LIMIT 1",
+            (mark, scoped_mark),
+        ).fetchone()
+    else:
+        row = con.execute(
+            "SELECT 1 FROM deleted_sources WHERE key = ? OR key = ? OR key = ? OR key = ? LIMIT 1",
+            (mark, scoped_mark, legacy_mark, scoped_legacy),
+        ).fetchone()
+    return bool(row)
+
+
+def sync_one_google_sheet(
+    source_key: str,
+    slab_name: str,
+    script_url: str,
+    token: str,
+    stats_out: dict[str, int] | None = None,
+) -> tuple[int, int]:
     response = requests.get(script_url, params={"token": token}, timeout=35)
     response.raise_for_status()
     payload = response.json()
@@ -333,9 +423,11 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
     rows = payload.get("rows", [])
     imported = 0
     skipped = 0
+    deleted_skipped = 0
+    incomplete_skipped = 0
 
     with db_conn() as con:
-        slab = con.execute("SELECT * FROM slabs WHERE name = ?", (slab_name,)).fetchone()
+        slab = _resolve_slab_row(con, source_key, slab_name)
         if not slab:
             return 0, len(rows)
 
@@ -354,6 +446,7 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
 
             if not name or not phone:
                 skipped += 1
+                incomplete_skipped += 1
                 continue
 
             mark = f"{raw_ts}|{phone}" if raw_ts else f"row:{row_number}|{phone}"
@@ -371,13 +464,12 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
                 """,
                 (source_key_value, legacy_source_key, "google:%", raw_ts, phone),
             ).fetchone()
-            deleted = con.execute(
-                "SELECT 1 FROM deleted_sources WHERE key = ? OR key = ? LIMIT 1",
-                (mark, legacy_mark),
-            ).fetchone()
+            deleted = _row_tombstone_blocked(con, source_key, mark, legacy_mark, bool(raw_ts))
 
             if exists or deleted:
                 skipped += 1
+                if deleted and not exists:
+                    deleted_skipped += 1
                 continue
 
             con.execute(
@@ -412,6 +504,10 @@ def sync_one_google_sheet(source_key: str, slab_name: str, script_url: str, toke
             )
             imported += 1
 
+    if stats_out is not None:
+        stats_out["deleted_skipped"] = stats_out.get("deleted_skipped", 0) + deleted_skipped
+        stats_out["incomplete_skipped"] = stats_out.get("incomplete_skipped", 0) + incomplete_skipped
+
     return imported, skipped
 
 
@@ -436,7 +532,7 @@ def inspect_google_sheet(source_key: str) -> dict[str, Any]:
     is_couple = "couple" in slab_name.lower()
 
     with db_conn() as con:
-        slab = con.execute("SELECT * FROM slabs WHERE name = ?", (slab_name,)).fetchone()
+        slab = _resolve_slab_row(con, source_key, slab_name)
         existing_rows = con.execute(
             "SELECT id, source_key, created_at, phone, name, payment_status FROM registrations"
         ).fetchall()
@@ -453,6 +549,7 @@ def inspect_google_sheet(source_key: str) -> dict[str, Any]:
     synced_count = 0
     pending_sync_count = 0
     incomplete_count = 0
+    deleted_count = 0
     previews: list[dict[str, Any]] = []
     detected_flags = {
         "name": False,
@@ -469,9 +566,9 @@ def inspect_google_sheet(source_key: str) -> dict[str, Any]:
 
     # Check headers directly as well as parsed rows
     low_headers = " | ".join(h.lower() for h in headers)
-    if any(k in low_headers for k in ("name",)):
+    if any(k in low_headers for k in ("name", "partner 1", "delegate 1", "person 1")):
         detected_flags["name"] = True
-    if any(k in low_headers for k in ("phone", "mobile", "whatsapp", "contact")):
+    if any(k in low_headers for k in ("phone", "mobile", "whatsapp", "contact", "mob")):
         detected_flags["phone"] = True
     if "email" in low_headers or "e-mail" in low_headers:
         detected_flags["email"] = True
@@ -483,7 +580,7 @@ def inspect_google_sheet(source_key: str) -> dict[str, Any]:
         detected_flags["food"] = True
     if any(k in low_headers for k in ("payment screenshot", "payment proof", "screenshot", "receipt")):
         detected_flags["payment_url"] = True
-    if any(k in low_headers for k in ("utr", "transaction id", "txn", "reference")):
+    if any(k in low_headers for k in ("utr", "transaction id", "txn", "reference", "ref no")):
         detected_flags["utr_ref"] = True
     if any(k in low_headers for k in ("partner", "companion", "guest 2", "spouse", "second guest")):
         detected_flags["partner_name"] = True
@@ -505,20 +602,28 @@ def inspect_google_sheet(source_key: str) -> dict[str, Any]:
         src_k = f"google:{source_key}:{mark}"
         leg_k = f"google:{source_key}:{legacy_mark}"
         matched = by_source.get(src_k) or by_source.get(leg_k) or by_ts_phone.get((raw_ts, phone))
-        is_del = mark in deleted_keys or legacy_mark in deleted_keys
+        scoped_mark = f"{source_key}:{mark}"
+        scoped_legacy = f"{source_key}:{legacy_mark}"
+        is_del = (
+            mark in deleted_keys
+            or scoped_mark in deleted_keys
+            or (not raw_ts and (legacy_mark in deleted_keys or scoped_legacy in deleted_keys))
+        )
         if not p["name"] or not phone:
-            state = "Incomplete (Missing Name/Phone)"
+            missing_lbl = "Missing Name & Phone" if (not p["name"] and not phone) else ("Missing Name" if not p["name"] else "Missing Phone")
+            state = f"Incomplete ({missing_lbl})"
             incomplete_count += 1
         elif matched:
             state = f"Synced in Hub (UDAAN-{int(matched['id']):04d} · {matched['payment_status']})"
             synced_count += 1
         elif is_del:
             state = "Deleted in Hub (Skipped)"
+            deleted_count += 1
             synced_count += 1
         else:
             state = "Ready to Sync"
             pending_sync_count += 1
-        parsed_rows.append({"row_number": rn, "state": state, "synced": bool(matched or is_del), **p})
+        parsed_rows.append({"row_number": rn, "state": state, "synced": bool(matched), "deleted": bool(is_del and not matched), **p})
 
     for row in reversed(parsed_rows[-5:]):
         previews.append(row)
@@ -533,6 +638,7 @@ def inspect_google_sheet(source_key: str) -> dict[str, Any]:
         "total_rows": len(rows),
         "synced_count": synced_count,
         "pending_sync_count": pending_sync_count,
+        "deleted_count": deleted_count,
         "incomplete_count": incomplete_count,
         "previews": previews,
         "effective_price": _parse_google_form_row([], [], slab_name, slab_price)["amount"],
@@ -545,6 +651,7 @@ def sync_google_sheets(notify: bool = True) -> tuple[int, int]:
         raise ValueError("Connect at least one slab form under Google Sync settings.")
     total_imported = 0
     total_skipped = 0
+    sync_stats = {"deleted_skipped": 0, "incomplete_skipped": 0}
     errors: list[str] = []
     seen_endpoints: dict[tuple[str, str], str] = {}
 
@@ -558,7 +665,7 @@ def sync_google_sheets(notify: bool = True) -> tuple[int, int]:
             continue
         seen_endpoints[endpoint_sig] = slab_name
         try:
-            imported, skipped = sync_one_google_sheet(source_key, slab_name, script_url, token)
+            imported, skipped = sync_one_google_sheet(source_key, slab_name, script_url, token, stats_out=sync_stats)
             total_imported += imported
             total_skipped += skipped
         except Exception as exc:
@@ -575,7 +682,13 @@ def sync_google_sheets(notify: bool = True) -> tuple[int, int]:
             publish_event("sync", msg, scope="sync")
         raise ValueError(msg)
 
-    msg = f"Synced: {total_imported} new, {total_skipped} unchanged"
+    notes: list[str] = []
+    if sync_stats["deleted_skipped"]:
+        notes.append(f"{sync_stats['deleted_skipped']} skipped as previously deleted")
+    if sync_stats["incomplete_skipped"]:
+        notes.append(f"{sync_stats['incomplete_skipped']} missing Name/Phone")
+    note_suffix = f" ({'; '.join(notes)})" if notes else ""
+    msg = f"Synced: {total_imported} new, {total_skipped} unchanged{note_suffix}"
     set_setting("last_sync_status", "ok")
     set_setting("last_sync_message", msg)
     if notify and total_imported > 0:

@@ -1529,7 +1529,11 @@ def merge_registrations(rid: int):
             parts = source_key.split(":", 2)
             keys = {f"{drop_d['created_at']}|{drop_d['phone']}"}
             if len(parts) == 3 and parts[2]:
-                keys.add(parts[2])
+                if parts[2].startswith("row:"):
+                    keys.add(f"{parts[1]}:{parts[2]}")
+                else:
+                    keys.add(parts[2])
+                    keys.add(f"{parts[1]}:{parts[2]}")
             for k in keys:
                 con.execute("INSERT INTO deleted_sources(key) VALUES(?) ON CONFLICT(key) DO NOTHING", (k,))
 
@@ -1657,7 +1661,11 @@ def _delete_registrations_by_ids(con: Any, rids: list[int]) -> list[tuple[int, s
             parts = source_key.split(":", 2)
             keys = {f"{r['created_at']}|{r['phone']}"}
             if len(parts) == 3 and parts[2]:
-                keys.add(parts[2])
+                if parts[2].startswith("row:"):
+                    keys.add(f"{parts[1]}:{parts[2]}")
+                else:
+                    keys.add(parts[2])
+                    keys.add(f"{parts[1]}:{parts[2]}")
             for k in keys:
                 con.execute("INSERT INTO deleted_sources(key) VALUES(?) ON CONFLICT(key) DO NOTHING", (k,))
     if deleted:
@@ -2994,6 +3002,7 @@ def google_sync():
     inv_cfg = get_invoice_settings()
     with db_conn() as con:
         slab_prices = {r["name"]: r["price"] for r in con.execute("SELECT name, price FROM slabs").fetchall()}
+        deleted_block_count = int(con.execute("SELECT COUNT(*) FROM deleted_sources").fetchone()[0] or 0)
         recent_google = con.execute(
             """
             SELECT r.id, r.name, r.partner_name, r.phone, r.zone, r.food, r.partner_food,
@@ -3028,6 +3037,7 @@ def google_sync():
         legacy_url=legacy["url"],
         legacy_connected=legacy["connected"],
         recent_google=[dict(r) for r in recent_google],
+        deleted_block_count=deleted_block_count,
     )
 
 
@@ -3059,13 +3069,48 @@ def google_sync_inspect():
     return jsonify({"ok": True, "results": results})
 
 
+@bp.post("/google-sync/reset-deleted")
+@login_required
+@role_required("admin")
+def google_sync_reset_deleted():
+    with db_conn() as con:
+        cleared = int(con.execute("SELECT COUNT(*) FROM deleted_sources").fetchone()[0] or 0)
+        con.execute("DELETE FROM deleted_sources")
+
+    imported = 0
+    skipped = 0
+    sync_err = ""
+    if configured_sources():
+        try:
+            imported, skipped = sync_google_sheets(notify=True)
+        except Exception as exc:
+            sync_err = str(exc)
+
+    msg = f"Cleared {cleared} deleted blocklist item(s); synced {imported} new submission(s)."
+    if sync_err:
+        msg = f"Cleared {cleared} deleted blocklist item(s), but sync reported: {sync_err}"
+    record_audit(_actor_name(), "Cleared Google Sync blocklist", f"{cleared} cleared · {imported} synced", msg)
+    if _is_json_request():
+        return jsonify({
+            "ok": not bool(sync_err),
+            "cleared": cleared,
+            "imported": imported,
+            "skipped": skipped,
+            "message": msg,
+            "error": sync_err or None,
+        }), (400 if sync_err else 200)
+    flash(msg, "warning" if sync_err else "success")
+    return redirect(request.referrer or url_for("main.google_sync"))
+
+
 @bp.post("/google-sync/run")
 @login_required
 @role_required("admin")
 def google_sync_run():
     try:
         imported, skipped = sync_google_sheets(notify=True)
-        msg = f"Sync complete: {imported} new imported, {skipped} already present or incomplete."
+        detail = get_setting("last_sync_message").strip()
+        msg = detail or f"Sync complete: {imported} new imported, {skipped} unchanged."
         if imported:
             record_audit(_actor_name(), "Synced Google Forms", details=msg)
         if _is_json_request():

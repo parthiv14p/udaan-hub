@@ -2684,7 +2684,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn('id="topbar-logout-btn"', home_html)
         self.assertIn("app.css?v=31", home_html)
-        self.assertIn("app.js?v=27", home_html)
+        self.assertIn("app.js?v=28", home_html)
         self.assertIn("invoices.js?v=8", home_html)
 
         css_res = self.client.get("/static/css/app.css?v=31")
@@ -3086,6 +3086,117 @@ class UdaanHubTestCase(unittest.TestCase):
             u_csrf = self._get_csrf(lg.get_data(as_text=True))
             resp = cli.post("/google-sync/inspect", json={"source_key": "couple"}, headers={"X-CSRF-Token": u_csrf})
             self.assertEqual(resp.status_code, 403)
+            resp2 = cli.post("/google-sync/reset-deleted", headers={"X-CSRF-Token": u_csrf})
+            self.assertEqual(resp2.status_code, 403)
+
+    def test_couple_reimport_after_delete_and_flexible_headers(self) -> None:
+        csrf = self._login()
+        couple_url = "https://script.google.com/macros/s/couple-reimport/exec"
+        db_mod.set_setting("google_source_couple_url", couple_url)
+        db_mod.set_setting("google_source_couple_token", "tok-cp-2")
+
+        # 1. Legacy unscoped 'row:2' deleted_sources from another slab MUST NOT block a timestamped Couple row #2
+        with db_mod.db_conn() as con:
+            con.execute("INSERT INTO deleted_sources(key) VALUES('row:2') ON CONFLICT(key) DO NOTHING")
+
+        class FakeCoupleSheet:
+            ok = True
+
+            def __init__(self, payload: dict) -> None:
+                self.payload = payload
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return self.payload
+
+        # Flexible Couple form column headers ('Partner 1', 'Mobile No.', 'Partner 2', 'Partner 2 Meal')
+        sheet_payload = {
+            "ok": True,
+            "headers": [
+                "Submitted At",
+                "Partner 1",
+                "Mobile No.",
+                "Email",
+                "Club",
+                "Zone",
+                "Food",
+                "Partner 2",
+                "Partner 2 Food",
+                "UTR No",
+            ],
+            "rows": [
+                {
+                    "rowNumber": 2,
+                    "values": [
+                        "2026-12-23 12:15:00",
+                        "Devansh Patel",
+                        "9825012345",
+                        "devansh@example.com",
+                        "RC Patan",
+                        "Zone 1",
+                        "Regular",
+                        "Nidhi Patel",
+                        "Jain",
+                        "UTRDEVANSH99",
+                    ],
+                }
+            ],
+        }
+
+        with patch("udaan_hub.services.requests.get", return_value=FakeCoupleSheet(sheet_payload)):
+            imported, skipped = svc_mod.sync_google_sheets(notify=False)
+        self.assertEqual(imported, 1)
+        self.assertEqual(skipped, 0)
+
+        with db_mod.db_conn() as con:
+            reg = con.execute("SELECT * FROM registrations WHERE phone = '9825012345'").fetchone()
+        self.assertIsNotNone(reg)
+        self.assertEqual(reg["name"], "Devansh Patel")
+        self.assertEqual(reg["partner_name"], "Nidhi Patel")
+        self.assertEqual(reg["guest_count"], 2)
+        self.assertEqual(reg["ocr_reference"], "UTRDEVANSH99")
+        rid = int(reg["id"])
+
+        # 2. Delete that Couple registration in Hub -> becomes deleted-skipped until reset-deleted runs
+        del_res = self.client.post(
+            f"/registrations/{rid}/delete",
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(del_res.status_code, 200)
+
+        with patch("udaan_hub.services.requests.get", return_value=FakeCoupleSheet(sheet_payload)):
+            imp2, skp2 = svc_mod.sync_google_sheets(notify=False)
+            self.assertEqual(imp2, 0)
+            self.assertEqual(skp2, 1)
+
+            insp = self.client.post(
+                "/google-sync/inspect",
+                json={"source_key": "couple"},
+                headers={"X-CSRF-Token": csrf},
+            ).get_json()
+            self.assertEqual(insp["results"][0]["deleted_count"], 1)
+            self.assertTrue(insp["results"][0]["previews"][0]["deleted"])
+
+            gs_page = self.client.get("/google-sync").get_data(as_text=True)
+            self.assertIn("Allow Deleted", gs_page)
+
+            # 3. Admin triggers Allow Deleted & Re-Sync -> clears blocklist & re-imports immediately
+            reset_res = self.client.post(
+                "/google-sync/reset-deleted",
+                headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+            )
+            self.assertEqual(reset_res.status_code, 200)
+            rj = reset_res.get_json()
+            self.assertTrue(rj["ok"])
+            self.assertGreaterEqual(rj["cleared"], 1)
+            self.assertEqual(rj["imported"], 1)
+
+        with db_mod.db_conn() as con:
+            restored = con.execute("SELECT * FROM registrations WHERE phone = '9825012345'").fetchone()
+        self.assertIsNotNone(restored)
+        self.assertEqual(restored["partner_name"], "Nidhi Patel")
 
 
 if __name__ == "__main__":
