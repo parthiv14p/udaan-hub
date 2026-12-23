@@ -258,7 +258,7 @@
               <div class="person-cell">
                 <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}" style="border-radius:50%">{{ initials or 'U' }}</span>
                 <div style="min-width:0">
-                  <strong style="display:block;font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</strong>
+                  <strong style="display:block;font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}</strong>
                   <span class="sub-text" style="margin:0;font-size:11px">{{ r.slab_name }} · {{ r.amount|inr }}</span>
                 </div>
               </div>

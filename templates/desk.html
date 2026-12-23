@@ -46,11 +46,11 @@
 
 <div style="display:grid;gap:10px">
   {% for r in rows %}
-    <article class="card" style="padding:14px 16px" data-filter-item data-status="{{ 'Checked' if r.checked_in else 'Waiting' }}" data-kit="{{ 1 if r.kit_issued else 0 }}" data-payment="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.phone }} {{ r.email }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone|zone_label }} UDAAN-{{ '%04d'|format(r.id) }} {{ r.qr_token }}">
+    <article class="card" style="padding:14px 16px" data-filter-item data-status="{{ 'Checked' if r.checked_in else 'Waiting' }}" data-kit="{{ 1 if r.kit_issued else 0 }}" data-payment="{{ r.payment_status }}" data-search="{{ r.name }} {{ r.partner_name or '' }} {{ r.phone }} {{ r.email }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone|zone_label }} UDAAN-{{ '%04d'|format(r.id) }} {{ r.qr_token }}">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div style="min-width:0">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <strong style="font-size:15.5px">{{ r.name }}</strong>
+            <strong style="font-size:15.5px">{{ r.name }}{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}</strong>
             <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
             <span class="pill {{ 'paid' if r.checked_in else 'neutral' }}">{{ 'Checked in' if r.checked_in else 'Waiting' }}</span>
             <span class="pill {{ 'paid' if r.kit_issued else 'pending' }}">{{ 'Kit Given' if r.kit_issued else 'Need Kit' }}</span>

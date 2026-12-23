@@ -3198,6 +3198,117 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIsNotNone(restored)
         self.assertEqual(restored["partner_name"], "Nidhi Patel")
 
+    def test_couple_two_names_duplicate_headers_backfill_and_views(self) -> None:
+        self._login()
+        couple_url = "https://script.google.com/macros/s/couple-two-names/exec"
+        db_mod.set_setting("google_source_couple_url", couple_url)
+        db_mod.set_setting("google_source_couple_token", "tok-two-names")
+
+        # Pre-seed an existing synced Couple row missing Partner 2 name/food (simulating partial old sync)
+        with db_mod.db_conn() as con:
+            couple_slab = con.execute("SELECT id FROM slabs WHERE name = 'Couple'").fetchone()
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, source_key, qr_token, created_at, guest_count)
+                VALUES ('Siddharth Rao', 'sid@example.com', '9811122233', ?, 14555, 'Pending', 'google:couple:2026-12-23 10:00:00|9811122233', 'tok-bf-1', '2026-12-23 10:00:00', 1)
+                """,
+                (int(couple_slab["id"]),),
+            )
+
+        class FakeSheet:
+            ok = True
+
+            def __init__(self, payload: dict) -> None:
+                self.payload = payload
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return self.payload
+
+        # Row 2 tests backfill + duplicate "Full Name" / "Food Preference" columns;
+        # Row 3 tests single combined cell split ("Kunal Shah & Tanya Shah")
+        payload = {
+            "ok": True,
+            "headers": [
+                "Timestamp",
+                "Full Name",
+                "Mobile No.",
+                "Food Preference",
+                "Zone",
+                "Full Name",
+                "Food Preference",
+            ],
+            "rows": [
+                {
+                    "rowNumber": 2,
+                    "values": [
+                        "2026-12-23 10:00:00",
+                        "Siddharth Rao",
+                        "9811122233",
+                        "Regular",
+                        "Zone 1",
+                        "Ananya Nair",
+                        "Jain",
+                    ],
+                },
+                {
+                    "rowNumber": 3,
+                    "values": [
+                        "2026-12-23 10:05:00",
+                        "Kunal Shah & Tanya Shah",
+                        "9811144455",
+                        "Jain",
+                        "Zone 2",
+                        "",
+                        "Regular",
+                    ],
+                },
+            ],
+        }
+
+        with patch("udaan_hub.services.requests.get", return_value=FakeSheet(payload)):
+            imp, _ = svc_mod.sync_google_sheets(notify=False)
+        self.assertEqual(imp, 1)
+
+        with db_mod.db_conn() as con:
+            row1 = con.execute(
+                "SELECT r.*, s.name AS slab_name FROM registrations r JOIN slabs s ON s.id = r.slab_id WHERE r.phone = '9811122233'"
+            ).fetchone()
+            row2 = con.execute(
+                "SELECT r.*, s.name AS slab_name FROM registrations r JOIN slabs s ON s.id = r.slab_id WHERE r.phone = '9811144455'"
+            ).fetchone()
+
+        self.assertEqual(row1["name"], "Siddharth Rao")
+        self.assertEqual(row1["partner_name"], "Ananya Nair")
+        self.assertEqual(row1["partner_food"], "Jain")
+        self.assertEqual(row1["guest_count"], 2)
+
+        self.assertEqual(row2["name"], "Kunal Shah")
+        self.assertEqual(row2["partner_name"], "Tanya Shah")
+        self.assertEqual(row2["guest_count"], 2)
+
+        # Partner 2 appears in Registrations (and search by Partner 2!), Payments, Dashboard, Desk & Email
+        reg_search = self.client.get("/registrations?q=Tanya").get_data(as_text=True)
+        self.assertIn("Kunal Shah", reg_search)
+        self.assertIn("Tanya Shah", reg_search)
+        self.assertNotIn("Siddharth Rao", reg_search)
+
+        pay_html = self.client.get("/payments").get_data(as_text=True)
+        self.assertIn("Siddharth Rao", pay_html)
+        self.assertIn("Ananya Nair", pay_html)
+
+        dash_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Kunal Shah &amp; Tanya Shah", dash_html)
+
+        desk_html = self.client.get("/desk").get_data(as_text=True)
+        self.assertIn("Kunal Shah &amp; Tanya Shah", desk_html)
+
+        conf_mail = svc_mod.build_confirmation_email(row1)
+        self.assertIn("Siddharth Rao & Ananya Nair", conf_mail["textBody"])
+        self.assertIn("Regular + Jain", conf_mail["textBody"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -110,6 +110,36 @@ def normalize_phone_digits(phone: str) -> str:
     return digits
 
 
+def _pick_cell_ex_idx(
+    headers: list[Any],
+    values: list[Any],
+    *needles: str,
+    exclude: tuple[str, ...] = (),
+    skip_indices: tuple[int, ...] = (),
+) -> tuple[str, int]:
+    """Find first non-empty matching cell + column index, avoiding exclusions and reused columns."""
+    pairs = []
+    for i, header in enumerate(headers or []):
+        value = values[i] if i < len(values) else ""
+        pairs.append((i, str(header or "").strip().lower(), str(value or "").strip()))
+
+    def _allowed(idx: int, h: str) -> bool:
+        return idx not in skip_indices and not any(ex in h for ex in exclude)
+
+    for wanted in needles:
+        w = wanted.lower()
+        for idx, header, value in pairs:
+            if header == w and value and _allowed(idx, header):
+                return value, idx
+
+    for wanted in needles:
+        w = wanted.lower()
+        for idx, header, value in pairs:
+            if w in header and value and _allowed(idx, header):
+                return value, idx
+    return "", -1
+
+
 def _pick_cell_ex(
     headers: list[Any],
     values: list[Any],
@@ -117,26 +147,8 @@ def _pick_cell_ex(
     exclude: tuple[str, ...] = (),
 ) -> str:
     """Find first non-empty matching cell, optionally avoiding partner/secondary column collisions."""
-    pairs = []
-    for i, header in enumerate(headers or []):
-        value = values[i] if i < len(values) else ""
-        pairs.append((str(header or "").strip().lower(), str(value or "").strip()))
-
-    def _allowed(h: str) -> bool:
-        return not any(ex in h for ex in exclude)
-
-    for wanted in needles:
-        w = wanted.lower()
-        for header, value in pairs:
-            if header == w and value and _allowed(header):
-                return value
-
-    for wanted in needles:
-        w = wanted.lower()
-        for header, value in pairs:
-            if w in header and value and _allowed(header):
-                return value
-    return ""
+    val, _ = _pick_cell_ex_idx(headers, values, *needles, exclude=exclude)
+    return val
 
 
 def pick_cell(headers: list[Any], values: list[Any], *needles: str) -> str:
@@ -203,6 +215,9 @@ _PARTNER_EXCLUDE = (
 _MOBILE_FALLBACK_RE = re.compile(r"(?<!\d)(?:\+?91[\s-]*)?([6-9]\d{9})(?!\d)")
 
 
+_COUPLE_SPLIT_RE = re.compile(r"\s*(?:&|\+|/|\band\b)\s*", re.I)
+
+
 def _parse_google_form_row(
     headers: list[Any],
     values: list[Any],
@@ -210,7 +225,7 @@ def _parse_google_form_row(
     slab_price: int | None,
 ) -> dict[str, Any]:
     is_couple = "couple" in str(slab_name or "").lower()
-    name = _pick_cell_ex(
+    name, name_idx = _pick_cell_ex_idx(
         headers,
         values,
         "delegate 1 name",
@@ -232,7 +247,9 @@ def _parse_google_form_row(
         "first person",
         "name",
         exclude=_PRIMARY_EXCLUDE,
-    ) or pick_cell(headers, values, "full name", "participant name", "name")
+    )
+    if not name:
+        name, name_idx = _pick_cell_ex_idx(headers, values, "full name", "participant name", "name")
     phone = _pick_cell_ex(
         headers,
         values,
@@ -269,7 +286,7 @@ def _parse_google_form_row(
     email = pick_cell(headers, values, "email address", "email", "e-mail")
     home_club = pick_cell(headers, values, "home club", "rotaract club", "club name", "club")
     zone = pick_cell(headers, values, "zone", "rotaract zone", "club zone")
-    food = _pick_cell_ex(
+    food, food_idx = _pick_cell_ex_idx(
         headers,
         values,
         "food preference",
@@ -279,7 +296,9 @@ def _parse_google_form_row(
         "delegate 1 food",
         "food",
         exclude=_PRIMARY_EXCLUDE,
-    ) or pick_cell(headers, values, "food preference", "food")
+    )
+    if not food:
+        food, food_idx = _pick_cell_ex_idx(headers, values, "food preference", "food")
     payment_method = pick_cell(headers, values, "payment method", "mode of payment", "payment mode")
     payment_url = pick_cell(headers, values, "payment screenshot", "payment proof", "screenshot", "receipt", "upload payment")
     id_url = pick_cell(headers, values, "id proof", "identity proof")
@@ -311,7 +330,8 @@ def _parse_google_form_row(
             if m:
                 phone = m.group(1)
                 break
-    partner_name = _pick_cell_ex(
+    skip_name = (name_idx,) if name_idx >= 0 else ()
+    partner_name, _ = _pick_cell_ex_idx(
         headers,
         values,
         "partner name",
@@ -330,9 +350,37 @@ def _parse_google_form_row(
         "second person name",
         "co-delegate",
         "partner 2",
+        "2nd partner",
+        "2nd delegate",
+        "2nd person",
+        "name 2",
+        "full name 2",
+        "partner",
         exclude=_PARTNER_EXCLUDE,
+        skip_indices=skip_name,
     )
-    partner_food = _pick_cell_ex(
+    # Fallback for Google Forms where Partner 1 & Partner 2 share a duplicate column title (e.g. "Full Name")
+    if not partner_name:
+        for i, h_raw in enumerate(headers or []):
+            if i == name_idx:
+                continue
+            h_low = str(h_raw or "").strip().lower()
+            val = str(values[i] if i < len(values) else "").strip()
+            if not val or any(ex in h_low for ex in _PARTNER_EXCLUDE):
+                continue
+            if any(bad in h_low for bad in ("club", "email", "food", "meal", "zone", "payment", "screenshot", "utr", "id proof")):
+                continue
+            if any(good in h_low for good in ("name", "partner", "companion", "spouse", "guest 2", "delegate 2")):
+                partner_name = val
+                break
+    # Fallback when Couple form uses a single combined box like "Rohan Shah & Meera Shah"
+    if is_couple and not partner_name and name:
+        split_parts = [p.strip() for p in _COUPLE_SPLIT_RE.split(name, maxsplit=1) if p.strip()]
+        if len(split_parts) == 2:
+            name, partner_name = split_parts[0], split_parts[1]
+
+    skip_food = (food_idx,) if food_idx >= 0 else ()
+    partner_food, _ = _pick_cell_ex_idx(
         headers,
         values,
         "partner food",
@@ -348,7 +396,17 @@ def _parse_google_form_row(
         "food preference 2",
         "partner 2 meal",
         exclude=_PARTNER_EXCLUDE,
+        skip_indices=skip_food,
     )
+    if (is_couple or partner_name) and not partner_food:
+        for i, h_raw in enumerate(headers or []):
+            if i == food_idx:
+                continue
+            h_low = str(h_raw or "").strip().lower()
+            val = str(values[i] if i < len(values) else "").strip()
+            if val and not any(ex in h_low for ex in _PARTNER_EXCLUDE) and ("food" in h_low or "meal" in h_low):
+                partner_food = val
+                break
     effective_price = slab_price
     if effective_price is None and is_couple:
         effective_price = get_invoice_settings()["couple_price"]
@@ -456,7 +514,8 @@ def sync_one_google_sheet(
 
             exists = con.execute(
                 """
-                SELECT 1 FROM registrations
+                SELECT id, name, email, home_club, zone, food, guest_count, partner_name, partner_food, ocr_reference, payment_file_url
+                FROM registrations
                 WHERE source_key = ?
                    OR source_key = ?
                    OR (source_key LIKE ? AND created_at = ? AND phone = ?)
@@ -466,10 +525,65 @@ def sync_one_google_sheet(
             ).fetchone()
             deleted = _row_tombstone_blocked(con, source_key, mark, legacy_mark, bool(raw_ts))
 
-            if exists or deleted:
+            if exists:
+                # Backfill Couple Partner 1 / Partner 2, catering, or proof fields if partial columns were synced earlier.
+                new_p_name = (parsed["partner_name"] or "").strip()
+                new_p_food = (parsed["partner_food"] or "").strip()
+                new_utr = (parsed["utr_ref"] or "").strip()
+                new_pay_url = (parsed["payment_url"] or "").strip()
+                new_email = (parsed["email"] or "").strip()
+                new_club = (parsed["home_club"] or "").strip()
+                new_zone = (parsed["zone"] or "").strip()
+                new_food = (parsed["food"] or "").strip()
+                cur_guests = int(exists["guest_count"] or 1)
+                need_update = (
+                    (new_p_name and not (exists["partner_name"] or "").strip())
+                    or (new_p_food and not (exists["partner_food"] or "").strip())
+                    or (parsed["guest_count"] > cur_guests)
+                    or (new_utr and not (exists["ocr_reference"] or "").strip())
+                    or (new_pay_url and not (exists["payment_file_url"] or "").strip())
+                    or (new_email and not (exists["email"] or "").strip())
+                    or (new_club and not (exists["home_club"] or "").strip())
+                    or (new_zone and not (exists["zone"] or "").strip())
+                    or (new_food and not (exists["food"] or "").strip())
+                    or (name and exists["name"] != name and new_p_name and not (exists["partner_name"] or "").strip())
+                )
+                if need_update:
+                    con.execute(
+                        """
+                        UPDATE registrations
+                        SET name = ?,
+                            guest_count = ?,
+                            email = COALESCE(NULLIF(TRIM(COALESCE(email, '')), ''), ?),
+                            home_club = COALESCE(NULLIF(TRIM(COALESCE(home_club, '')), ''), ?),
+                            zone = COALESCE(NULLIF(TRIM(COALESCE(zone, '')), ''), ?),
+                            food = COALESCE(NULLIF(TRIM(COALESCE(food, '')), ''), ?),
+                            partner_name = COALESCE(NULLIF(TRIM(COALESCE(partner_name, '')), ''), ?),
+                            partner_food = COALESCE(NULLIF(TRIM(COALESCE(partner_food, '')), ''), ?),
+                            ocr_reference = COALESCE(NULLIF(TRIM(COALESCE(ocr_reference, '')), ''), ?),
+                            payment_file_url = COALESCE(NULLIF(TRIM(COALESCE(payment_file_url, '')), ''), ?)
+                        WHERE id = ?
+                        """,
+                        (
+                            name if (new_p_name and not (exists["partner_name"] or "").strip()) else exists["name"],
+                            max(cur_guests, int(parsed["guest_count"] or 1)),
+                            new_email or "",
+                            new_club or None,
+                            new_zone or None,
+                            new_food or None,
+                            new_p_name or None,
+                            new_p_food or None,
+                            new_utr or None,
+                            new_pay_url or None,
+                            int(exists["id"]),
+                        ),
+                    )
                 skipped += 1
-                if deleted and not exists:
-                    deleted_skipped += 1
+                continue
+
+            if deleted:
+                skipped += 1
+                deleted_skipped += 1
                 continue
 
             con.execute(
@@ -821,10 +935,15 @@ def build_confirmation_email(row: Any) -> dict[str, str]:
     reg_id = int(row["id"] or 1)
     pass_code = f"UDAAN-{reg_id:04d}"
     name = str(row["name"] or "Participant").strip()
+    partner_name = str((row["partner_name"] if "partner_name" in row.keys() else "") or "").strip()
+    display_name = f"{name} & {partner_name}" if partner_name else name
     raw_amount = row["amount"] if row["amount"] is not None else row.get("slab_price") if isinstance(row, dict) else None
     amount_str = f"₹{int(raw_amount):,}" if raw_amount is not None else "As per registration"
     zone_label = format_zone_label(row["zone"] if "zone" in row.keys() else "")
     food_label = format_food_label(row["food"] if "food" in row.keys() else "")
+    p_food_raw = str((row["partner_food"] if "partner_food" in row.keys() else "") or "").strip()
+    if partner_name and p_food_raw:
+        food_label = f"{food_label} + {format_food_label(p_food_raw)}"
     home_club = str((row["home_club"] if "home_club" in row.keys() else "") or "").strip()
 
     default_badge, default_subj, default_body = DEFAULT_SLAB_EMAILS.get(
@@ -841,7 +960,7 @@ def build_confirmation_email(row: Any) -> dict[str, str]:
     body_raw = (row["email_body"] if "email_body" in row.keys() else None) or default_body
 
     ctx = {
-        "name": name,
+        "name": display_name,
         "slab": slab_name,
         "amount": amount_str,
         "id": pass_code,
@@ -853,7 +972,7 @@ def build_confirmation_email(row: Any) -> dict[str, str]:
     body_msg = _apply_email_placeholders(body_raw, ctx).strip()
 
     text_lines = [
-        f"Dear {name},",
+        f"Dear {display_name},",
         "",
         body_msg,
         "",
@@ -879,7 +998,7 @@ def build_confirmation_email(row: Any) -> dict[str, str]:
     )
     text_body = "\n".join(text_lines)
 
-    e_name = html.escape(name)
+    e_name = html.escape(display_name)
     e_badge = html.escape(badge)
     e_slab = html.escape(slab_name)
     e_amount = html.escape(amount_str)

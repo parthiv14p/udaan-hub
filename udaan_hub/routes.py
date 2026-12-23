@@ -1017,10 +1017,16 @@ def registrations():
             SELECT r.*, s.name AS slab_name, s.price AS slab_price
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
-            WHERE (LOWER(r.name) LIKE LOWER(?) OR LOWER(r.email) LIKE LOWER(?) OR LOWER(r.phone) LIKE LOWER(?) OR LOWER(COALESCE(r.home_club, '')) LIKE LOWER(?))
+            WHERE (
+                LOWER(r.name) LIKE LOWER(?)
+                OR LOWER(COALESCE(r.partner_name, '')) LIKE LOWER(?)
+                OR LOWER(r.email) LIKE LOWER(?)
+                OR LOWER(r.phone) LIKE LOWER(?)
+                OR LOWER(COALESCE(r.home_club, '')) LIKE LOWER(?)
+            )
             ORDER BY r.id DESC
             """,
-            (f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"),
+            (f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"),
         ).fetchall()
         slab_rows = con.execute("SELECT * FROM slabs ORDER BY id").fetchall()
 
@@ -3942,10 +3948,16 @@ def api_registrations():
             SELECT r.*, s.name AS slab_name
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
-            WHERE (LOWER(r.name) LIKE LOWER(?) OR LOWER(r.email) LIKE LOWER(?) OR LOWER(r.phone) LIKE LOWER(?) OR LOWER(COALESCE(r.home_club, '')) LIKE LOWER(?))
+            WHERE (
+                LOWER(r.name) LIKE LOWER(?)
+                OR LOWER(COALESCE(r.partner_name, '')) LIKE LOWER(?)
+                OR LOWER(r.email) LIKE LOWER(?)
+                OR LOWER(r.phone) LIKE LOWER(?)
+                OR LOWER(COALESCE(r.home_club, '')) LIKE LOWER(?)
+            )
             ORDER BY r.id DESC
             """,
-            (f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"),
+            (f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"),
         ).fetchall()
     return jsonify({"ok": True, "version": broker.version, "rows": [dict(r) for r in rows]})
 
