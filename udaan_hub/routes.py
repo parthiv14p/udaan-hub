@@ -679,6 +679,29 @@ def food_label_filter(val: str | None) -> str:
     return format_food_label(val)
 
 
+@bp.app_template_filter("initials")
+def initials_filter(name: Any) -> str:
+    words = [w for w in str(name or "").split() if w]
+    if not words:
+        return "U"
+    if len(words) > 1:
+        return (words[0][:1] + words[1][:1]).upper()
+    return (words[0][:2] if len(words[0]) > 1 else words[0][:1]).upper()
+
+
+@bp.app_errorhandler(500)
+def handle_internal_error(exc: BaseException):
+    try:
+        release_request_pg_conn()
+    except Exception:
+        pass
+    print(f"[UDAAN HUB] Unhandled 500 error on {request.path}: {exc}")
+    if _is_json_request() or request.path.startswith("/api/"):
+        return jsonify({"ok": False, "error": f"Server error: {type(exc).__name__}. Check Render logs for details."}), 500
+    flash(f"Something went wrong while loading {request.path} ({type(exc).__name__}).", "error")
+    return redirect(url_for("main.login")) if not session.get("user_id") else redirect(url_for("main.dashboard")), 302
+
+
 @bp.get("/health")
 def health():
     return jsonify({"ok": True, "app": "udaan-hub", "version": broker.version})
@@ -3008,7 +3031,8 @@ def google_sync():
     inv_cfg = get_invoice_settings()
     with db_conn() as con:
         slab_prices = {r["name"]: r["price"] for r in con.execute("SELECT name, price FROM slabs").fetchall()}
-        deleted_block_count = int(con.execute("SELECT COUNT(*) FROM deleted_sources").fetchone()[0] or 0)
+        del_row = con.execute("SELECT COUNT(*) AS cnt FROM deleted_sources").fetchone()
+        deleted_block_count = int(del_row["cnt"] or 0) if del_row else 0
         recent_google = con.execute(
             """
             SELECT r.id, r.name, r.partner_name, r.phone, r.zone, r.food, r.partner_food,
@@ -3080,7 +3104,8 @@ def google_sync_inspect():
 @role_required("admin")
 def google_sync_reset_deleted():
     with db_conn() as con:
-        cleared = int(con.execute("SELECT COUNT(*) FROM deleted_sources").fetchone()[0] or 0)
+        del_row = con.execute("SELECT COUNT(*) AS cnt FROM deleted_sources").fetchone()
+        cleared = int(del_row["cnt"] or 0) if del_row else 0
         con.execute("DELETE FROM deleted_sources")
 
     imported = 0
@@ -3456,7 +3481,8 @@ def account():
                         final_active = target_u["is_active"] if new_active is None else (1 if new_active else 0)
                         final_max = target_u["max_devices"] if new_max_dev is None else max(0, min(5, new_max_dev))
                         if target_u["role"] == "admin" and (final_role != "admin" or not final_active):
-                            admin_cnt = con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1").fetchone()[0]
+                            cnt_row = con.execute("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND is_active = 1").fetchone()
+                            admin_cnt = int(cnt_row["cnt"] or 0) if cnt_row else 0
                             if admin_cnt <= 1:
                                 flash("At least one active Admin account is required.", "error")
                                 return redirect(url_for("main.account"))
@@ -3536,7 +3562,8 @@ def account():
                     target_u = con.execute("SELECT username, role FROM users WHERE id = ?", (uid,)).fetchone()
                     if target_u:
                         if target_u["role"] == "admin":
-                            admin_cnt = con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = 1").fetchone()[0]
+                            cnt_row = con.execute("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND is_active = 1").fetchone()
+                            admin_cnt = int(cnt_row["cnt"] or 0) if cnt_row else 0
                             if admin_cnt <= 1:
                                 flash("Cannot remove the only Admin account.", "error")
                                 return redirect(url_for("main.account"))

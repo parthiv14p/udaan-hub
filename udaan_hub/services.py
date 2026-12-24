@@ -2399,7 +2399,8 @@ _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
             "home_club", "zone", "food", "payment_method", "source_key",
             "payment_file_url", "id_file_url", "email_sent_at", "ocr_amount",
             "ocr_reference", "ocr_status", "review_note", "guest_count",
-            "partner_name", "partner_food",
+            "partner_name", "partner_food", "kit_issued", "kit_issued_at",
+            "boarded", "boarded_at",
         ],
     ),
     ("announcements", ["id", "title", "body", "created_at"]),
@@ -2526,7 +2527,7 @@ def restore_backup_zip_file(zip_file: Any) -> None:
                 init_sqlite_schema(src)
                 with db_conn() as dst:
                     for del_table in (
-                        "user_devices", "registrations", "slabs", "users",
+                        "invoices", "user_devices", "registrations", "slabs", "users",
                         "announcements", "expenses", "sponsorships", "audit_logs", "deleted_sources", "app_settings", "uploaded_files",
                     ):
                         dst.execute(f"DELETE FROM {del_table}")

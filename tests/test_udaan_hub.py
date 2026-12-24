@@ -3309,6 +3309,71 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn("Siddharth Rao & Ananya Nair", conf_mail["textBody"])
         self.assertIn("Regular + Jain", conf_mail["textBody"])
 
+    def test_postgres_dict_row_parity_and_blank_name_resilience(self) -> None:
+        import sqlite3
+
+        def dict_factory(cursor, row):
+            return {col[0]: row[idx] for idx, col in enumerate(cursor.description)}
+
+        orig_connect = sqlite3.connect
+
+        def pg_sim_connect(*args, **kwargs):
+            con = orig_connect(*args, **kwargs)
+            con.row_factory = dict_factory
+            return con
+
+        with patch("udaan_hub.db.sqlite3.connect", side_effect=pg_sim_connect):
+            csrf = self._login()
+            with db_mod.db_conn() as con:
+                con.execute(
+                    """
+                    INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, source_key, qr_token, created_at)
+                    VALUES ('   ', '', '', 4, NULL, 'Pending', 'manual:blank', 'qblank-pg', '2026-12-24T12:00:00')
+                    """
+                )
+                con.execute("INSERT INTO deleted_sources(key) VALUES('slab_1:row:99') ON CONFLICT(key) DO NOTHING")
+
+            # Routes that previously indexed tuple [0] on COUNT(*) in PostgreSQL dict_row mode
+            gs = self.client.get("/google-sync")
+            self.assertEqual(gs.status_code, 200)
+            self.assertIn("1 deleted registration key(s)", gs.get_data(as_text=True))
+
+            rst = self.client.post(
+                "/google-sync/reset-deleted",
+                headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+            )
+            self.assertEqual(rst.status_code, 200)
+            self.assertTrue(rst.get_json()["ok"])
+
+            self.client.post(
+                "/account",
+                data={
+                    "_csrf": csrf,
+                    "form_kind": "team_bulk_create",
+                    "roster_text": "adm_pg,AdmPg@123,admin",
+                },
+                follow_redirects=True,
+            )
+            with db_mod.db_conn() as con:
+                adm2_id = con.execute("SELECT id FROM users WHERE username = 'adm_pg'").fetchone()["id"]
+            upd = self.client.post(
+                "/account",
+                data={"_csrf": csrf, "form_kind": "team_update", "uid": str(adm2_id), "role": "finance"},
+                follow_redirects=True,
+            )
+            self.assertEqual(upd.status_code, 200)
+            dlt = self.client.post(
+                "/account",
+                data={"_csrf": csrf, "form_kind": "team_delete", "uid": str(adm2_id)},
+                follow_redirects=True,
+            )
+            self.assertEqual(dlt.status_code, 200)
+
+            # Pages with empty/whitespace registration names must never raise 500 UndefinedError
+            for path in ("/", "/registrations", "/payments", "/desk", "/invoices"):
+                res = self.client.get(path)
+                self.assertEqual(res.status_code, 200, f"Unexpected status on {path}")
+
 
 if __name__ == "__main__":
     unittest.main()

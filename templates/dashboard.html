@@ -253,12 +253,11 @@
       {% if recent %}
         <div class="recent-mini-list">
           {% for r in recent[:6] %}
-            {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
             <a class="recent-mini-row" href="{{ url_for('main.registration_form', rid=r.id) if current_role == 'admin' else url_for('main.payments', selected=r.id) }}">
               <div class="person-cell">
-                <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}" style="border-radius:50%">{{ initials or 'U' }}</span>
+                <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}" style="border-radius:50%">{{ r.name|initials }}</span>
                 <div style="min-width:0">
-                  <strong style="display:block;font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}</strong>
+                  <strong style="display:block;font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name or 'Participant' }}{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}</strong>
                   <span class="sub-text" style="margin:0;font-size:11px">{{ r.slab_name }} · {{ r.amount|inr }}</span>
                 </div>
               </div>

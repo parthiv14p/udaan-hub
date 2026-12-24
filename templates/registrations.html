@@ -119,8 +119,7 @@
         <tbody>
           {% for r in items %}
             <tr data-filter-item data-status="{{ r.payment_status }}" data-dup="{{ '1' if (r.dup_phone or r.dup_utr) else '0' }}" data-search="{{ r.name }} {{ r.partner_name or '' }} {{ r.email }} {{ r.phone }} {{ r.home_club or '' }} {{ r.slab_name }} {{ r.zone_label }} {{ r.food_label }} UDAAN-{{ '%04d'|format(r.id) }}">
-              {% set full_name = r.name ~ (' & ' ~ r.partner_name if r.partner_name else '') %}
-              {% set initials = (r.name.split()[0][:1] ~ (r.name.split()[1][:1] if r.name.split()|length > 1 else r.name[:2][1:]))|upper %}
+              {% set full_name = (r.name or 'Participant') ~ (' & ' ~ r.partner_name if r.partner_name else '') %}
               {% if current_role in ('admin', 'finance') %}
                 <td>
                   <input type="checkbox" value="{{ r.id }}" data-bulk-check aria-label="Select {{ full_name }}">
@@ -128,9 +127,9 @@
               {% endif %}
               <td>
                 <div class="person-cell">
-                  <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ initials or 'U' }}</span>
+                  <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ r.name|initials }}</span>
                   <div>
-                    <strong>{{ r.name }}</strong>{% if r.partner_name %} <span style="color:var(--muted)">&amp;</span> <strong>{{ r.partner_name }}</strong>{% endif %}
+                    <strong>{{ r.name or 'Participant' }}</strong>{% if r.partner_name %} <span style="color:var(--muted)">&amp;</span> <strong>{{ r.partner_name }}</strong>{% endif %}
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:2px">
                       <span class="sub-text mono" style="margin:0">UDAAN-{{ '%04d'|format(r.id) }}</span>
                       {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
