@@ -2683,11 +2683,11 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="cmdk-open-btn"', home_html)
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn('id="topbar-logout-btn"', home_html)
-        self.assertIn("app.css?v=31", home_html)
-        self.assertIn("app.js?v=28", home_html)
-        self.assertIn("invoices.js?v=8", home_html)
+        self.assertIn("app.css?v=32", home_html)
+        self.assertIn("app.js?v=29", home_html)
+        self.assertIn("invoices.js?v=9", home_html)
 
-        css_res = self.client.get("/static/css/app.css?v=31")
+        css_res = self.client.get("/static/css/app.css?v=32")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn("@view-transition", css_txt)
@@ -2701,7 +2701,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="inv-act-zoom"', inv_page)
         self.assertIn('id="inv-hero-chip"', inv_page)
 
-        inv_js_res = self.client.get("/static/js/invoices.js?v=8")
+        inv_js_res = self.client.get("/static/js/invoices.js?v=9")
         inv_js = inv_js_res.get_data(as_text=True)
         inv_js_res.close()
         self.assertIn("buildPendingMinimalInvoiceHtml", inv_js)
@@ -3373,6 +3373,95 @@ class UdaanHubTestCase(unittest.TestCase):
             for path in ("/", "/registrations", "/payments", "/desk", "/invoices"):
                 res = self.client.get(path)
                 self.assertEqual(res.status_code, 200, f"Unexpected status on {path}")
+
+    def test_vector_pdf_reports_and_hd_pass_png(self) -> None:
+        import zlib
+        import re as re_mod
+        from PIL import Image
+
+        self._login()
+        with db_mod.db_conn() as con:
+            for idx in range(1, 30):
+                con.execute(
+                    """
+                    INSERT INTO registrations
+                        (name, email, phone, slab_id, guest_count, partner_name, partner_food,
+                         amount, payment_status, zone, food, home_club, room, transport,
+                         source_key, qr_token, created_at)
+                    VALUES (?, ?, ?, 4, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2026-12-26T10:00:00')
+                    """,
+                    (
+                        f"Delegate Vector {idx:02d}",
+                        f"vec{idx}@example.com",
+                        f"989898{idx:04d}",
+                        2 if idx % 4 == 0 else 1,
+                        f"Partner {idx:02d}" if idx % 4 == 0 else "",
+                        "Jain" if idx % 4 == 0 else "",
+                        14555 if idx % 4 == 0 else 6555,
+                        "Paid" if idx % 3 else "Pending",
+                        f"Zone {((idx - 1) % 3) + 1}",
+                        "Regular",
+                        "Rotaract Club of Patan Heritage",
+                        f"3{idx:02d}" if idx % 2 else "",
+                        "Bus 1 (AC Sleeper)" if idx % 2 else "",
+                        f"manual:vec:{idx}",
+                        f"tok-vec-{idx}",
+                    ),
+                )
+            rid = con.execute("SELECT id FROM registrations WHERE source_key = 'manual:vec:1'").fetchone()["id"]
+
+        r_pdf = self.client.get("/reports.pdf")
+        self.assertEqual(r_pdf.status_code, 200)
+        raw_pdf = r_pdf.get_data()
+        r_pdf.close()
+
+        # Crisp vector PDF verification (searchable Helvetica Type1 fonts, multi-page compressed streams)
+        self.assertTrue(raw_pdf.startswith(b"%PDF-1.4"))
+        self.assertIn(b"/Subtype /Type1", raw_pdf)
+        self.assertIn(b"/BaseFont /Helvetica-Bold", raw_pdf)
+        self.assertNotIn(b"/Subtype /Image", raw_pdf)
+
+        streams = re_mod.findall(rb"stream\n(.*?)\nendstream", raw_pdf, flags=re_mod.S)
+        self.assertGreaterEqual(len(streams), 2)
+        decompressed = b"\n".join(zlib.decompress(s) for s in streams)
+        self.assertIn(b"Delegate Vector 01", decompressed)
+        self.assertIn(b"Delegate Vector 29", decompressed)
+        self.assertIn(b"Regular + Jain", decompressed)
+        self.assertIn(b"Page 1 of ", decompressed)
+        self.assertIn(b"TOTAL", decompressed)
+        self.assertIn(b"@KAVIQ", decompressed)
+
+        # Filtered empty PDF renders cleanly
+        r_empty = self.client.get("/reports.pdf?q=NO_MATCH_XYZ_999")
+        self.assertEqual(r_empty.status_code, 200)
+        empty_pdf = r_empty.get_data()
+        r_empty.close()
+        self.assertTrue(empty_pdf.startswith(b"%PDF-1.4"))
+        self.assertNotIn(b"/Subtype /Image", empty_pdf)
+
+        # All other PDF reports render vector PDFs too
+        for ep in ("/expenses.pdf", "/sponsorships.pdf", "/invoices/export.pdf", "/rooms.pdf", "/travel.pdf", "/financial-report.pdf"):
+            rr = self.client.get(ep)
+            self.assertEqual(rr.status_code, 200, f"Unexpected status on {ep}")
+            data = rr.get_data()
+            rr.close()
+            self.assertTrue(data.startswith(b"%PDF-1.4"), f"Invalid vector PDF on {ep}")
+            self.assertNotIn(b"/Subtype /Image", data, f"Unexpected raster bitmap in {ep}")
+
+        # Pass receipt PNG renders crisp 2x Retina (2080x1160)
+        r_png = self.client.get(f"/registrations/{rid}/receipt.png")
+        self.assertEqual(r_png.status_code, 200)
+        png_bytes = r_png.get_data()
+        r_png.close()
+        im = Image.open(io.BytesIO(png_bytes))
+        self.assertEqual(im.size, (2080, 1160))
+
+        # Invoice client PDF builder uses crisp scale=3 & lossless PNG
+        inv_js_r = self.client.get("/static/js/invoices.js?v=9")
+        inv_js_txt = inv_js_r.get_data(as_text=True)
+        inv_js_r.close()
+        self.assertIn("captureCanvas(3)", inv_js_txt)
+        self.assertIn('toDataURL("image/png")', inv_js_txt)
 
 
 if __name__ == "__main__":

@@ -186,6 +186,7 @@
         if (activeStatusFilter && activeStatusFilter !== "Duplicates" && activeStatusFilter !== "PendingPhone") u.searchParams.set("status", activeStatusFilter);
         else u.searchParams.delete("status");
         if (query) u.searchParams.set("q", query);
+        else u.searchParams.delete("q");
         exportLink.href = u.pathname + u.search;
       } catch {
         // Ignore URL parsing error.
@@ -241,7 +242,18 @@
     selectPaymentPane(qBtn.dataset.target, true);
   });
 
+  let openedSelectedHref = "";
   function restorePaymentPane() {
+    // A ?selected=ID link opens that person once; later refreshes keep whatever the user picked since.
+    const href = window.location.href;
+    if (href !== openedSelectedHref && new URLSearchParams(window.location.search).has("selected")) {
+      openedSelectedHref = href;
+      const linked = document.querySelector(".queue-item.selected[data-target]");
+      if (linked) {
+        selectPaymentPane(linked.dataset.target, false);
+        return;
+      }
+    }
     const saved = sessionStorage.getItem("udaan-selected-pane");
     const first = document.querySelector(".queue-item:not([hidden])");
     if (saved && document.getElementById(saved)) {
@@ -1626,6 +1638,7 @@
         }
 
         activeStatusFilter = "";
+        openedSelectedHref = "";
         toggleSheet(false);
         closePreview();
         const mergeModalEl = document.getElementById("merge-modal");

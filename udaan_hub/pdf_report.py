@@ -1,0 +1,706 @@
+"""Pure-Python crisp vector PDF report engine for UDAAN HUB (zero external dependencies)."""
+from __future__ import annotations
+
+import io
+import re
+import unicodedata
+import zlib
+from typing import Any
+
+from .services import DEVELOPER_WATERMARK, format_ist_display, now_ist_iso
+
+# Standard Adobe Core-14 Helvetica & Helvetica-Bold widths (1/1000 em) for ASCII 32..126 + WinAnsi extras.
+_HELV_REG_ASCII: dict[int, int] = {
+    32: 278, 33: 278, 34: 355, 35: 556, 36: 556, 37: 889, 38: 667, 39: 191,
+    40: 333, 41: 333, 42: 389, 43: 584, 44: 278, 45: 333, 46: 278, 47: 278,
+    48: 556, 49: 556, 50: 556, 51: 556, 52: 556, 53: 556, 54: 556, 55: 556,
+    56: 556, 57: 556, 58: 278, 59: 278, 60: 584, 61: 584, 62: 584, 63: 556,
+    64: 1015, 65: 667, 66: 667, 67: 722, 68: 722, 69: 667, 70: 611, 71: 778,
+    72: 722, 73: 278, 74: 500, 75: 667, 76: 556, 77: 833, 78: 722, 79: 778,
+    80: 667, 81: 778, 82: 722, 83: 667, 84: 611, 85: 722, 86: 667, 87: 944,
+    88: 667, 89: 667, 90: 611, 91: 278, 92: 278, 93: 278, 94: 469, 95: 556,
+    96: 333, 97: 556, 98: 556, 99: 500, 100: 556, 101: 556, 102: 278, 103: 556,
+    104: 556, 105: 222, 106: 222, 107: 500, 108: 222, 109: 833, 110: 556, 111: 556,
+    112: 556, 113: 556, 114: 333, 115: 500, 116: 278, 117: 556, 118: 500, 119: 722,
+    120: 500, 121: 500, 122: 500, 123: 334, 124: 260, 125: 334, 126: 584,
+}
+
+_HELV_BOLD_ASCII: dict[int, int] = {
+    32: 278, 33: 333, 34: 474, 35: 556, 36: 556, 37: 889, 38: 722, 39: 238,
+    40: 333, 41: 333, 42: 389, 43: 584, 44: 278, 45: 333, 46: 278, 47: 278,
+    48: 556, 49: 556, 50: 556, 51: 556, 52: 556, 53: 556, 54: 556, 55: 556,
+    56: 556, 57: 556, 58: 333, 59: 333, 60: 584, 61: 584, 62: 584, 63: 611,
+    64: 975, 65: 722, 66: 722, 67: 722, 68: 722, 69: 667, 70: 611, 71: 778,
+    72: 722, 73: 278, 74: 556, 75: 722, 76: 611, 77: 833, 78: 722, 79: 778,
+    80: 667, 81: 778, 82: 722, 83: 667, 84: 611, 85: 722, 86: 667, 87: 944,
+    88: 667, 89: 667, 90: 611, 91: 333, 92: 278, 93: 333, 94: 584, 95: 556,
+    96: 333, 97: 556, 98: 611, 99: 556, 100: 611, 101: 556, 102: 333, 103: 611,
+    104: 611, 105: 278, 106: 278, 107: 556, 108: 278, 109: 889, 110: 611, 111: 611,
+    112: 611, 113: 611, 114: 389, 115: 556, 116: 333, 117: 611, 118: 556, 119: 778,
+    120: 556, 121: 556, 122: 500, 123: 389, 124: 280, 125: 389, 126: 584,
+}
+
+_WINANSI_EXTRA_W: dict[int, int] = {
+    0x80: 556,  # €
+    0x85: 1000, # …
+    0x91: 222,  # ‘
+    0x92: 222,  # ’
+    0x93: 333,  # “
+    0x94: 333,  # ”
+    0x95: 350,  # •
+    0x96: 556,  # –
+    0x97: 1000, # —
+    0xA0: 278,  # nbsp
+    0xB7: 278,  # ·
+}
+
+_NUMERIC_HEADER_HINTS = (
+    "amount", "paid", "pending", "due", "total", "settled", "projected", "guests", "bill", "balance"
+)
+_ID_OR_PHONE_HEADER_HINTS = ("id", "phone", "mobile", "invoice", "utr", "ref", "date", "room")
+
+
+def _hex_rgb(hex_color: str) -> tuple[float, float, float]:
+    c = hex_color.strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    return (int(c[0:2], 16) / 255.0, int(c[2:4], 16) / 255.0, int(c[4:6], 16) / 255.0)
+
+
+def _normalize_text(val: Any) -> str:
+    """Clean text for PDF rendering, preserving '₹' as a marker while keeping CP1252 intact."""
+    raw = str(val if val is not None else "")
+    raw = (
+        raw.replace("\r\n", " ")
+        .replace("\n", " ")
+        .replace("\r", " ")
+        .replace("\t", " ")
+        .replace("\u2192", "->")
+        .replace("\u2713", "Paid")
+        .replace("\u2714", "Paid")
+        .replace("\u00a0", " ")
+    )
+    out: list[str] = []
+    for ch in raw:
+        o = ord(ch)
+        if ch == "₹":
+            out.append(ch)
+        elif o in (0xFE0E, 0xFE0F, 0x200D, 0x200B, 0x200C):
+            continue
+        elif o < 32:
+            out.append(" ")
+        else:
+            try:
+                ch.encode("cp1252")
+                out.append(ch)
+            except UnicodeEncodeError:
+                norm = unicodedata.normalize("NFKD", ch)
+                added = False
+                for sub in norm:
+                    if 32 <= ord(sub) <= 126:
+                        out.append(sub)
+                        added = True
+                if not added:
+                    out.append("-")
+    return re.sub(r" {2,}", " ", "".join(out)).strip()
+
+
+def _char_width_em(ch: str, bold: bool) -> int:
+    if ch == "₹":
+        return 556
+    try:
+        b = ch.encode("cp1252")[0]
+    except Exception:
+        return 556
+    table = _HELV_BOLD_ASCII if bold else _HELV_REG_ASCII
+    if b in table:
+        return table[b]
+    if b in _WINANSI_EXTRA_W:
+        return _WINANSI_EXTRA_W[b]
+    return 556
+
+
+def _text_width(text: str, font_size: float, bold: bool = False) -> float:
+    clean = _normalize_text(text)
+    if not clean:
+        return 0.0
+    total = sum(_char_width_em(ch, bold) for ch in clean)
+    return (total * font_size) / 1000.0
+
+
+def _fit_ellipsis(text: str, font_size: float, max_w: float, bold: bool = False) -> str:
+    clean = _normalize_text(text)
+    if max_w <= 4 or not clean:
+        return ""
+    if _text_width(clean, font_size, bold) <= max_w:
+        return clean
+    ell = "..."
+    lo, hi = 0, len(clean)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if _text_width(clean[:mid] + ell, font_size, bold) <= max_w:
+            lo = mid
+        else:
+            hi = mid - 1
+    return (clean[:lo].rstrip() + ell) if lo > 0 else clean[:1]
+
+
+def _wrap_text(text: str, font_size: float, max_w: float, bold: bool = False, max_lines: int = 3) -> list[str]:
+    """Word-wrap text cleanly to fit column width without clipping short words."""
+    clean = _normalize_text(text)
+    if not clean:
+        return [""]
+    if _text_width(clean, font_size, bold) <= max_w:
+        return [clean]
+
+    words = clean.split(" ")
+    lines: list[str] = []
+    cur = ""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        cand = w if not cur else f"{cur} {w}"
+        if _text_width(cand, font_size, bold) <= max_w:
+            cur = cand
+            i += 1
+        elif cur:
+            lines.append(cur)
+            cur = ""
+            if len(lines) >= max_lines:
+                break
+        else:
+            # Single token wider than column: break mid-token cleanly (preferring @ / _ -).
+            split_idx = 1
+            for k in range(len(w), 0, -1):
+                if _text_width(w[:k], font_size, bold) <= max_w:
+                    split_idx = max(1, k)
+                    break
+            if split_idx < len(w):
+                for sep in ("@", "/", "-", "_"):
+                    pos = w[:split_idx].rfind(sep)
+                    if pos >= max(2, split_idx // 2):
+                        split_idx = pos + 1
+                        break
+            lines.append(w[:split_idx])
+            words[i] = w[split_idx:]
+            if len(lines) >= max_lines:
+                break
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+
+    # Check if overflow remains after max_lines -> add clean ellipsis on last line
+    if i < len(words) and lines:
+        rem = " ".join([lines[-1]] + words[i:])
+        lines[-1] = _fit_ellipsis(rem, font_size, max_w, bold)
+    elif len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = _fit_ellipsis(lines[-1], font_size, max_w, bold)
+    return lines or [""]
+
+
+def _pill_colors(val: str) -> tuple[str, str, str] | None:
+    low = _normalize_text(val).lower()
+    if not low or low in ("—", "-", "none"):
+        return None
+    if low in ("paid", "received", "checked in", "kit given", "given", "issued", "boarded", "surplus", "yes"):
+        return ("#dcfce7", "#15803d", "#86efac")
+    if low in ("pending", "pledged", "waiting", "awaiting", "need kit", "no", "pending review", "unassigned"):
+        return ("#fef3c7", "#b45309", "#fcd34d")
+    if low in ("rejected", "unpaid", "deficit", "over budget", "over"):
+        return ("#fee2e2", "#b91c1c", "#fca5a5")
+    if low == "zone 1":
+        return ("#e0e7ff", "#3730a3", "#a5b4fc")
+    if low == "zone 2":
+        return ("#e0f2fe", "#0369a1", "#7dd3fc")
+    if low == "zone 3":
+        return ("#f3e8ff", "#6d28d9", "#d8b4fe")
+    if "jain" in low and len(low) <= 22:
+        return ("#fef9c3", "#854d0e", "#fde047")
+    if low in ("regular", "regular + regular", "regular+regular") or ("regular" in low and len(low) <= 22):
+        return ("#ecfdf5", "#065f46", "#6ee7b7")
+    return None
+
+
+def _is_numeric_col(header: str, rows: list[list[Any]], col_idx: int, is_pill: bool) -> bool:
+    if is_pill:
+        return False
+    h_low = _normalize_text(header).lower()
+    if any(k in h_low for k in _ID_OR_PHONE_HEADER_HINTS):
+        return False
+    if any(k in h_low for k in _NUMERIC_HEADER_HINTS):
+        return True
+    sample = [str(r[col_idx]).strip() for r in rows[:20] if col_idx < len(r) and str(r[col_idx] or "").strip() not in ("", "—", "-")]
+    if not sample:
+        return False
+    num_hits = sum(
+        1
+        for s in sample
+        if s.startswith(("₹", "-₹", "Rs.")) or re.fullmatch(r"[-+]?[\d,]+(?:\.\d+)?%?", s)
+    )
+    return num_hits >= max(1, int(len(sample) * 0.7))
+
+
+def _escape_pdf_literal(segment: str) -> bytes:
+    raw = segment.encode("cp1252", errors="replace")
+    out = bytearray()
+    for b in raw:
+        if b in (40, 41, 92):  # (, ), \
+            out.append(92)
+        out.append(b)
+    return bytes(out)
+
+
+class _VectorPage:
+    """Top-down coordinate helper producing crisp vector PDF streams."""
+
+    def __init__(self, width: float, height: float) -> None:
+        self.w = width
+        self.h = height
+        self.ops: list[bytes] = []
+
+    def _py(self, y_top: float) -> float:
+        return self.h - y_top
+
+    def rect(
+        self,
+        x: float,
+        y_top: float,
+        w: float,
+        h: float,
+        *,
+        fill: str | None = None,
+        stroke: str | None = None,
+        lw: float = 0.6,
+    ) -> None:
+        py = self._py(y_top + h)
+        parts = []
+        if fill:
+            r, g, b = _hex_rgb(fill)
+            parts.append(f"{r:.3f} {g:.3f} {b:.3f} rg")
+        if stroke:
+            r, g, b = _hex_rgb(stroke)
+            parts.append(f"{lw:.2f} w {r:.3f} {g:.3f} {b:.3f} RG")
+        parts.append(f"{x:.2f} {py:.2f} {w:.2f} {h:.2f} re")
+        parts.append("B" if (fill and stroke) else ("f" if fill else "S"))
+        self.ops.append(" ".join(parts).encode("ascii"))
+
+    def line(self, x1: float, y1_top: float, x2: float, y2_top: float, *, color: str = "#cbd5e1", lw: float = 0.6) -> None:
+        r, g, b = _hex_rgb(color)
+        py1, py2 = self._py(y1_top), self._py(y2_top)
+        self.ops.append(f"0 J {lw:.2f} w {r:.3f} {g:.3f} {b:.3f} RG {x1:.2f} {py1:.2f} m {x2:.2f} {py2:.2f} l S".encode("ascii"))
+
+    def rounded_rect(
+        self,
+        x: float,
+        y_top: float,
+        w: float,
+        h: float,
+        radius: float,
+        *,
+        fill: str | None = None,
+        stroke: str | None = None,
+        lw: float = 0.6,
+    ) -> None:
+        r = max(0.0, min(radius, w / 2.0, h / 2.0))
+        if r <= 0.2:
+            self.rect(x, y_top, w, h, fill=fill, stroke=stroke, lw=lw)
+            return
+        k = 0.55228475 * r
+        x0 = x
+        x1 = x + w
+        y_bot = self._py(y_top + h)
+        y_top_p = self._py(y_top)
+        parts = []
+        if fill:
+            fr, fg, fb = _hex_rgb(fill)
+            parts.append(f"{fr:.3f} {fg:.3f} {fb:.3f} rg")
+        if stroke:
+            sr, sg, sb = _hex_rgb(stroke)
+            parts.append(f"{lw:.2f} w {sr:.3f} {sg:.3f} {sb:.3f} RG")
+        path = (
+            f"{x0 + r:.2f} {y_bot:.2f} m "
+            f"{x1 - r:.2f} {y_bot:.2f} l "
+            f"{x1 - r + k:.2f} {y_bot:.2f} {x1:.2f} {y_bot + r - k:.2f} {x1:.2f} {y_bot + r:.2f} c "
+            f"{x1:.2f} {y_top_p - r:.2f} l "
+            f"{x1:.2f} {y_top_p - r + k:.2f} {x1 - r + k:.2f} {y_top_p:.2f} {x1 - r:.2f} {y_top_p:.2f} c "
+            f"{x0 + r:.2f} {y_top_p:.2f} l "
+            f"{x0 + r - k:.2f} {y_top_p:.2f} {x0:.2f} {y_top_p - r + k:.2f} {x0:.2f} {y_top_p - r:.2f} c "
+            f"{x0:.2f} {y_bot + r:.2f} l "
+            f"{x0:.2f} {y_bot + r - k:.2f} {x0 + r - k:.2f} {y_bot:.2f} {x0 + r:.2f} {y_bot:.2f} c"
+        )
+        parts.append(path)
+        parts.append("B" if (fill and stroke) else ("f" if fill else "S"))
+        self.ops.append(" ".join(parts).encode("ascii"))
+
+    def _draw_rupee_glyph(self, x: float, base_py: float, size: float, bold: bool, color: str) -> None:
+        """Render a crisp geometric vector Indian Rupee (₹) symbol matching Helvetica weight."""
+        u = size / 1000.0
+        r, g, b = _hex_rgb(color)
+        lw = (92.0 if bold else 68.0) * u
+        cmd = (
+            f"q 0 J 1 j {lw:.2f} w {r:.3f} {g:.3f} {b:.3f} RG "
+            # Top horizontal bar
+            f"{x + 55*u:.2f} {base_py + 675*u:.2f} m {x + 505*u:.2f} {base_py + 675*u:.2f} l S "
+            # Middle horizontal bar
+            f"{x + 55*u:.2f} {base_py + 490*u:.2f} m {x + 480*u:.2f} {base_py + 490*u:.2f} l S "
+            # Bowl + straight diagonal leg
+            f"{x + 195*u:.2f} {base_py + 675*u:.2f} m "
+            f"{x + 245*u:.2f} {base_py + 675*u:.2f} l "
+            f"{x + 350*u:.2f} {base_py + 675*u:.2f} {x + 398*u:.2f} {base_py + 595*u:.2f} {x + 398*u:.2f} {base_py + 490*u:.2f} c "
+            f"{x + 398*u:.2f} {base_py + 382*u:.2f} {x + 335*u:.2f} {base_py + 305*u:.2f} {x + 205*u:.2f} {base_py + 305*u:.2f} c "
+            f"{x + 108*u:.2f} {base_py + 305*u:.2f} l "
+            f"{x + 108*u:.2f} {base_py + 286*u:.2f} l "
+            f"{x + 372*u:.2f} {base_py + 18*u:.2f} l S Q"
+        )
+        self.ops.append(cmd.encode("ascii"))
+
+    def text(
+        self,
+        x: float,
+        y_top_baseline: float,
+        text: str,
+        *,
+        size: float = 8.0,
+        bold: bool = False,
+        color: str = "#0f172a",
+        align: str = "left",
+    ) -> None:
+        clean = _normalize_text(text)
+        if not clean:
+            return
+        total_w = _text_width(clean, size, bold)
+        if align == "right":
+            cur_x = x - total_w
+        elif align == "center":
+            cur_x = x - total_w / 2.0
+        else:
+            cur_x = x
+        base_py = self._py(y_top_baseline)
+        r, g, b = _hex_rgb(color)
+        font_tag = b"/F2" if bold else b"/F1"
+
+        # Split around '₹' so plain WinAnsi runs use vector font & '₹' renders as crisp vector path
+        segments = clean.split("₹")
+        for idx, seg in enumerate(segments):
+            if idx > 0:
+                self._draw_rupee_glyph(cur_x, base_py, size, bold, color)
+                cur_x += (556.0 * size) / 1000.0
+            if seg:
+                lit = _escape_pdf_literal(seg)
+                chunk = (
+                    b"BT "
+                    + font_tag
+                    + f" {size:.2f} Tf {r:.3f} {g:.3f} {b:.3f} rg 1 0 0 1 {cur_x:.2f} {base_py:.2f} Tm (".encode("ascii")
+                    + lit
+                    + b") Tj ET"
+                )
+                self.ops.append(chunk)
+                cur_x += _text_width(seg, size, bold)
+
+    def stream_bytes(self) -> bytes:
+        return b"\n".join(self.ops)
+
+
+def _assemble_pdf(pages: list[_VectorPage]) -> io.BytesIO:
+    """Serialize vector pages + Core-14 Helvetica/Helvetica-Bold into a compressed PDF-1.4 file."""
+    objs: list[bytes] = []
+
+    def add_obj(body: bytes) -> int:
+        objs.append(body)
+        return len(objs)
+
+    # Reserve 1: Catalog, 2: Pages
+    add_obj(b"")  # 1
+    add_obj(b"")  # 2
+    f1_id = add_obj(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    f2_id = add_obj(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
+
+    page_ids: list[int] = []
+    for p in pages:
+        raw = p.stream_bytes()
+        comp = zlib.compress(raw, level=6)
+        c_body = f"<< /Length {len(comp)} /Filter /FlateDecode >>\nstream\n".encode("ascii") + comp + b"\nendstream"
+        c_id = add_obj(c_body)
+        p_body = (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {p.w:.2f} {p.h:.2f}] "
+            f"/Resources << /Font << /F1 {f1_id} 0 R /F2 {f2_id} 0 R >> >> "
+            f"/Contents {c_id} 0 R >>"
+        ).encode("ascii")
+        page_ids.append(add_obj(p_body))
+
+    kids_str = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objs[0] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objs[1] = f"<< /Type /Pages /Kids [{kids_str}] /Count {len(page_ids)} >>".encode("ascii")
+
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: list[int] = [0]
+    for idx, body in enumerate(objs, start=1):
+        offsets.append(len(out))
+        out.extend(f"{idx} 0 obj\n".encode("ascii"))
+        out.extend(body)
+        out.extend(b"\nendobj\n")
+
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+
+    buf = io.BytesIO(bytes(out))
+    buf.seek(0)
+    return buf
+
+
+def render_vector_report_pdf(
+    title: str,
+    subtitle: str,
+    headers: list[str],
+    rows: list[list[Any]],
+    *,
+    kpi_cards: list[tuple[str, str, str]] | None = None,
+    totals_row: list[Any] | None = None,
+    col_weights: list[float] | None = None,
+    pill_cols: set[int] | None = None,
+    landscape: bool = True,
+) -> io.BytesIO:
+    """Render a crisp, infinite-zoom multi-page vector A4 PDF report with wrapping & @KAVIQ watermark."""
+    w, h = (841.89, 595.28) if landscape else (595.28, 841.89)
+    margin = 24.0
+    inner_w = w - margin * 2.0
+    n_cols = max(1, len(headers))
+
+    weights = list(col_weights) if col_weights and len(col_weights) == n_cols else [1.0] * n_cols
+    tot_w = sum(weights) or float(n_cols)
+    col_widths = [(cw / tot_w) * inner_w for cw in weights]
+    col_widths[-1] += inner_w - sum(col_widths)
+
+    pill_set = set(pill_cols or set())
+    num_cols = {
+        c_i for c_i, hdr in enumerate(headers)
+        if _is_numeric_col(hdr, rows, c_i, c_i in pill_set)
+    }
+
+    gen_str = format_ist_display(now_ist_iso())
+    kpis = (kpi_cards or [])[:5]
+    footer_y = h - 30.0
+    th_h = 24.0
+    line_h = 10.0
+    td_fs = 7.4
+    th_fs = 7.6
+    pill_fs = 6.8
+    cell_pad_x = 5.5
+
+    # Pre-compute wrapped lines & exact height for every data row so rows wrap cleanly and never clip
+    prepared_rows: list[tuple[float, list[tuple[bool, list[str], tuple[str, str, str] | None]]]] = []
+    for r in rows:
+        cells: list[tuple[bool, list[str], tuple[str, str, str] | None]] = []
+        max_lines = 1
+        for c_i in range(n_cols):
+            cw = col_widths[c_i]
+            raw_val = r[c_i] if c_i < len(r) else ""
+            txt_val = _normalize_text(raw_val)
+            p_style = _pill_colors(txt_val) if c_i in pill_set else None
+            if p_style:
+                p_txt = _fit_ellipsis(txt_val, pill_fs, max(10.0, cw - 12.0), bold=True)
+                cells.append((True, [p_txt], p_style))
+            else:
+                is_bold = c_i == 0
+                avail_w = max(12.0, cw - cell_pad_x * 2.0)
+                wrapped = _wrap_text(txt_val, td_fs, avail_w, bold=is_bold, max_lines=3)
+                max_lines = max(max_lines, len(wrapped))
+                cells.append((False, wrapped, None))
+        r_h = max(21.0, 9.0 + max_lines * line_h)
+        prepared_rows.append((r_h, cells))
+
+    # Pre-compute totals row height (if present)
+    totals_prepared: tuple[float, list[list[str]]] | None = None
+    if totals_row:
+        t_cells: list[list[str]] = []
+        t_max_lines = 1
+        for c_i in range(n_cols):
+            cw = col_widths[c_i]
+            val = _normalize_text(totals_row[c_i] if c_i < len(totals_row) else "")
+            wrapped = _wrap_text(val, th_fs, max(12.0, cw - cell_pad_x * 2.0), bold=True, max_lines=2)
+            t_max_lines = max(t_max_lines, len(wrapped))
+            t_cells.append(wrapped)
+        t_h = max(24.0, 10.0 + t_max_lines * 10.2)
+        totals_prepared = (t_h, t_cells)
+
+    pages: list[_VectorPage] = []
+    idx = 0
+    total_rows = len(prepared_rows)
+
+    while True:
+        is_first = len(pages) == 0
+        vp = _VectorPage(w, h)
+        vp.rect(0, 0, w, h, fill="#f8fafc")
+
+        # Executive Header Banner
+        hdr_h = 68.0 if is_first else 44.0
+        vp.rect(0, 0, w, hdr_h, fill="#0f172a")
+        vp.rect(0, hdr_h - 3.5, w * 0.56, 3.5, fill="#4f46e5")
+        vp.rect(w * 0.56, hdr_h - 3.5, w * 0.44, 3.5, fill="#f59e0b")
+
+        tag_txt = "UDAAN : HIGH FIVE  ·  JAISALMER"
+        tag_fs = 7.2
+        tag_w = _text_width(tag_txt, tag_fs, bold=True) + 16.0
+        tag_y = 9.5 if is_first else 12.5
+        vp.rounded_rect(margin, tag_y, tag_w, 15.0, 7.5, fill="#312e81", stroke="#818cf8", lw=0.6)
+        vp.text(margin + 8.0, tag_y + 10.1, tag_txt, size=tag_fs, bold=True, color="#fde68a")
+
+        if is_first:
+            title_max_w = inner_w * 0.58
+            fit_title = _fit_ellipsis(title, 16.5, title_max_w, bold=True)
+            vp.text(margin, 49.0, fit_title, size=16.5, bold=True, color="#ffffff")
+
+            sub_max_w = inner_w * 0.46
+            fit_sub = _fit_ellipsis(subtitle, 8.2, sub_max_w, bold=False)
+            vp.text(w - margin, 22.0, fit_sub, size=8.2, bold=False, color="#cbd5e1", align="right")
+            gen_lbl = f"Generated: {gen_str}   |   Records: {total_rows}"
+            vp.text(w - margin, 38.0, gen_lbl, size=8.2, bold=True, color="#93c5fd", align="right")
+            y = hdr_h + 11.0
+        else:
+            cont_lbl = _fit_ellipsis(f"{title} (Continued)", 10.5, inner_w - tag_w - 140.0, bold=True)
+            vp.text(margin + tag_w + 10.0, 23.5, cont_lbl, size=10.5, bold=True, color="#ffffff")
+            vp.text(w - margin, 23.0, gen_str, size=8.0, bold=False, color="#cbd5e1", align="right")
+            y = hdr_h + 10.0
+
+        # Colorful KPI Summary Cards (Page 1 only)
+        if is_first and kpis:
+            gap = 9.0
+            card_w = (inner_w - gap * (len(kpis) - 1)) / len(kpis)
+            card_h = 46.0
+            for k_i, (k_lbl, k_val, k_hex) in enumerate(kpis):
+                cx1 = margin + k_i * (card_w + gap)
+                vp.rounded_rect(cx1, y, card_w, card_h, 6.0, fill="#ffffff", stroke="#e2e8f0", lw=0.7)
+                vp.rounded_rect(cx1, y, 4.5, card_h, 2.2, fill=k_hex)
+                lbl_fit = _fit_ellipsis(k_lbl, 7.2, card_w - 18.0, bold=True)
+                val_fit = _fit_ellipsis(k_val, 13.0, card_w - 18.0, bold=True)
+                vp.text(cx1 + 11.0, y + 17.0, lbl_fit, size=7.2, bold=True, color="#64748b")
+                vp.text(cx1 + 11.0, y + 36.0, val_fit, size=13.0, bold=True, color="#0f172a")
+            y += card_h + 11.0
+
+        # Table Header Row
+        table_top = y
+        vp.rounded_rect(margin, y, inner_w, th_h, 5.0, fill="#1e293b")
+        vp.rect(margin, y + th_h - 6.0, inner_w, 6.0, fill="#1e293b")
+        cx = margin
+        for c_i, h_txt in enumerate(headers):
+            cw = col_widths[c_i]
+            txt = _fit_ellipsis(h_txt, th_fs, cw - cell_pad_x * 2.0, bold=True)
+            if c_i in pill_set:
+                vp.text(cx + cw / 2.0, y + 14.8, txt, size=th_fs, bold=True, color="#ffffff", align="center")
+            elif c_i in num_cols:
+                vp.text(cx + cw - cell_pad_x, y + 14.8, txt, size=th_fs, bold=True, color="#ffffff", align="right")
+            else:
+                vp.text(cx + cell_pad_x, y + 14.8, txt, size=th_fs, bold=True, color="#ffffff", align="left")
+            cx += cw
+        y += th_h
+
+        # Render Rows onto Current Page
+        tot_reserve = (totals_prepared[0] + 6.0) if totals_prepared else 0.0
+        limit_y = footer_y - 10.0
+
+        if total_rows == 0 and is_first:
+            vp.rect(margin, y, inner_w, 34.0, fill="#ffffff")
+            vp.line(margin, y + 34.0, margin + inner_w, y + 34.0, color="#cbd5e1", lw=0.6)
+            vp.text(margin + 12.0, y + 20.0, "No matching records available for this report.", size=8.5, bold=False, color="#64748b")
+            y += 34.0
+        else:
+            row_start = idx
+            while idx < total_rows:
+                row_h, cells = prepared_rows[idx]
+                is_last_row = idx == total_rows - 1
+                needed = row_h + (tot_reserve if is_last_row else 0.0)
+                if (y + needed) > limit_y and idx > row_start:
+                    break
+                if (y + row_h) > limit_y and idx > row_start:
+                    break
+
+                bg = "#ffffff" if ((idx - row_start) % 2 == 0) else "#f8fafc"
+                vp.rect(margin, y, inner_w, row_h, fill=bg)
+                vp.line(margin, y + row_h, margin + inner_w, y + row_h, color="#e2e8f0", lw=0.5)
+
+                cx = margin
+                for c_i in range(n_cols):
+                    cw = col_widths[c_i]
+                    if c_i > 0:
+                        vp.line(cx, y, cx, y + row_h, color="#f1f5f9", lw=0.4)
+                    is_pill, lines, p_style = cells[c_i]
+                    if is_pill and p_style:
+                        p_bg, p_fg, p_bd = p_style
+                        p_txt = lines[0]
+                        tw = _text_width(p_txt, pill_fs, bold=True)
+                        pw = min(cw - 6.0, tw + 12.0)
+                        ph = 14.5
+                        px = cx + (cw - pw) / 2.0
+                        py = y + (row_h - ph) / 2.0
+                        vp.rounded_rect(px, py, pw, ph, 7.0, fill=p_bg, stroke=p_bd, lw=0.55)
+                        vp.text(cx + cw / 2.0, py + 9.6, p_txt, size=pill_fs, bold=True, color=p_fg, align="center")
+                    else:
+                        is_bold = c_i == 0
+                        t_col = "#0f172a" if is_bold else "#334155"
+                        n_lines = len(lines)
+                        block_h = n_lines * line_h
+                        first_base = y + (row_h - block_h) / 2.0 + 7.5
+                        for l_i, line_str in enumerate(lines):
+                            ly = first_base + l_i * line_h
+                            if c_i in num_cols:
+                                vp.text(cx + cw - cell_pad_x, ly, line_str, size=td_fs, bold=is_bold, color=t_col, align="right")
+                            else:
+                                vp.text(cx + cell_pad_x, ly, line_str, size=td_fs, bold=is_bold, color=t_col, align="left")
+                    cx += cw
+
+                y += row_h
+                idx += 1
+
+        # Draw Totals Row cleanly once all data rows are drawn
+        draw_totals_here = idx >= total_rows and totals_prepared is not None and (y + totals_prepared[0] + 4.0) <= limit_y
+        if not draw_totals_here:
+            # Close table side & bottom borders cleanly before footer
+            vp.line(margin, table_top + th_h, margin, y, color="#cbd5e1", lw=0.7)
+            vp.line(margin + inner_w, table_top + th_h, margin + inner_w, y, color="#cbd5e1", lw=0.7)
+            vp.line(margin, y, margin + inner_w, y, color="#cbd5e1", lw=0.7)
+        else:
+            vp.line(margin, table_top + th_h, margin, y, color="#cbd5e1", lw=0.7)
+            vp.line(margin + inner_w, table_top + th_h, margin + inner_w, y, color="#cbd5e1", lw=0.7)
+            t_h, t_cells = totals_prepared  # type: ignore[misc]
+            y += 3.5
+            vp.rounded_rect(margin, y, inner_w, t_h, 5.0, fill="#eef2ff", stroke="#4f46e5", lw=1.1)
+            cx = margin
+            for c_i in range(n_cols):
+                cw = col_widths[c_i]
+                lines = t_cells[c_i]
+                n_lines = len(lines)
+                block_h = n_lines * 10.2
+                first_base = y + (t_h - block_h) / 2.0 + 7.8
+                for l_i, line_str in enumerate(lines):
+                    if not line_str:
+                        continue
+                    ly = first_base + l_i * 10.2
+                    if c_i in pill_set:
+                        vp.text(cx + cw / 2.0, ly, line_str, size=th_fs, bold=True, color="#312e81", align="center")
+                    elif c_i in num_cols:
+                        vp.text(cx + cw - cell_pad_x, ly, line_str, size=th_fs, bold=True, color="#312e81", align="right")
+                    else:
+                        vp.text(cx + cell_pad_x, ly, line_str, size=th_fs, bold=True, color="#312e81", align="left")
+                cx += cw
+            y += t_h
+
+        pages.append(vp)
+        if idx >= total_rows and (totals_prepared is None or draw_totals_here):
+            break
+
+    # Consistent Footer & @KAVIQ Watermark on Every Page
+    total_pages = len(pages)
+    wm_txt = _normalize_text(DEVELOPER_WATERMARK)
+    for p_i, p in enumerate(pages, start=1):
+        p.line(margin, footer_y, w - margin, footer_y, color="#cbd5e1", lw=0.6)
+        p.text(margin, footer_y + 13.0, "UDAAN : HIGH FIVE  ·  Official PDF Report", size=7.2, bold=False, color="#64748b", align="left")
+        p.text(w / 2.0, footer_y + 13.0, wm_txt, size=7.4, bold=True, color="#4f46e5", align="center")
+        p.text(w - margin, footer_y + 13.0, f"Page {p_i} of {total_pages}", size=7.2, bold=True, color="#475569", align="right")
+
+    return _assemble_pdf(pages)

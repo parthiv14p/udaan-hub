@@ -15,7 +15,6 @@ import tempfile
 import threading
 import time
 import zipfile
-from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from typing import Any
@@ -51,6 +50,7 @@ from .db import (
     get_database_url,
     get_setting,
     init_db,
+    now_ist,
     now_ist_iso,
     record_audit,
     release_request_pg_conn,
@@ -127,6 +127,11 @@ ROLE_LABELS = {
     "finance": "Financer (Add / Update Money Only)",
     "viewer": "Viewer (Read-Only · Cannot Edit)",
 }
+
+
+def _csv_safe(vals: list[Any]) -> list[Any]:
+    """Prefix text cells that a spreadsheet would otherwise execute as a formula."""
+    return ["'" + v if isinstance(v, str) and re.match(r"[=@\t]|[+-](?![\d ]+$)", v) else v for v in vals]
 
 
 def _actor_name() -> str:
@@ -638,7 +643,7 @@ def inject_globals():
     )
     return {
         "csrf": csrf_token(),
-        "now": datetime.now().strftime("%d %b %Y, %I:%M %p"),
+        "now": now_ist().strftime("%d %b %Y, %I:%M %p"),
         "badges": badges,
         "current_user": session.get("username", "admin"),
         "current_role": cur_role,
@@ -667,6 +672,11 @@ def inr_filter(amount: Any) -> str:
         return f"₹{int(amount):,}"
     except (TypeError, ValueError):
         return str(amount)
+
+
+@bp.app_template_filter("ist")
+def ist_filter(raw: Any) -> str:
+    return format_ist_display(raw)
 
 
 @bp.app_template_filter("zone_label")
@@ -698,8 +708,12 @@ def handle_internal_error(exc: BaseException):
     print(f"[UDAAN HUB] Unhandled 500 error on {request.path}: {exc}")
     if _is_json_request() or request.path.startswith("/api/"):
         return jsonify({"ok": False, "error": f"Server error: {type(exc).__name__}. Check Render logs for details."}), 500
-    flash(f"Something went wrong while loading {request.path} ({type(exc).__name__}).", "error")
-    return redirect(url_for("main.login")) if not session.get("user_id") else redirect(url_for("main.dashboard")), 302
+    # Render in place: redirecting to the dashboard loops forever when the dashboard itself is failing.
+    msg = "Something went wrong while loading this page. Please try again in a moment."
+    try:
+        return render_template("error.html", code=500, message=msg), 500
+    except Exception:
+        return Response(f"<h1>Error 500</h1><p>{msg}</p>", status=500, mimetype="text/html")
 
 
 @bp.get("/health")
@@ -814,10 +828,11 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
                 COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
                 COALESCE(SUM(CASE WHEN payment_status = 'Rejected' THEN 1 ELSE 0 END), 0) AS rejected,
                 COALESCE(SUM(CASE WHEN checked_in = 1 THEN 1 ELSE 0 END), 0) AS checked_in,
-                COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS revenue,
-                COALESCE(SUM(CASE WHEN payment_status != 'Rejected' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS expected_revenue,
+                COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS revenue,
+                COALESCE(SUM(CASE WHEN payment_status != 'Rejected' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS expected_revenue,
                 COALESCE(SUM(CASE WHEN payment_status = 'Paid' AND (email_sent_at IS NULL OR email_sent_at = '') AND TRIM(COALESCE(email, '')) != '' THEN 1 ELSE 0 END), 0) AS missing_emails
-            FROM registrations
+            FROM registrations r
+            LEFT JOIN slabs s ON s.id = r.slab_id
             """
         ).fetchone()
         recent = con.execute(
@@ -1274,7 +1289,7 @@ def registration_form(rid: int | None = None):
         audit_entry: tuple[str, str, str] | None = None
         with db_conn() as con:
             if row:
-                new_utr = ocr_reference or row["ocr_reference"]
+                new_utr = (ocr_reference or None) if "ocr_reference" in request.form else row["ocr_reference"]
                 new_ocr_status = row["ocr_status"]
                 if ocr_reference and not new_ocr_status:
                     new_ocr_status = "Manual UTR recorded"
@@ -1314,8 +1329,9 @@ def registration_form(rid: int | None = None):
                         rid,
                     ),
                 )
+                if payment_status != row["payment_status"]:
+                    _sync_linked_invoice_status(con, [int(rid)], payment_status)
                 audit_entry = ("Updated registration", f"UDAAN-{rid:04d} · {name}", f"{slab['name']} · {payment_status}")
-                publish_event("registration_updated", f"Updated registration: {name}", scope="all", extra={"id": rid})
                 flash("Registration updated.", "success")
             else:
                 init_ocr_status = "Manual UTR recorded" if ocr_reference else None
@@ -1351,18 +1367,18 @@ def registration_form(rid: int | None = None):
                         payment_file,
                         id_file,
                         secrets.token_urlsafe(20),
-                        datetime.now().isoformat(timespec="seconds"),
+                        now_ist_iso(),
                     ),
                 ).fetchone()
                 target_rid = int(inserted["id"])
                 audit_entry = ("Added registration", f"UDAAN-{target_rid:04d} · {name}", f"{slab['name']} · ₹{resolved_amount or 0} · {payment_status}")
-                publish_event(
-                    "registration_created",
-                    f"New registration: {name}",
-                    scope="all",
-                    extra={"id": target_rid},
-                )
                 flash("Registration saved.", "success")
+
+        # Notify other devices only after the record is committed, otherwise they reload stale data.
+        if row:
+            publish_event("registration_updated", f"Updated registration: {name}", scope="all", extra={"id": rid})
+        else:
+            publish_event("registration_created", f"New registration: {name}", scope="all", extra={"id": target_rid})
 
         if audit_entry:
             record_audit(_actor_name(), audit_entry[0], audit_entry[1], audit_entry[2])
@@ -1545,6 +1561,22 @@ def merge_registrations(rid: int):
             else (keep_d.get("ocr_amount") if keep_d.get("ocr_amount") is not None else drop_d.get("ocr_amount"))
         )
 
+        # Partner, logistics and gate progress belong to the person, so carry them over from the dropped record.
+        new_guests = max(1, int(keep_d.get("guest_count") or 1))
+        if use_drop_slab or (drop_d.get("partner_name") and not keep_d.get("partner_name")):
+            new_guests = max(new_guests, int(drop_d.get("guest_count") or 1))
+
+        def _either_flag(flag: str) -> tuple[int, Any]:
+            if int(keep_d.get(flag) or 0):
+                return 1, keep_d.get(f"{flag}_at")
+            if int(drop_d.get(flag) or 0):
+                return 1, drop_d.get(f"{flag}_at")
+            return 0, None
+
+        new_checked, new_checked_at = _either_flag("checked_in")
+        new_kit, new_kit_at = _either_flag("kit_issued")
+        new_boarded, new_boarded_at = _either_flag("boarded")
+
         notes_parts = []
         for raw_n in (keep_d.get("notes") or "", drop_d.get("notes") or ""):
             cleaned = raw_n.strip()
@@ -1586,7 +1618,19 @@ def merge_registrations(rid: int):
                 ocr_reference = ?,
                 ocr_status = ?,
                 email_sent_at = ?,
-                notes = ?
+                notes = ?,
+                guest_count = ?,
+                partner_name = ?,
+                partner_food = ?,
+                room = ?,
+                transport = ?,
+                review_note = ?,
+                checked_in = ?,
+                checked_in_at = ?,
+                kit_issued = ?,
+                kit_issued_at = ?,
+                boarded = ?,
+                boarded_at = ?
             WHERE id = ?
             """,
             (
@@ -1608,9 +1652,24 @@ def merge_registrations(rid: int):
                 keep_d.get("ocr_status") or drop_d.get("ocr_status") or None,
                 keep_d.get("email_sent_at") or drop_d.get("email_sent_at") or None,
                 merged_notes,
+                new_guests,
+                keep_d.get("partner_name") or drop_d.get("partner_name") or None,
+                keep_d.get("partner_food") or drop_d.get("partner_food") or None,
+                keep_d.get("room") or drop_d.get("room") or None,
+                keep_d.get("transport") or drop_d.get("transport") or None,
+                keep_d.get("review_note") or drop_d.get("review_note") or None,
+                new_checked,
+                new_checked_at,
+                new_kit,
+                new_kit_at,
+                new_boarded,
+                new_boarded_at,
                 keep_id,
             ),
         )
+        # Repoint invoices first; an orphaned invoice would create a duplicate registration when next updated.
+        con.execute("UPDATE invoices SET registration_id = ? WHERE registration_id = ?", (keep_id, drop_id))
+        _sync_linked_invoice_status(con, [int(keep_id)], new_status)
         con.execute("DELETE FROM registrations WHERE id = ?", (drop_id,))
 
     msg = f"Merged UDAAN-{drop_id:04d} ({drop_d['name']}) into UDAAN-{keep_id:04d} ({keep_d['name']})."
@@ -1668,7 +1727,18 @@ def catering_sheet():
         pending_passes=pending_passes,
         couple_notes=couple_notes,
         catering_copy_text=catering_copy_text,
-        generated_at=datetime.now().strftime("%d %b %Y, %I:%M %p"),
+        generated_at=now_ist().strftime("%d %b %Y, %I:%M %p"),
+    )
+
+
+def _sync_linked_invoice_status(con: Any, rids: list[int], status: str) -> None:
+    """Keep invoices linked to registrations on the same Paid/Pending status."""
+    if not rids or status not in ("Paid", "Pending"):
+        return
+    placeholders = ", ".join("?" for _ in rids)
+    con.execute(
+        f"UPDATE invoices SET invoice_status = ? WHERE registration_id IN ({placeholders})",
+        (status, *rids),
     )
 
 
@@ -1801,7 +1871,7 @@ def create_unclaimed_payment():
                 notes,
                 2 if "couple" in str(slab["name"]).lower() else 1,
                 secrets.token_urlsafe(20),
-                datetime.now().isoformat(timespec="seconds"),
+                now_ist_iso(),
             ),
         ).fetchone()
         new_id = int(inserted["id"])
@@ -1958,7 +2028,7 @@ def send_missing_emails():
         rid = int(t["id"])
         try:
             send_payment_confirmation(rid)
-            sent_at = datetime.now().isoformat(timespec="seconds")
+            sent_at = now_ist_iso()
             with db_conn() as con:
                 con.execute("UPDATE registrations SET email_sent_at = ? WHERE id = ?", (sent_at, rid))
             sent += 1
@@ -2039,12 +2109,13 @@ def bulk_approve_registrations():
                 f"UPDATE registrations SET payment_status = 'Paid' WHERE id IN ({ph2})",
                 tuple(to_approve),
             )
+            _sync_linked_invoice_status(con, to_approve, "Paid")
             approved_count = len(to_approve)
 
     for rid in to_approve:
         try:
             send_payment_confirmation(rid)
-            sent_at = datetime.now().isoformat(timespec="seconds")
+            sent_at = now_ist_iso()
             with db_conn() as con:
                 con.execute("UPDATE registrations SET email_sent_at = ? WHERE id = ?", (sent_at, rid))
             emailed_count += 1
@@ -2085,7 +2156,7 @@ def expenses():
         if payment_status not in {"Paid", "Pending"}:
             payment_status = "Paid"
         payment_method = request.form.get("payment_method", "").strip()
-        expense_date = request.form.get("expense_date", "").strip() or datetime.now().strftime("%Y-%m-%d")
+        expense_date = request.form.get("expense_date", "").strip() or now_ist().strftime("%Y-%m-%d")
         notes = request.form.get("notes", "").strip()
 
         if not title or amount is None or amount < 0:
@@ -2103,7 +2174,7 @@ def expenses():
             flash(str(exc), "error")
             return redirect(url_for("main.expenses"))
 
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist_iso()
         with db_conn() as con:
             if eid:
                 existing = con.execute("SELECT id FROM expenses WHERE id = ?", (eid,)).fetchone()
@@ -2145,7 +2216,7 @@ def expenses():
     with db_conn() as con:
         rows = con.execute("SELECT * FROM expenses ORDER BY expense_date DESC, id DESC").fetchall()
         rev_row = con.execute(
-            "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS rev FROM registrations"
+            "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS rev FROM registrations r LEFT JOIN slabs s ON s.id = r.slab_id"
         ).fetchone()
         spon_row = con.execute(
             "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Received' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS rev FROM sponsorships"
@@ -2210,7 +2281,7 @@ def expenses():
         collected_reg_rev=collected_reg_rev,
         collected_spon_rev=collected_spon_rev,
         net_balance=net_balance,
-        today_str=datetime.now().strftime("%Y-%m-%d"),
+        today_str=now_ist().strftime("%Y-%m-%d"),
     )
 
 
@@ -2286,9 +2357,7 @@ def expenses_csv():
             row["expense_date"],
             row["notes"],
         ]
-        writer.writerow(
-            ["'" + v if isinstance(v, str) and re.match(r"[=@\t]|[+-](?![\d ]+$)", v) else v for v in vals]
-        )
+        writer.writerow(_csv_safe(vals))
     mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
     return send_file(mem, mimetype="text/csv", as_attachment=True, download_name="udaan-expenses.csv")
 
@@ -2316,7 +2385,7 @@ def sponsorships():
             payment_status = "Received"
         payment_method = request.form.get("payment_method", "").strip()
         utr_reference = request.form.get("utr_reference", "").strip()[:40]
-        received_date = request.form.get("received_date", "").strip() or datetime.now().strftime("%Y-%m-%d")
+        received_date = request.form.get("received_date", "").strip() or now_ist().strftime("%Y-%m-%d")
         notes = request.form.get("notes", "").strip()
 
         if not sponsor_name or amount is None or amount < 0:
@@ -2334,7 +2403,7 @@ def sponsorships():
             flash(str(exc), "error")
             return redirect(url_for("main.sponsorships"))
 
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist_iso()
         with db_conn() as con:
             if sid:
                 existing = con.execute("SELECT id FROM sponsorships WHERE id = ?", (sid,)).fetchone()
@@ -2390,7 +2459,7 @@ def sponsorships():
     with db_conn() as con:
         rows = con.execute("SELECT * FROM sponsorships ORDER BY CASE payment_status WHEN 'Pledged' THEN 0 ELSE 1 END, received_date DESC, id DESC").fetchall()
         reg_row = con.execute(
-            "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS rev FROM registrations"
+            "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS rev FROM registrations r LEFT JOIN slabs s ON s.id = r.slab_id"
         ).fetchone()
         exp_row = con.execute("SELECT COALESCE(SUM(amount), 0) AS exp FROM expenses").fetchone()
         if edit_id:
@@ -2433,7 +2502,7 @@ def sponsorships():
         total_funds=total_funds,
         total_exp=total_exp,
         net_balance=net_balance,
-        today_str=datetime.now().strftime("%Y-%m-%d"),
+        today_str=now_ist().strftime("%Y-%m-%d"),
     )
 
 
@@ -2496,9 +2565,7 @@ def sponsorships_csv():
             row["received_date"],
             row["notes"],
         ]
-        writer.writerow(
-            ["'" + v if isinstance(v, str) and re.match(r"[=@\t]|[+-](?![\d ]+$)", v) else v for v in vals]
-        )
+        writer.writerow(_csv_safe(vals))
     mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
     return send_file(mem, mimetype="text/csv", as_attachment=True, download_name="udaan-sponsorships.csv")
 
@@ -2596,7 +2663,7 @@ def payment_action(rid: int, action: str):
     if action == "approve":
         try:
             send_payment_confirmation(rid)
-            email_sent_at = datetime.now().isoformat(timespec="seconds")
+            email_sent_at = now_ist_iso()
             with db_conn() as con:
                 con.execute("UPDATE registrations SET email_sent_at = ? WHERE id = ?", (email_sent_at, rid))
             msg = "Payment approved and confirmation email sent."
@@ -2632,7 +2699,7 @@ def payment_action(rid: int, action: str):
 def resend_confirmation(rid: int):
     try:
         send_payment_confirmation(rid)
-        sent_at = datetime.now().isoformat(timespec="seconds")
+        sent_at = now_ist_iso()
         with db_conn() as con:
             con.execute("UPDATE registrations SET email_sent_at = ? WHERE id = ?", (sent_at, rid))
         publish_event("email_sent", "Confirmation email sent", scope="payments", extra={"id": rid})
@@ -2742,9 +2809,12 @@ def slab_email_preview(sid: int):
 def operations():
     if request.method == "POST":
         rid = request.form.get("rid", type=int)
-        room = request.form.get("room", "").strip() if "room" in request.form else (row["room"] or "" if row else "")
-        transport = request.form.get("transport", "").strip() if "transport" in request.form else (row["transport"] or "" if row else "")
         with db_conn() as con:
+            row = con.execute("SELECT room, transport FROM registrations WHERE id = ?", (rid,)).fetchone()
+            if not row:
+                abort(404)
+            room = request.form["room"].strip() if "room" in request.form else (row["room"] or "")
+            transport = request.form["transport"].strip() if "transport" in request.form else (row["transport"] or "")
             con.execute(
                 "UPDATE registrations SET room = ?, transport = ? WHERE id = ?",
                 (room, transport, rid),
@@ -2807,7 +2877,7 @@ def toggle_kit_issued(rid: int):
 
 
 def _set_checkin_state(token: str, checked_in: int) -> dict[str, Any]:
-    ts = datetime.now().isoformat(timespec="seconds") if checked_in else None
+    ts = now_ist_iso() if checked_in else None
     with db_conn() as con:
         r = con.execute("SELECT id, name FROM registrations WHERE qr_token = ?", (token,)).fetchone()
         if not r:
@@ -2934,7 +3004,7 @@ def announcements():
             with db_conn() as con:
                 con.execute(
                     "INSERT INTO announcements(title, body, created_at) VALUES(?, ?, ?)",
-                    (title, body, datetime.now().isoformat(timespec="seconds")),
+                    (title, body, now_ist_iso()),
                 )
             publish_event("announcement_created", f"Notice published: {title}", scope="all")
             flash("Announcement published.", "success")
@@ -3282,9 +3352,7 @@ def reports_csv():
             row["checked_in_at"],
             row["created_at"],
         ]
-        writer.writerow(
-            ["'" + v if isinstance(v, str) and re.match(r"[=@\t]|[+-](?![\d ]+$)", v) else v for v in vals]
-        )
+        writer.writerow(_csv_safe(vals))
     mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
     fname = "udaan-hub-filtered.csv" if has_filters else "udaan-hub-report.csv"
     return send_file(mem, mimetype="text/csv", as_attachment=True, download_name=fname)
@@ -3304,7 +3372,7 @@ def export_registrations_pdf():
     table_rows = []
     for r in filtered:
         guest_lbl = r["name"] + (f" & {r['partner_name']}" if r["partner_name"] else "")
-        food_lbl = format_food_label(r["food"]) + (f"+{r['partner_food']}" if r["partner_food"] else "")
+        food_lbl = format_food_label(r["food"]) + (f" + {format_food_label(r['partner_food'])}" if r["partner_food"] else "")
         loc = " / ".join(x for x in (r["room"] or "", r["transport"] or "") if x) or "—"
         gate_lbl = "Checked In" if int(r["checked_in"] or 0) == 1 else "Waiting"
         amt_val = int(r["amount"] or 0)
@@ -3333,8 +3401,8 @@ def export_registrations_pdf():
         ],
         headers=["Pass ID", "Delegate & Partner", "Phone", "Home Club", "Slab", "Zone", "Food", "Amount", "Status", "Room / Coach", "Gate"],
         rows=table_rows,
-        totals_row=["TOTAL", f"{len(filtered)} Passes", "", f"{total_guests} Guests", "", "", "", f"₹{paid_amt + pend_amt:,}", f"{len(paid_rows)} Paid", "", f"{checked_cnt} In"],
-        col_weights=[1.0, 1.85, 1.15, 1.4, 1.1, 0.85, 0.9, 0.95, 0.95, 1.25, 0.95],
+        totals_row=["TOTAL", f"{len(filtered)} Passes · {total_guests} Guests", "", "", "", "", "", f"₹{paid_amt + pend_amt:,}", f"{len(paid_rows)} Paid", "", f"{checked_cnt} In"],
+        col_weights=[0.90, 2.10, 1.02, 1.42, 1.08, 0.84, 1.04, 0.92, 0.88, 1.25, 0.90],
         pill_cols={5, 6, 8, 10},
     )
     fname = "UDAAN-Registrations-Filtered.pdf" if has_filters else "UDAAN-Registrations-Report.pdf"
@@ -3346,7 +3414,7 @@ def export_registrations_pdf():
 @role_required("admin")
 def backup():
     mem = export_backup_zip_bytes()
-    return send_file(mem, as_attachment=True, download_name=f"udaan-backup-{datetime.now():%Y%m%d-%H%M}.zip")
+    return send_file(mem, as_attachment=True, download_name=f"udaan-backup-{now_ist():%Y%m%d-%H%M}.zip")
 
 
 @bp.post("/restore-backup")
@@ -3519,6 +3587,7 @@ def account():
                         if uid == session.get("user_id"):
                             session["sv"] = int(session.get("sv") or 1) + 1
                 if target_name:
+                    _invalidate_user_cache(uid)
                     record_audit(_actor_name(), "Reset phone lock", target_name, "Cleared registered phones & signed out active sessions")
                     flash(f"Cleared phone lock for '{target_name}'. Their next login will lock to that phone.", "success")
             return redirect(url_for("main.account"))
@@ -4597,7 +4666,7 @@ def export_invoices_csv():
     writer = csv.writer(buf)
     writer.writerow(["Invoice No", "Date (IST)", "Delegate", "Email", "Phone", "Slab", "Entries", "Total INR", "Status", "UTR Ref", "Emailed To", "Emailed At"])
     for r in rows:
-        writer.writerow([
+        writer.writerow(_csv_safe([
             r["invoice_no"],
             format_ist_display(r["created_at"]),
             r["delegate_name"],
@@ -4610,7 +4679,7 @@ def export_invoices_csv():
             r["utr_ref"] or "",
             r["emailed_to"] or "",
             format_ist_display(r["emailed_at"]) if r["emailed_at"] else "",
-        ])
+        ]))
     out = ("\ufeff" + buf.getvalue()).encode("utf-8")
     return Response(
         out,
@@ -4842,7 +4911,7 @@ def export_rooms_csv():
     w = csv.writer(buf)
     w.writerow(["Pass ID", "Room No", "Primary Delegate", "Partner", "Guests", "Phone", "Home Club", "Slab", "Zone", "Food", "Payment", "Checked In"])
     for r in rows:
-        w.writerow([
+        w.writerow(_csv_safe([
             f"UDAAN-{int(r['id']):04d}",
             r["room"] or "Unassigned",
             r["name"],
@@ -4855,7 +4924,7 @@ def export_rooms_csv():
             format_food_label(r["food"]) + (f" + {r['partner_food']}" if r["partner_food"] else ""),
             r["payment_status"],
             "Yes" if r["checked_in"] else "No",
-        ])
+        ]))
     return Response(
         ("\ufeff" + buf.getvalue()).encode("utf-8"),
         mimetype="text/csv; charset=utf-8",
@@ -5169,9 +5238,10 @@ def _fetch_financial_pnl() -> dict[str, Any]:
                 COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN 1 ELSE 0 END), 0) AS paid_passes,
                 COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending_passes,
                 COALESCE(SUM(COALESCE(guest_count, 1)), 0) AS total_guests,
-                COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS reg_paid,
-                COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS reg_pending
-            FROM registrations
+                COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS reg_paid,
+                COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS reg_pending
+            FROM registrations r
+            LEFT JOIN slabs s ON s.id = r.slab_id
             WHERE payment_status != 'Rejected'
             """
         ).fetchone()

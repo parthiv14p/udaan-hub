@@ -352,7 +352,7 @@
         {% endif %}
 
         {% if r.payment_status == 'Paid' and r.email_sent_at %}
-          <p class="sub-text" style="margin-top:10px;color:var(--success)">✓ Confirmation email sent at {{ r.email_sent_at }}</p>
+          <p class="sub-text" style="margin-top:10px;color:var(--success)">✓ Confirmation email sent at {{ r.email_sent_at|ist }}</p>
         {% endif %}
       </article>
     {% endfor %}

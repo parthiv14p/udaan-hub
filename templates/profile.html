@@ -175,7 +175,7 @@
         <article class="card ig-activity-card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
             <span class="pill {{ 'paid' if log.category in ('Payments', 'Sponsorships') else ('pending' if log.category == 'Expenses' else 'neutral') }}">{{ log.category }}</span>
-            <span class="sub-text mono" style="margin:0;font-size:11.5px">{{ log.created_at }}</span>
+            <span class="sub-text mono" style="margin:0;font-size:11.5px">{{ log.created_at|ist }}</span>
           </div>
           <strong style="font-size:14px;display:block">{{ log.action }}</strong>
           {% if log.target %}
@@ -284,7 +284,7 @@
               <div class="merge-donor-box" style="margin:0;display:flex;align-items:center;justify-content:space-between;gap:10px">
                 <div>
                   <strong>{{ d.target or 'Phone / Browser' }}</strong>
-                  <div class="sub-text mono" style="margin:2px 0 0">{{ d.details or '' }}{% if d.details %} · {% endif %}{{ d.created_at }}</div>
+                  <div class="sub-text mono" style="margin:2px 0 0">{{ d.details or '' }}{% if d.details %} · {% endif %}{{ d.created_at|ist }}</div>
                 </div>
                 <span class="pill paid">Signed In</span>
               </div>

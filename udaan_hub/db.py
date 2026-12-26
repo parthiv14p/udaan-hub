@@ -12,9 +12,14 @@ from typing import Any, Iterator
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
+def now_ist() -> datetime:
+    """Current time in Indian Standard Time, whatever timezone the server runs in (cloud hosts use UTC)."""
+    return datetime.now(IST)
+
+
 def now_ist_iso() -> str:
     """Return current timestamp in Indian Standard Time (+05:30) down to seconds."""
-    return datetime.now(IST).isoformat(timespec="seconds")
+    return now_ist().isoformat(timespec="seconds")
 
 
 def format_ist_display(raw: Any) -> str:

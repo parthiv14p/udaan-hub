@@ -80,7 +80,7 @@
     </div>
     {% if last_sync_message %}
       <div class="flash {{ 'success' if last_sync_status == 'ok' else 'error' }}" style="margin-bottom:12px">
-        {{ last_sync_message }}{% if last_sync_at %} · <span class="mono">{{ last_sync_at[11:19] }}</span>{% endif %}
+        {{ last_sync_message }}{% if last_sync_at %} · <span class="mono">{{ last_sync_at|ist }}</span>{% endif %}
       </div>
     {% endif %}
     <div class="actions-row">

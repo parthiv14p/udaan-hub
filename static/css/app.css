@@ -2367,9 +2367,12 @@ details > summary::-webkit-details-marker {
 
 @media print {
   .topbar,
+  .sidebar,
+  .sidebar-backdrop,
   .hero-band,
   .mobile-tabbar,
   .no-print,
+  .noprint,
   .toast-stack,
   .modal-backdrop,
   .sheet-backdrop,
@@ -2378,11 +2381,14 @@ details > summary::-webkit-details-marker {
   }
   body,
   .app-shell,
+  .workspace-shell,
+  .main-stage,
   .page-content {
     background: #fff !important;
     color: #000 !important;
     padding: 0 !important;
     margin: 0 !important;
+    display: block !important;
   }
   .print-only-head {
     display: block;

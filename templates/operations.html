@@ -49,7 +49,7 @@
                 {{ 'Checked in' if r.checked_in else 'Not checked in' }}
               </span>
               {% if r.checked_in_at %}
-                <span class="sub-text mono">{{ r.checked_in_at[11:16] }}</span>
+                <span class="sub-text mono">{{ r.checked_in_at|ist }}</span>
               {% endif %}
             </td>
             <td>

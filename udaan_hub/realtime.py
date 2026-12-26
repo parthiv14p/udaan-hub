@@ -3,10 +3,9 @@ from __future__ import annotations
 import json
 import queue
 import threading
-from datetime import datetime
 from typing import Any
 
-from .db import format_ist_display, get_setting, now_ist_iso, register_audit_listener
+from .db import format_ist_display, get_setting, now_ist, now_ist_iso, register_audit_listener
 
 
 def format_admin_alert(entry: dict[str, Any]) -> dict[str, Any]:
@@ -130,7 +129,7 @@ class EventBroker:
             "scope": scope,
             "message": message,
             "version": version,
-            "at": datetime.now().strftime("%H:%M:%S"),
+            "at": now_ist().strftime("%H:%M:%S"),
         }
         if extra:
             payload.update(extra)

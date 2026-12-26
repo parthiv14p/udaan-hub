@@ -23,7 +23,7 @@
       document.documentElement.setAttribute("data-theme", "dark");
     }
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=31">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=32">
 </head>
 <body data-authenticated="{{ '1' if session.get('user_id') else '0' }}" data-role="{{ current_role if session.get('user_id') else 'guest' }}">
   <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
@@ -518,9 +518,9 @@
   {% endif %}
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='js/app.js') }}?v=28" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=29" defer></script>
   {% if session.get('user_id') and current_role == 'admin' %}
-    <script src="{{ url_for('static', filename='js/invoices.js') }}?v=8" defer></script>
+    <script src="{{ url_for('static', filename='js/invoices.js') }}?v=9" defer></script>
   {% endif %}
 </body>
 </html>

@@ -65,7 +65,7 @@ def save_upload_bytes(raw_bytes: bytes, ext: str, content_type: str = "") -> str
                 VALUES(?, ?, ?, ?)
                 ON CONFLICT(filename) DO UPDATE SET content_type = excluded.content_type, data = excluded.data
                 """,
-                (name, ctype, raw_bytes, datetime.now().isoformat(timespec="seconds")),
+                (name, ctype, raw_bytes, now_ist_iso()),
             )
     return name
 
@@ -500,7 +500,7 @@ def sync_one_google_sheet(
             name = parsed["name"]
             phone = parsed["phone"]
             raw_ts = parsed["raw_ts"]
-            timestamp = raw_ts or datetime.now().isoformat(timespec="seconds")
+            timestamp = raw_ts or now_ist_iso()
 
             if not name or not phone:
                 skipped += 1
@@ -785,7 +785,7 @@ def sync_google_sheets(notify: bool = True) -> tuple[int, int]:
         except Exception as exc:
             errors.append(f"{slab_name}: {exc}")
 
-    now_str = datetime.now().isoformat(timespec="seconds")
+    now_str = now_ist_iso()
     set_setting("last_sync_at", now_str)
 
     if errors:
@@ -1372,9 +1372,11 @@ def apply_ocr_text(rid: int, text: str) -> dict[str, Any]:
         else:
             status = "Unclear screenshot, verify manually"
 
+        # An unreadable scan must never wipe a UTR already entered by the delegate or finance team.
+        saved_utr = utr or row["ocr_reference"] or None
         con.execute(
             "UPDATE registrations SET ocr_amount = ?, ocr_reference = ?, ocr_status = ? WHERE id = ?",
-            (detected, utr, status, rid),
+            (detected, saved_utr, status, rid),
         )
 
     publish_event("payment_ocr", status, scope="payments", extra={"id": rid})
@@ -1387,7 +1389,7 @@ def apply_ocr_text(rid: int, text: str) -> dict[str, Any]:
         "fallback": None,
         "row": {
             "ocr_amount": detected,
-            "ocr_reference": utr,
+            "ocr_reference": saved_utr,
             "ocr_status": status,
         },
     }
@@ -1870,214 +1872,54 @@ def render_colorful_report_pdf(
     pill_cols: set[int] | None = None,
     landscape: bool = True,
 ) -> io.BytesIO:
-    """Render a multi-page colorful A4 structured PDF report with KPI cards, zebra rows & @KAVIQ watermark."""
-    from PIL import Image, ImageDraw
+    """Render a crisp, infinite-zoom multi-page vector A4 PDF report with wrapping & @KAVIQ watermark."""
+    from .pdf_report import render_vector_report_pdf
 
-    w, h = (1754, 1240) if landscape else (1240, 1754)
-    margin = 44
-    inner_w = w - margin * 2
-    n_cols = max(1, len(headers))
-    weights = list(col_weights) if col_weights and len(col_weights) == n_cols else [1.0] * n_cols
-    tot_w = sum(weights) or float(n_cols)
-    col_widths = [int(round((cw / tot_w) * inner_w)) for cw in weights]
-    col_widths[-1] += inner_w - sum(col_widths)
-
-    f_title = _pick_ttf_font(34, bold=True)
-    f_sub = _pick_ttf_font(17, bold=False)
-    f_badge = _pick_ttf_font(14, bold=True)
-    f_kpi_val = _pick_ttf_font(26, bold=True)
-    f_kpi_lbl = _pick_ttf_font(14, bold=False)
-    f_th = _pick_ttf_font(15, bold=True)
-    f_td = _pick_ttf_font(14, bold=False)
-    f_td_bold = _pick_ttf_font(14, bold=True)
-    f_pill = _pick_ttf_font(13, bold=True)
-    f_foot = _pick_ttf_font(13, bold=False)
-
-    sup_rs = _pdf_font_supports(f_td, "₹") and _pdf_font_supports(f_kpi_val, "₹")
-    sup_dot = _pdf_font_supports(f_sub, "·")
-
-    def s(v: Any) -> str:
-        return _pdf_safe_str(v, sup_rs, sup_dot)
-
-    gen_str = format_ist_display(now_ist_iso())
-    pill_set = set(pill_cols or set())
-    row_h = 44
-    th_h = 42
-    footer_y = h - 54
-    kpis = (kpi_cards or [])[:5]
-
-    pages: list[Any] = []
-    idx = 0
-    total_rows = len(rows)
-
-    while True:
-        is_first = len(pages) == 0
-        img = Image.new("RGB", (w, h), "#f8fafc")
-        draw = ImageDraw.Draw(img)
-
-        # Header Gradient/Banner
-        hdr_h = 112 if is_first else 82
-        draw.rectangle([(0, 0), (w, hdr_h)], fill="#0f172a")
-        draw.rectangle([(0, hdr_h - 6), (w, hdr_h)], fill="#4f46e5")
-        draw.rectangle([(int(w * 0.55), hdr_h - 6), (w, hdr_h)], fill="#f59e0b")
-
-        tag_txt = s("UDAAN : HIGH FIVE  ·  JAISALMER")
-        tag_w = int(draw.textlength(tag_txt, font=f_badge)) + 26
-        draw.rounded_rectangle([(margin, 16), (margin + tag_w, 42)], radius=12, fill="#312e81", outline="#818cf8", width=1)
-        draw.text((margin + 13, 22), tag_txt, fill="#fde68a", font=f_badge)
-
-        if is_first:
-            draw.text((margin, 50), s(title), fill="#ffffff", font=f_title)
-            draw.text((w - margin - int(draw.textlength(s(subtitle), font=f_sub)), 24), s(subtitle), fill="#cbd5e1", font=f_sub)
-            gen_lbl = s(f"Generated: {gen_str}  |  Records: {total_rows}")
-            draw.text((w - margin - int(draw.textlength(gen_lbl, font=f_sub)), 56), gen_lbl, fill="#93c5fd", font=f_sub)
-            y = hdr_h + 18
-        else:
-            cont_lbl = s(f"{title} (Continued)")
-            draw.text((margin + tag_w + 16, 20), cont_lbl, fill="#ffffff", font=f_th)
-            draw.text((w - margin - int(draw.textlength(s(gen_str), font=f_foot)), 22), s(gen_str), fill="#94a3b8", font=f_foot)
-            y = hdr_h + 16
-
-        # Colorful KPI Summary Cards (Page 1 only)
-        if is_first and kpis:
-            gap = 14
-            card_w = (inner_w - gap * (len(kpis) - 1)) // len(kpis)
-            card_h = 84
-            for k_i, (k_lbl, k_val, k_hex) in enumerate(kpis):
-                cx1 = margin + k_i * (card_w + gap)
-                cx2 = cx1 + card_w
-                draw.rounded_rectangle([(cx1, y), (cx2, y + card_h)], radius=12, fill="#ffffff", outline="#e2e8f0", width=1)
-                draw.rounded_rectangle([(cx1, y), (cx1 + 8, y + card_h)], radius=4, fill=k_hex)
-                draw.text((cx1 + 20, y + 14), _fit_text_ellipsis(draw, s(k_lbl), f_kpi_lbl, card_w - 28), fill="#64748b", font=f_kpi_lbl)
-                draw.text((cx1 + 20, y + 40), _fit_text_ellipsis(draw, s(k_val), f_kpi_val, card_w - 28), fill="#0f172a", font=f_kpi_val)
-            y += card_h + 16
-
-        # Outer Table Card Frame & Column Header Row
-        table_top = y
-        draw.rounded_rectangle([(margin, y), (margin + inner_w, y + th_h)], radius=8, fill="#1e293b")
-        draw.rectangle([(margin, y + th_h - 10), (margin + inner_w, y + th_h)], fill="#1e293b")
-        cx = margin
-        for c_i, h_txt in enumerate(headers):
-            cw = col_widths[c_i]
-            txt = _fit_text_ellipsis(draw, s(h_txt), f_th, cw - 16)
-            draw.text((cx + 10, y + 12), txt, fill="#ffffff", font=f_th)
-            cx += cw
-        y += th_h
-
-        # Render as many data rows as fit cleanly above footer
-        max_y = footer_y - 14 - (row_h + 6 if totals_row else 0)
-        if total_rows == 0 and is_first:
-            draw.rectangle([(margin, y), (margin + inner_w, y + 64)], fill="#ffffff", outline="#e2e8f0", width=1)
-            draw.text((margin + 20, y + 22), "No matching records available for this report.", fill="#64748b", font=f_td)
-            y += 64
-        else:
-            row_start = idx
-            while idx < total_rows and (y + row_h) <= (footer_y - 14):
-                # Reserve room for totals row on final page if this is last item
-                is_last_item = idx == total_rows - 1
-                if is_last_item and totals_row and (y + row_h * 2 + 8) > (footer_y - 10):
-                    break
-                row_vals = rows[idx]
-                bg = "#ffffff" if ((idx - row_start) % 2 == 0) else "#f1f5f9"
-                draw.rectangle([(margin, y), (margin + inner_w, y + row_h)], fill=bg)
-                draw.line([(margin, y + row_h), (margin + inner_w, y + row_h)], fill="#cbd5e1", width=1)
-
-                cx = margin
-                for c_i in range(n_cols):
-                    cw = col_widths[c_i]
-                    raw_val = row_vals[c_i] if c_i < len(row_vals) else ""
-                    txt_val = s(raw_val)
-                    pill_style = _pdf_pill_colors(txt_val) if (c_i in pill_set or not pill_set) else None
-                    if pill_style and c_i in pill_set:
-                        p_bg, p_fg, p_bd = pill_style
-                        p_txt = _fit_text_ellipsis(draw, txt_val, f_pill, cw - 24)
-                        tw = int(draw.textlength(p_txt, font=f_pill))
-                        px1 = cx + 8
-                        py1 = y + 9
-                        px2 = min(cx + cw - 8, px1 + tw + 18)
-                        draw.rounded_rectangle([(px1, py1), (px2, y + row_h - 9)], radius=12, fill=p_bg, outline=p_bd, width=1)
-                        draw.text((px1 + 9, y + 14), p_txt, fill=p_fg, font=f_pill)
-                    else:
-                        use_f = f_td_bold if c_i == 0 else f_td
-                        t_col = "#1e293b" if c_i == 0 else "#334155"
-                        fit_t = _fit_text_ellipsis(draw, txt_val, use_f, cw - 16)
-                        draw.text((cx + 10, y + 14), fit_t, fill=t_col, font=use_f)
-                    cx += cw
-                y += row_h
-                idx += 1
-
-        # Draw Totals Row cleanly once all rows are exhausted
-        if idx >= total_rows and totals_row and (y + row_h) <= (footer_y - 8):
-            draw.rounded_rectangle([(margin, y + 4), (margin + inner_w, y + row_h + 4)], radius=8, fill="#eef2ff", outline="#4f46e5", width=2)
-            cx = margin
-            for c_i in range(n_cols):
-                cw = col_widths[c_i]
-                raw_val = totals_row[c_i] if c_i < len(totals_row) else ""
-                fit_t = _fit_text_ellipsis(draw, s(raw_val), f_th, cw - 16)
-                draw.text((cx + 10, y + 16), fit_t, fill="#312e81", font=f_th)
-                cx += cw
-
-        # Table border outline
-        draw.line([(margin, table_top), (margin, y)], fill="#cbd5e1", width=1)
-        draw.line([(margin + inner_w, table_top), (margin + inner_w, y)], fill="#cbd5e1", width=1)
-
-        pages.append(img)
-        if idx >= total_rows:
-            break
-
-    # Stamp consistent @KAVIQ watermark & "Page X of Y" footer across every page
-    total_pages = len(pages)
-    wm_txt = s(DEVELOPER_WATERMARK)
-    for p_i, p_img in enumerate(pages, start=1):
-        d = ImageDraw.Draw(p_img)
-        d.line([(margin, footer_y), (w - margin, footer_y)], fill="#cbd5e1", width=1)
-        d.text((margin, footer_y + 12), s("UDAAN : HIGH FIVE  ·  Official PDF Report"), fill="#64748b", font=f_foot)
-        wm_w = d.textlength(wm_txt, font=f_badge)
-        d.text(((w - wm_w) / 2, footer_y + 11), wm_txt, fill="#4f46e5", font=f_badge)
-        pg_lbl = f"Page {p_i} of {total_pages}"
-        pg_w = d.textlength(pg_lbl, font=f_foot)
-        d.text((w - margin - pg_w, footer_y + 12), pg_lbl, fill="#475569", font=f_foot)
-
-    buf = io.BytesIO()
-    if len(pages) == 1:
-        pages[0].save(buf, format="PDF", resolution=150.0)
-    else:
-        pages[0].save(buf, format="PDF", save_all=True, append_images=pages[1:], resolution=150.0)
-    buf.seek(0)
-    return buf
+    return render_vector_report_pdf(
+        title=title,
+        subtitle=subtitle,
+        headers=headers,
+        rows=rows,
+        kpi_cards=kpi_cards,
+        totals_row=totals_row,
+        col_weights=col_weights,
+        pill_cols=pill_cols,
+        landscape=landscape,
+    )
 
 
 def render_pass_receipt_png(row: dict[str, Any], pass_url: str = "") -> io.BytesIO:
-    """Render an executive sapphire & ice official pass/receipt card PNG for WhatsApp/download."""
+    """Render a 2x Retina executive sapphire & ice official pass/receipt card PNG for WhatsApp/download."""
     import qrcode
     from PIL import Image, ImageDraw
 
-    w, h = 1040, 580
+    s = 2
+    w, h = 1040 * s, 580 * s
     img = Image.new("RGB", (w, h), "#f1f5fb")
     draw = ImageDraw.Draw(img)
 
     # Top Sapphire Executive Band with crisp accent border
-    draw.rectangle([(0, 0), (w, 178)], fill="#0d2563")
-    draw.rectangle([(0, 172), (w, 178)], fill="#2563eb")
+    draw.rectangle([(0, 0), (w, 178 * s)], fill="#0d2563")
+    draw.rectangle([(0, 172 * s), (w, 178 * s)], fill="#2563eb")
 
-    f_badge = _pick_ttf_font(18, bold=True)
-    f_brand = _pick_ttf_font(38, bold=True)
-    f_sub = _pick_ttf_font(20, bold=False)
-    f_name = _pick_ttf_font(36, bold=True)
-    f_label = _pick_ttf_font(17, bold=True)
-    f_val = _pick_ttf_font(23, bold=True)
-    f_amt = _pick_ttf_font(34, bold=True)
-    f_foot = _pick_ttf_font(16, bold=False)
+    f_badge = _pick_ttf_font(18 * s, bold=True)
+    f_brand = _pick_ttf_font(38 * s, bold=True)
+    f_sub = _pick_ttf_font(20 * s, bold=False)
+    f_name = _pick_ttf_font(36 * s, bold=True)
+    f_label = _pick_ttf_font(17 * s, bold=True)
+    f_val = _pick_ttf_font(23 * s, bold=True)
+    f_amt = _pick_ttf_font(34 * s, bold=True)
+    f_foot = _pick_ttf_font(16 * s, bold=False)
 
     # Gold Pill Badge (auto-sized width)
     slab_name = str(row.get("slab_name") or "UDAAN PASS")
     badge_txt = f"{slab_name.upper()} · OFFICIAL PASS"
-    badge_w = int(draw.textlength(badge_txt, font=f_badge)) + 36
-    draw.rounded_rectangle([(44, 26), (max(240, 44 + badge_w), 62)], radius=18, fill="#1d4ed8", outline="#93c5fd", width=1)
-    draw.text((62, 34), badge_txt, fill="#fde68a", font=f_badge)
+    badge_w = int(draw.textlength(badge_txt, font=f_badge)) + 36 * s
+    draw.rounded_rectangle([(44 * s, 26 * s), (max(240 * s, 44 * s + badge_w), 62 * s)], radius=18 * s, fill="#1d4ed8", outline="#93c5fd", width=1 * s)
+    draw.text((62 * s, 34 * s), badge_txt, fill="#fde68a", font=f_badge)
 
-    draw.text((44, 76), "UDAAN : HIGH FIVE", fill="#ffffff", font=f_brand)
-    draw.text((44, 126), "Jaisalmer Conference · Official Registration & Payment Receipt", fill="#c7d8ff", font=f_sub)
+    draw.text((44 * s, 76 * s), "UDAAN : HIGH FIVE", fill="#ffffff", font=f_brand)
+    draw.text((44 * s, 126 * s), "Jaisalmer Conference · Official Registration & Payment Receipt", fill="#c7d8ff", font=f_sub)
 
     status = str(row.get("payment_status") or "Pending")
     if status == "Paid":
@@ -2086,27 +1928,27 @@ def render_pass_receipt_png(row: dict[str, Any], pass_url: str = "") -> io.Bytes
         pill_bg, pill_fg, status_txt = "#fee2e2", "#b91c1c", "PAYMENT REJECTED"
     else:
         pill_bg, pill_fg, status_txt = "#fef3c7", "#b45309", "VERIFICATION PENDING"
-    st_w = int(draw.textlength(status_txt, font=f_badge)) + 40
-    draw.rounded_rectangle([(996 - st_w, 34), (996, 78)], radius=22, fill=pill_bg)
-    draw.text((996 - st_w + 20, 46), status_txt, fill=pill_fg, font=f_badge)
+    st_w = int(draw.textlength(status_txt, font=f_badge)) + 40 * s
+    draw.rounded_rectangle([(996 * s - st_w, 34 * s), (996 * s, 78 * s)], radius=22 * s, fill=pill_bg)
+    draw.text((996 * s - st_w + 20 * s, 46 * s), status_txt, fill=pill_fg, font=f_badge)
 
     banner_path = STATIC_DIR / "udaan-banner.png"
     if banner_path.is_file():
         try:
-            draw.rounded_rectangle([(824, 88), (996, 162)], radius=14, fill="#06070c", outline="#f5c451", width=1)
+            draw.rounded_rectangle([(824 * s, 88 * s), (996 * s, 162 * s)], radius=14 * s, fill="#06070c", outline="#f5c451", width=1 * s)
             b_img = Image.open(banner_path).convert("RGB")
-            b_w = 156
-            b_h = max(20, int(round(b_w * b_img.height / max(1, b_img.width))))
-            if b_h > 64:
-                b_h = 64
+            b_w = 156 * s
+            b_h = max(20 * s, int(round(b_w * b_img.height / max(1, b_img.width))))
+            if b_h > 64 * s:
+                b_h = 64 * s
                 b_w = int(round(b_h * b_img.width / max(1, b_img.height)))
             b_res = b_img.resize((b_w, b_h), Image.Resampling.LANCZOS)
-            img.paste(b_res, (824 + (172 - b_w) // 2, 88 + (74 - b_h) // 2))
+            img.paste(b_res, (824 * s + (172 * s - b_w) // 2, 88 * s + (74 * s - b_h) // 2))
         except Exception:
             pass
 
     # White Card Surface
-    draw.rounded_rectangle([(40, 198), (1000, 540)], radius=22, fill="#ffffff", outline="#dbe5f2", width=2)
+    draw.rounded_rectangle([(40 * s, 198 * s), (1000 * s, 540 * s)], radius=22 * s, fill="#ffffff", outline="#dbe5f2", width=2 * s)
 
     rid = int(row.get("id") or 1)
     pass_code = f"UDAAN-{rid:04d}"
@@ -2122,11 +1964,11 @@ def render_pass_receipt_png(row: dict[str, Any], pass_url: str = "") -> io.Bytes
     phone_txt = str(row.get("phone") or "Unclaimed / TBD")
     utr_txt = str(row.get("ocr_reference") or row.get("payment_reference") or "—")
 
-    draw.text((70, 224), pass_code, fill="#2563eb", font=f_badge)
-    draw.text((70, 250), name_txt, fill="#0b1530", font=f_name)
+    draw.text((70 * s, 224 * s), pass_code, fill="#2563eb", font=f_badge)
+    draw.text((70 * s, 250 * s), name_txt, fill="#0b1530", font=f_name)
     if guests > 1:
         partner_info = f" ({guests} Guests{(' · ' + row['partner_name']) if row.get('partner_name') else ''})"
-        draw.text((70, 294), partner_info[:44], fill="#475569", font=f_sub)
+        draw.text((70 * s, 294 * s), partner_info[:44], fill="#475569", font=f_sub)
 
     # Detail Grid Left Side
     fields = [
@@ -2137,32 +1979,32 @@ def render_pass_receipt_png(row: dict[str, Any], pass_url: str = "") -> io.Bytes
         ("PHONE", phone_txt[:22]),
         ("UTR / REFERENCE", utr_txt[:22]),
     ]
-    start_y = 334
+    start_y = 334 * s
     for idx, (lbl, val) in enumerate(fields):
         col = idx % 2
         r_idx = idx // 2
-        fx = 70 + col * 320
-        fy = start_y + r_idx * 60
+        fx = (70 + col * 320) * s
+        fy = start_y + r_idx * 60 * s
         draw.text((fx, fy), lbl, fill="#64748b", font=f_label)
-        draw.text((fx, fy + 22), val, fill="#0f172a", font=f_val)
+        draw.text((fx, fy + 22 * s), val, fill="#0f172a", font=f_val)
 
     # Right Payment & QR Panel
-    draw.rounded_rectangle([(726, 224), (972, 514)], radius=18, fill="#f8fbff", outline="#dbe5f2", width=2)
-    draw.text((748, 240), "AMOUNT", fill="#64748b", font=f_label)
-    draw.text((748, 264), amt_str, fill="#047857" if status == "Paid" else "#1d4ed8", font=f_amt)
+    draw.rounded_rectangle([(726 * s, 224 * s), (972 * s, 514 * s)], radius=18 * s, fill="#f8fbff", outline="#dbe5f2", width=2 * s)
+    draw.text((748 * s, 240 * s), "AMOUNT", fill="#64748b", font=f_label)
+    draw.text((748 * s, 264 * s), amt_str, fill="#047857" if status == "Paid" else "#1d4ed8", font=f_amt)
 
     qr_target = pass_url or f"UDAAN:{pass_code}:{name_txt}"
-    qr = qrcode.QRCode(box_size=5, border=2)
+    qr = qrcode.QRCode(box_size=10, border=2)
     qr.add_data(qr_target)
     qr.make(fit=True)
-    qr_img = qr.make_image(fill_color="#0b1e4a", back_color="#ffffff").convert("RGB").resize((172, 172))
-    img.paste(qr_img, (763, 314))
-    draw.text((776, 490), "SCAN PASS / ID", fill="#64748b", font=f_foot)
+    qr_img = qr.make_image(fill_color="#0b1e4a", back_color="#ffffff").convert("RGB").resize((172 * s, 172 * s), Image.Resampling.NEAREST)
+    img.paste(qr_img, (763 * s, 314 * s))
+    draw.text((776 * s, 490 * s), "SCAN PASS / ID", fill="#64748b", font=f_foot)
 
-    draw.text((44, 548), "Parthiv Patel | AI & Software Developer | Founder : @KAVIQ", fill="#64748b", font=f_foot)
+    draw.text((44 * s, 548 * s), "Parthiv Patel | AI & Software Developer | Founder : @KAVIQ", fill="#64748b", font=f_foot)
 
     out = io.BytesIO()
-    img.save(out, format="PNG")
+    img.save(out, format="PNG", dpi=(192, 192))
     out.seek(0)
     return out
 
@@ -2282,13 +2124,15 @@ def reconcile_bank_statement_csv(csv_text: str) -> dict[str, Any]:
         if headers:
             cr_raw = pick_cell(headers, row, "credit", "deposit", "cr amount", "deposit amt", "credited")
             dr_raw = pick_cell(headers, row, "debit", "withdrawal", "dr amount", "withdrawal amt")
-            type_raw = pick_cell(headers, row, "cr/dr", "dr/cr", "type", "txn type").lower()
+            type_raw = pick_cell(headers, row, "cr/dr", "dr/cr", "debit/credit", "credit/debit", "type", "txn type").lower()
             amt_raw = pick_cell(headers, row, "amount", "txn amount", "transaction amount")
-            if cr_raw:
-                credit_amt = _parse_amount_cell(cr_raw, None)
-            elif dr_raw and _parse_amount_cell(dr_raw, 0):
+            cr_val = _parse_amount_cell(cr_raw, None)
+            if cr_val:
+                credit_amt = cr_val
+            elif cr_val == 0 or _parse_amount_cell(dr_raw, 0):
+                # Banks print 0.00 in the credit column for money going out.
                 continue
-            elif type_raw in {"dr", "debit", "d"}:
+            elif type_raw in {"dr", "debit", "d"} or re.search(r"^\(?-|dr\.?$", amt_raw.strip(), re.I):
                 continue
             elif amt_raw:
                 credit_amt = _parse_amount_cell(amt_raw, None)
@@ -2589,7 +2433,7 @@ def restore_backup_zip_file(zip_file: Any) -> None:
                                 VALUES (?, ?, ?, ?)
                                 ON CONFLICT(filename) DO UPDATE SET content_type = excluded.content_type, data = excluded.data
                                 """,
-                                (safe_name, ctype, item.read_bytes(), datetime.now().isoformat(timespec="seconds")),
+                                (safe_name, ctype, item.read_bytes(), now_ist_iso()),
                             )
 
 
@@ -2699,7 +2543,7 @@ def import_registrations_csv(
             partner_name = pick_cell(headers, values, "partner name", "companion name", "guest 2")
             partner_food = pick_cell(headers, values, "partner food", "guest 2 food", "second food")
             guest_count = 2 if "couple" in str(chosen_slab["name"]).lower() else 1
-            created_at = pick_cell(headers, values, "timestamp", "created at", "date") or datetime.now().isoformat(timespec="seconds")
+            created_at = pick_cell(headers, values, "timestamp", "created at", "date") or now_ist_iso()
 
             con.execute(
                 """
@@ -3286,6 +3130,16 @@ def resolve_invoice_slab_id(con: Any, slab_key: str, slab_label: str, unit_price
     return int(slabs[0]["id"])
 
 
+def _split_couple_name(raw_name: str) -> tuple[str, str]:
+    """Split 'A & B' or 'A, B' into (primary, partner); partner is empty for a single name."""
+    name = str(raw_name or "").strip()
+    sep = "&" if "&" in name else ","
+    parts = [p.strip() for p in name.split(sep, 1)]
+    if len(parts) == 2 and parts[0] and parts[1]:
+        return parts[0], parts[1]
+    return name, ""
+
+
 def sync_invoice_to_registration(con: Any, inv_row: Any, create_if_missing: bool = True) -> int | None:
     """Create or sync a direct Hub registration row from an invoice so Dashboard totals recalculate automatically."""
     inv = dict(inv_row)
@@ -3312,17 +3166,22 @@ def sync_invoice_to_registration(con: Any, inv_row: Any, create_if_missing: bool
             is_invoice_origin = str(existing_reg["source_key"] or "").startswith("invoice:")
             if is_invoice_origin:
                 slab_id = resolve_invoice_slab_id(con, str(inv.get("slab_key") or ""), str(inv.get("slab_label") or ""), int(inv.get("unit_price") or 0))
+                upd_name = str(inv.get("delegate_name") or "").strip() or existing_reg["name"]
+                upd_partner = ""
+                if is_couple:
+                    upd_name, upd_partner = _split_couple_name(upd_name)
+                upd_partner = upd_partner or existing_reg["partner_name"] or ""
                 con.execute(
                     """
                     UPDATE registrations
                     SET name = ?, email = ?, phone = ?, slab_id = ?, amount = ?,
                         payment_status = ?, payment_method = ?, ocr_reference = ?,
-                        zone = ?, food = ?, partner_food = ?, guest_count = ?,
+                        zone = ?, food = ?, partner_name = ?, partner_food = ?, guest_count = ?,
                         payment_file = COALESCE(NULLIF(?, ''), payment_file)
                     WHERE id = ?
                     """,
                     (
-                        inv["delegate_name"],
+                        upd_name,
                         inv.get("email") or existing_reg["email"],
                         inv.get("phone") or existing_reg["phone"],
                         slab_id,
@@ -3332,7 +3191,8 @@ def sync_invoice_to_registration(con: Any, inv_row: Any, create_if_missing: bool
                         utr or existing_reg["ocr_reference"],
                         zone,
                         food,
-                        p_food or None,
+                        upd_partner or None,
+                        p_food or existing_reg["partner_food"] or None,
                         guests,
                         inv.get("invoice_file") or "",
                         reg_id,
@@ -3358,16 +3218,7 @@ def sync_invoice_to_registration(con: Any, inv_row: Any, create_if_missing: bool
 
     slab_id = resolve_invoice_slab_id(con, str(inv.get("slab_key") or ""), str(inv.get("slab_label") or ""), int(inv.get("unit_price") or 0))
     raw_name = str(inv.get("delegate_name") or "Delegate").strip()
-    primary_name = raw_name
-    partner_name = ""
-    if is_couple and "&" in raw_name:
-        parts = [p.strip() for p in raw_name.split("&", 1)]
-        if parts[0] and parts[1]:
-            primary_name, partner_name = parts[0], parts[1]
-    elif is_couple and "," in raw_name:
-        parts = [p.strip() for p in raw_name.split(",", 1)]
-        if parts[0] and parts[1]:
-            primary_name, partner_name = parts[0], parts[1]
+    primary_name, partner_name = _split_couple_name(raw_name) if is_couple else (raw_name, "")
 
     source_key = f"invoice:{inv_no}"
     qr_token = secrets.token_urlsafe(12)

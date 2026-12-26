@@ -541,7 +541,8 @@
     if (scrollToIt) card.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  async function buildPdfBlob(inv) {
+  async function buildPdfBlob(inv, opts = {}) {
+    const forEmail = Boolean(opts.forEmail);
     const root = document.getElementById("invoice-desk-root");
     const host = document.getElementById("inv-pdf-render-host");
     if (!root || !host) throw new Error("Invoice workspace missing");
@@ -553,7 +554,7 @@
         '600 14px Hind',
         '400 14px Hind',
       ].map((f) => document.fonts.load(f))).then(() => document.fonts.ready);
-      await Promise.race([waitFonts, new Promise((r) => setTimeout(r, 1200))]);
+      await Promise.race([waitFonts, new Promise((r) => setTimeout(r, 2500))]);
     } catch {}
 
     const isPaid = String(inv.invoice_status || "Pending") === "Paid";
@@ -577,9 +578,8 @@
           h: b.height * k,
         };
       });
-      const renderScale = (window.innerWidth <= 860 || /iPad|iPhone|iPod/i.test(navigator.userAgent)) ? 2 : 2.5;
-      const cv = await window.html2canvas(el, {
-        scale: renderScale,
+      const captureCanvas = async (scaleVal) => window.html2canvas(el, {
+        scale: scaleVal,
         width: 794,
         height: 1123,
         windowWidth: 794,
@@ -606,13 +606,30 @@
           });
         },
       });
-      const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
-      pdf.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 210, 297);
-      keeps.forEach((o) => {
-        if (o.asset?.data) pdf.addImage(o.asset.data, o.asset.fmt, o.x, o.y, o.w, o.h);
-      });
-      pdf.setProperties({ title: `UDAAN: HIGH FIVE invoice ${inv.invoice_no}`, author: cfg.organizer });
-      return pdf.output("blob");
+      let cv;
+      try {
+        cv = await captureCanvas(3);
+      } catch {
+        cv = await captureCanvas(2.25);
+      }
+      const makePdf = (mode) => {
+        const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
+        if (mode === "png") {
+          pdf.addImage(cv.toDataURL("image/png"), "PNG", 0, 0, 210, 297, undefined, "FAST");
+        } else {
+          pdf.addImage(cv.toDataURL("image/jpeg", 0.98), "JPEG", 0, 0, 210, 297, undefined, "FAST");
+        }
+        keeps.forEach((o) => {
+          if (o.asset?.data) pdf.addImage(o.asset.data, o.asset.fmt, o.x, o.y, o.w, o.h);
+        });
+        pdf.setProperties({ title: `UDAAN: HIGH FIVE invoice ${inv.invoice_no}`, author: cfg.organizer });
+        return pdf.output("blob");
+      };
+      let blob = makePdf("png");
+      if (forEmail && blob.size > 4_200_000) {
+        blob = makePdf("jpeg");
+      }
+      return blob;
     } finally {
       host.innerHTML = "";
     }
@@ -713,7 +730,7 @@
     }
     let pdfBase64 = "";
     try {
-      const blob = await buildPdfBlob(inv);
+      const blob = await buildPdfBlob(inv, { forEmail: true });
       pdfBase64 = await blobToBase64(blob);
     } catch {
       pdfBase64 = "";

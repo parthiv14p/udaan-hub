@@ -38,7 +38,7 @@
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
           <div>
             <strong>{{ a.title }}</strong>
-            <span class="sub-text mono">{{ a.created_at[:16].replace('T', ' ') }}</span>
+            <span class="sub-text mono">{{ a.created_at|ist }}</span>
           </div>
           <form method="post" action="{{ url_for('main.delete_announcement', aid=a.id) }}" data-confirm="Delete this announcement?">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
