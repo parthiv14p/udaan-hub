@@ -20,57 +20,152 @@
   }
   window.udaanToast = showToast;
 
-  // ---------- Theme Management ----------
-  const themeBtn = document.getElementById("theme-toggle");
-  function syncThemeIcon() {
-    if (!themeBtn) return;
+  // ---------- Corbel Theme, Radial Wipe & 4-Palette Switcher ----------
+  const PALETTES = ["pastel", "mono", "ocean", "sage"];
+  const PALETTE_NAMES = { pastel: "Pastel", mono: "Mono", ocean: "Ocean", sage: "Sage" };
+
+  function currentPalette() {
+    const raw = document.documentElement.getAttribute("data-palette") || localStorage.getItem("udaan-palette") || "pastel";
+    return PALETTES.includes(raw) ? raw : "pastel";
+  }
+
+  function syncThemeAndPaletteControls() {
     const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-    themeBtn.setAttribute("aria-label", isDark ? "Switch to light mode" : "Switch to dark mode");
-    themeBtn.title = isDark ? "Light mode" : "Dark mode";
-    const sun = themeBtn.querySelector("[data-icon-sun]");
-    const moon = themeBtn.querySelector("[data-icon-moon]");
-    if (sun && moon) {
-      sun.hidden = !isDark;
-      moon.hidden = isDark;
+    const pal = currentPalette();
+    document.documentElement.setAttribute("data-palette", pal);
+
+    const themeBtn = document.getElementById("theme-toggle");
+    if (themeBtn) {
+      themeBtn.setAttribute("aria-label", isDark ? "Switch to light mode" : "Switch to dark mode");
+      themeBtn.title = isDark ? "Light mode" : "Dark mode";
+      const sun = themeBtn.querySelector("[data-icon-sun]");
+      const moon = themeBtn.querySelector("[data-icon-moon]");
+      if (sun && moon) {
+        sun.hidden = !isDark;
+        moon.hidden = isDark;
+      }
+    }
+
+    document.querySelectorAll("[data-palette-name]").forEach((el) => {
+      el.textContent = PALETTE_NAMES[pal] || "Pastel";
+    });
+    document.querySelectorAll("[data-set-palette]").forEach((btn) => {
+      btn.setAttribute("aria-checked", btn.dataset.setPalette === pal ? "true" : "false");
+    });
+    document.querySelectorAll("[data-set-theme]").forEach((btn) => {
+      btn.setAttribute("aria-selected", (btn.dataset.setTheme === (isDark ? "dark" : "light")) ? "true" : "false");
+    });
+  }
+
+  function setThemeWithReveal(nextTheme, originEl) {
+    const curDark = document.documentElement.getAttribute("data-theme") === "dark";
+    const wantDark = nextTheme === "dark";
+    if (curDark === wantDark) {
+      syncThemeAndPaletteControls();
+      return;
+    }
+    const apply = () => {
+      if (wantDark) document.documentElement.setAttribute("data-theme", "dark");
+      else document.documentElement.removeAttribute("data-theme");
+      localStorage.setItem("udaan-theme", wantDark ? "dark" : "light");
+      syncThemeAndPaletteControls();
+      initApexDashboardCharts();
+    };
+    const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!document.startViewTransition || prefersReduced || !originEl) {
+      apply();
+      return;
+    }
+    try {
+      const r = originEl.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      const end = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+      const vt = document.startViewTransition(apply);
+      vt.ready.then(() => {
+        document.documentElement.animate(
+          { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${end}px at ${x}px ${y}px)`] },
+          { duration: 540, easing: "cubic-bezier(0.65, 0, 0.35, 1)", pseudoElement: "::view-transition-new(root)" }
+        );
+      }).catch(() => {});
+    } catch {
+      apply();
     }
   }
-  syncThemeIcon();
-  themeBtn?.addEventListener("click", () => {
-    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    if (next === "dark") {
-      document.documentElement.setAttribute("data-theme", "dark");
-    } else {
-      document.documentElement.removeAttribute("data-theme");
-    }
-    localStorage.setItem("udaan-theme", next);
-    syncThemeIcon();
-    initApexDashboardCharts();
-  });
 
-  // ---------- Sidebar Drawer & Desktop Collapse Toggle ----------
+  function setPaletteChoice(pal, silent = false) {
+    if (!PALETTES.includes(pal)) return;
+    document.documentElement.setAttribute("data-palette", pal);
+    localStorage.setItem("udaan-palette", pal);
+    syncThemeAndPaletteControls();
+    initApexDashboardCharts();
+    if (!silent) showToast(`Palette switched to ${PALETTE_NAMES[pal]}`, "info");
+  }
+
+  function syncCorbelNavInk(immediate = false) {
+    const bar = document.querySelector(".sidebar-nav.cb-pillbar");
+    const glider = document.getElementById("cb-ink-glider");
+    if (!bar || !glider) return;
+    const active = bar.querySelector(".sidebar-link.active");
+    if (!active || !active.offsetWidth) {
+      glider.style.opacity = "0";
+      bar.classList.remove("has-glider");
+      return;
+    }
+    bar.classList.add("has-glider");
+    if (immediate) glider.style.transition = "none";
+    glider.style.width = `${active.offsetWidth}px`;
+    glider.style.transform = `translateX(${active.offsetLeft - 4}px)`;
+    glider.style.opacity = "1";
+    if (immediate) {
+      void glider.offsetWidth;
+      glider.style.transition = "";
+    }
+  }
+
+  syncThemeAndPaletteControls();
+  requestAnimationFrame(() => syncCorbelNavInk(true));
+  window.addEventListener("resize", () => syncCorbelNavInk(true));
+
   document.addEventListener("click", (e) => {
-    const burger = e.target.closest("#sidebar-toggle-btn");
-    const shell = document.getElementById("app-shell");
-    const backdrop = document.getElementById("sidebar-backdrop");
-    if (burger && shell) {
-      if (window.innerWidth <= 960) {
-        const nextOpen = !shell.classList.contains("mobile-sidebar-open");
-        shell.classList.toggle("mobile-sidebar-open", nextOpen);
-        if (backdrop) backdrop.hidden = !nextOpen;
-      } else {
-        shell.classList.toggle("sidebar-collapsed");
-        setTimeout(() => initApexDashboardCharts(), 220);
-      }
+    const themeToggle = e.target.closest("#theme-toggle, [data-theme-toggle]");
+    if (themeToggle) {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      setThemeWithReveal(next, themeToggle);
       return;
     }
-    if (e.target && e.target.id === "sidebar-backdrop" && shell) {
-      shell.classList.remove("mobile-sidebar-open");
-      if (backdrop) backdrop.hidden = true;
+    const setThemeBtn = e.target.closest("[data-set-theme]");
+    if (setThemeBtn) {
+      setThemeWithReveal(setThemeBtn.dataset.setTheme, setThemeBtn);
       return;
     }
-    if (e.target.closest(".sidebar-link") && shell && window.innerWidth <= 960) {
-      shell.classList.remove("mobile-sidebar-open");
-      if (backdrop) backdrop.hidden = true;
+    const setPalBtn = e.target.closest("[data-set-palette]");
+    if (setPalBtn) {
+      setPaletteChoice(setPalBtn.dataset.setPalette);
+      return;
+    }
+    const cyclePalBtn = e.target.closest("[data-palette-cycle]");
+    if (cyclePalBtn) {
+      const cur = currentPalette();
+      const next = PALETTES[(PALETTES.indexOf(cur) + 1) % PALETTES.length];
+      setPaletteChoice(next);
+      return;
+    }
+    const topMoreBtn = e.target.closest("#cb-top-more-btn");
+    const topMoreMenu = document.getElementById("cb-top-more-menu");
+    if (topMoreBtn && topMoreMenu) {
+      const open = topMoreMenu.hidden;
+      topMoreMenu.hidden = !open;
+      topMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      return;
+    }
+    if (topMoreMenu && !topMoreMenu.hidden && !e.target.closest("#cb-top-more-menu")) {
+      topMoreMenu.hidden = true;
+      document.getElementById("cb-top-more-btn")?.setAttribute("aria-expanded", "false");
+    }
+    const notifMirror = e.target.closest("[data-notif-open]");
+    if (notifMirror) {
+      document.getElementById("admin-notif-btn")?.click();
     }
   });
 
@@ -294,31 +389,29 @@
     }
   });
 
-  // ---------- Event Management Dashboard Dual-Line, Donut & Violet Bar Charts ----------
-  let activePrimaryChart = null;
-  let activeDonutChart = null;
-  let activeBarsChart = null;
+  // ---------- Corbel Native Interactive Charts: Lens Bars, Donut, Heatmap & Gauge ----------
   let activeAnalyticsTab = sessionStorage.getItem("udaan-analytics-tab") || "slab";
   let activeDistTab = sessionStorage.getItem("udaan-dist-tab") || "slab";
   let activeBarsTab = sessionStorage.getItem("udaan-bars-tab") || "revenue";
   let activeLedgerTab = sessionStorage.getItem("udaan-ledger-tab") || "regs";
 
   function destroyApexCharts() {
-    [activePrimaryChart, activeDonutChart, activeBarsChart].forEach((inst) => {
-      if (!inst) return;
-      try {
-        inst.destroy();
-      } catch {
-        // Ignore already unmounted container.
-      }
-    });
-    activePrimaryChart = null;
-    activeDonutChart = null;
-    activeBarsChart = null;
+    // Native SVG/DOM Corbel charts manage their own DOM cleanly.
   }
 
   function formatInr(n) {
     return "₹" + Number(n || 0).toLocaleString("en-IN");
+  }
+
+  function formatCompactInr(n) {
+    const abs = Math.abs(n);
+    if (abs >= 100000) return `${n < 0 ? "-" : ""}₹${(abs / 100000).toFixed(1)}L`;
+    if (abs >= 1000) return `${n < 0 ? "-" : ""}₹${Math.round(abs / 1000)}k`;
+    return `${n < 0 ? "-" : ""}₹${Math.round(abs)}`;
+  }
+
+  function escHtml(val) {
+    return String(val ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   }
 
   function navigateFilterUrl(url) {
@@ -340,428 +433,412 @@
     }
   }
 
-  function renderPrimaryExecChart(payload) {
-    const el = document.getElementById("apex-exec-primary");
-    if (!el || !payload) return;
-    if (activePrimaryChart) {
-      try {
-        activePrimaryChart.destroy();
-      } catch {
-        // Ignore unmounted node.
-      }
-      activePrimaryChart = null;
+  function renderCorbelGauge() {
+    const mount = document.getElementById("cb-gauge-mount");
+    const ticksEl = document.getElementById("cb-gauge-ticks");
+    const knobOut = document.getElementById("cb-gauge-knob-outer");
+    const knobIn = document.getElementById("cb-gauge-knob-inner");
+    const arc = document.getElementById("cb-gauge-arc");
+    const scoreEl = document.getElementById("cb-gauge-score");
+    if (!mount || !ticksEl) return;
+
+    const targetScore = Math.max(0, Math.min(100, parseInt(mount.dataset.score || "0", 10) || 0));
+    const totalTicks = 31;
+    const litCutoff = targetScore > 0 ? Math.round((targetScore / 100) * (totalTicks - 1)) : -1;
+
+    let ticksSvg = "";
+    for (let i = 0; i < totalTicks; i++) {
+      const a = Math.PI - (i / (totalTicks - 1)) * Math.PI;
+      const r1 = 104;
+      const r2 = i % 5 === 0 ? 113 : 109;
+      const x1 = (120 + r1 * Math.cos(a)).toFixed(1);
+      const y1 = (125 - r1 * Math.sin(a)).toFixed(1);
+      const x2 = (120 + r2 * Math.cos(a)).toFixed(1);
+      const y2 = (125 - r2 * Math.sin(a)).toFixed(1);
+      const op = i <= litCutoff ? "0.86" : "0.15";
+      ticksSvg += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--cb-primary)" stroke-width="2" stroke-linecap="round" style="opacity:${op}"/>`;
+    }
+    ticksEl.innerHTML = ticksSvg;
+
+    const angle = Math.PI - (targetScore / 100) * Math.PI;
+    const kx = (120 + 90 * Math.cos(angle)).toFixed(1);
+    const ky = (125 - 90 * Math.sin(angle)).toFixed(1);
+    if (knobOut) { knobOut.setAttribute("cx", kx); knobOut.setAttribute("cy", ky); }
+    if (knobIn) { knobIn.setAttribute("cx", kx); knobIn.setAttribute("cy", ky); }
+    if (arc) arc.setAttribute("stroke-dasharray", `${targetScore} 100`);
+    if (scoreEl) scoreEl.textContent = String(targetScore);
+  }
+
+  function renderCorbelHatchedChart(containerId, items, options = {}) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    if (!items || !items.length) {
+      el.innerHTML = `<div class="empty-state" style="padding:28px">No chart data recorded yet.</div>`;
+      return;
     }
 
-    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-    const textColor = isDark ? "#f8fafc" : "#0b1530";
-    const mutedColor = isDark ? "#94a3b8" : "#64748b";
-    const gridColor = isDark ? "rgba(96, 165, 250, 0.14)" : "rgba(15, 23, 42, 0.08)";
-    const fontFamily = '"Inter", -apple-system, BlinkMacSystemFont, sans-serif';
-    const themeMode = isDark ? "dark" : "light";
+    const isCurrency = Boolean(options.isCurrency);
+    const heightPx = options.height || 242;
+    const plotH = heightPx - 30;
+    const vals = items.map((it) => Math.max(0, Number(it.value || 0)));
+    const rawMax = Math.max(1, ...vals);
+    const topMax = isCurrency ? Math.max(1000, Math.ceil((rawMax * 1.16) / 1000) * 1000) : Math.max(4, Math.ceil(rawMax * 1.18));
+    const avgVal = vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length);
+    const avgTop = Math.max(8, Math.round(plotH * (1 - Math.min(1, avgVal / topMax))));
 
+    let defaultIdx = 0;
+    let bestV = -1;
+    vals.forEach((v, idx) => {
+      if (v >= bestV) { bestV = v; defaultIdx = idx; }
+    });
+
+    const yTicksHtml = [0, 1, 2, 3, 4].map((stepIdx) => {
+      const tickVal = topMax * (1 - stepIdx / 4);
+      const lbl = tickVal < 0.5 ? (isCurrency ? "₹0" : "0") : (isCurrency ? formatCompactInr(tickVal) : String(Math.round(tickVal)));
+      return `<div class="cb-y-tick"><i></i><span class="tnum">${escHtml(lbl)}</span></div>`;
+    }).join("");
+
+    const colsHtml = items.map((it, idx) => {
+      const pctH = Math.min(100, Math.max(4, Math.round((Math.max(0, Number(it.value || 0)) / topMax) * 100)));
+      const yShift = 100 - pctH;
+      return `
+        <button type="button" class="cb-bar-btn ${idx === defaultIdx ? "is-active" : ""}" data-cb-bar-idx="${idx}" aria-label="${escHtml(it.label)}: ${escHtml(isCurrency ? formatInr(it.value) : String(it.value))}">
+          <span class="cb-bar-track">
+            <span class="cb-bar-hatch" style="transform:translateY(${yShift}%)"></span>
+          </span>
+          <span class="cb-bar-lbl">${escHtml(it.label)}</span>
+        </button>
+      `;
+    }).join("");
+
+    const nCols = items.length;
+    el.innerHTML = `
+      <div class="cb-chart-stage" style="height:${heightPx}px">
+        <div class="cb-chart-plot" style="height:${plotH}px">
+          <div class="cb-y-axis" aria-hidden="true">${yTicksHtml}</div>
+          <div class="cb-avg-line" style="top:${avgTop}px" aria-hidden="true">
+            <span class="cb-avg-tag tnum">avg ${escHtml(isCurrency ? formatCompactInr(avgVal) : avgVal.toFixed(1))}</span>
+          </div>
+          <div class="cb-bars-grid" style="grid-template-columns:repeat(${nCols}, minmax(0, 1fr))">
+            <div class="cb-lens-wrap" style="width:${(100 / nCols).toFixed(4)}%;transform:translateX(${defaultIdx * 100}%)" aria-hidden="true">
+              <div class="cb-lens-slot">
+                <div class="cb-lens-bar"><span class="cb-lens-dot"></span></div>
+              </div>
+            </div>
+            ${colsHtml}
+            <div class="cb-lens-tip-anchor" style="width:${(100 / nCols).toFixed(4)}%;transform:translateX(${defaultIdx * 100}%)" aria-hidden="true">
+              <div class="cb-tip"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const grid = el.querySelector(".cb-bars-grid");
+    const lensWrap = el.querySelector(".cb-lens-wrap");
+    const lensBar = el.querySelector(".cb-lens-bar");
+    const tipAnchor = el.querySelector(".cb-lens-tip-anchor");
+    const tipBox = el.querySelector(".cb-tip");
+    let pinnedIdx = defaultIdx;
+
+    function updateLens(idx) {
+      const it = items[idx] || items[0];
+      const v = Math.max(0, Number(it.value || 0));
+      const pctH = Math.min(100, Math.max(6, Math.round((v / topMax) * 100)));
+      const yShift = 100 - pctH;
+      const barTop = (plotH * yShift) / 100;
+      const tipY = Math.max(-8, Math.round(barTop - 88));
+      const pctX = nCols <= 1 ? -50 : -(14 + (idx / (nCols - 1)) * 72);
+
+      if (lensWrap) lensWrap.style.transform = `translateX(${idx * 100}%)`;
+      if (lensBar) lensBar.style.transform = `translateY(${yShift}%)`;
+      if (tipAnchor) tipAnchor.style.transform = `translate(${idx * 100}%, ${tipY}px)`;
+      if (tipBox) {
+        tipBox.style.transform = `translateX(${pctX}%)`;
+        tipBox.innerHTML = `
+          <div class="cb-tip-head"><span>${escHtml(it.label)}</span>${it.badge ? `<em style="font-style:normal;opacity:.8;font-size:10.5px">${escHtml(it.badge)}</em>` : ""}</div>
+          <div class="cb-tip-row"><span>${escHtml(it.metricLabel || (isCurrency ? "Amount" : "Passes"))}</span><b class="tnum">${escHtml(isCurrency ? formatInr(it.value) : String(it.value))}</b></div>
+          ${it.subLabel ? `<div class="cb-tip-row"><span>${escHtml(it.subTitle || "Details")}</span><b class="tnum">${escHtml(it.subLabel)}</b></div>` : ""}
+        `;
+      }
+      grid?.querySelectorAll(".cb-bar-btn").forEach((b, bIdx) => {
+        b.classList.toggle("is-active", bIdx === idx);
+      });
+    }
+
+    updateLens(defaultIdx);
+
+    grid?.querySelectorAll(".cb-bar-btn").forEach((btn) => {
+      const idx = parseInt(btn.dataset.cbBarIdx || "0", 10);
+      btn.addEventListener("pointerenter", (e) => {
+        if (e.pointerType === "mouse") updateLens(idx);
+      });
+      btn.addEventListener("focus", () => updateLens(idx));
+      btn.addEventListener("click", () => {
+        if (pinnedIdx === idx && items[idx]?.href) {
+          navigateFilterUrl(items[idx].href);
+          return;
+        }
+        pinnedIdx = idx;
+        updateLens(idx);
+      });
+    });
+    grid?.addEventListener("pointerleave", (e) => {
+      if (e.pointerType === "mouse") updateLens(pinnedIdx);
+    });
+  }
+
+  function renderPrimaryExecChart(payload) {
+    if (!payload) return;
     if (activeAnalyticsTab === "cashflow") {
       const rev = Number(payload.revenue || 0);
       const spon = Number(payload.spon_received || 0);
       const totalIn = Number(payload.total_income || (rev + spon));
       const expPaid = Number(payload.expenses_paid || 0);
       const expTotal = Number(payload.expenses_total || 0);
-      const net = Number(payload.net_balance || 0);
-      const hasSponsors = spon > 0 || Number(payload.spon_pledged || 0) > 0;
-      const vals = hasSponsors ? [rev, spon, totalIn, expTotal, net] : [rev, Number(payload.expected_revenue || 0), expPaid, expTotal, net];
-      const cats = hasSponsors
-        ? ["Reg Rev", "Sponsors In", "Total Funds", "Total Exp", "Net Balance"]
-        : ["Collected Rev", "Expected Rev", "Paid Exp", "Total Exp", "Net Balance"];
-      const cols = hasSponsors
-        ? ["#10b981", "#06b6d4", "#2563eb", "#f59e0b", net >= 0 ? "#1d4ed8" : "#ef4444"]
-        : ["#10b981", "#2563eb", "#0ea5e9", "#f59e0b", net >= 0 ? "#1d4ed8" : "#ef4444"];
-      const minVal = Math.min(0, ...vals);
-      const maxVal = Math.max(1000, ...vals);
-      activePrimaryChart = new window.ApexCharts(el, {
-        chart: {
-          type: "bar",
-          height: 278,
-          background: "transparent",
-          fontFamily,
-          toolbar: { show: false },
-        },
-        theme: { mode: themeMode },
-        series: [{ name: "Amount (INR)", data: vals }],
-        colors: cols,
-        plotOptions: {
-          bar: {
-            distributed: true,
-            columnWidth: "46%",
-            borderRadius: 9,
-            borderRadiusApplication: "end",
-          },
-        },
-        dataLabels: {
-          enabled: true,
-          formatter: (v) => formatInr(Math.round(v)),
-          style: { fontSize: "11px", fontWeight: 700, colors: [textColor] },
-          offsetY: -18,
-        },
-        xaxis: {
-          categories: cats,
-          labels: { style: { colors: textColor, fontSize: "11.5px", fontWeight: 600 } },
-          axisBorder: { show: false },
-          axisTicks: { show: false },
-        },
-        yaxis: {
-          min: minVal,
-          max: Math.ceil(maxVal * 1.15),
-          tickAmount: 4,
-          labels: { style: { colors: mutedColor, fontSize: "11px" }, formatter: (v) => formatInr(Math.round(v)) },
-        },
-        grid: { borderColor: gridColor, strokeDashArray: 4 },
-        legend: { show: false },
-        tooltip: { y: { formatter: (v) => formatInr(Math.round(v)) } },
-      });
-      activePrimaryChart.render();
+      const net = Math.max(0, Number(payload.net_balance || 0));
+      const items = [
+        { label: "Regs In", value: rev, subTitle: "Paid Passes", subLabel: `${payload.paid || 0} Paid` },
+        { label: "Sponsors", value: spon, subTitle: "Pledged", subLabel: formatInr(payload.spon_pledged || 0) },
+        { label: "Funds In", value: totalIn, subTitle: "Expected", subLabel: formatInr(payload.expected_revenue || 0) },
+        { label: "Expenses", value: expTotal, subTitle: "Paid Out", subLabel: formatInr(expPaid) },
+        { label: "Net", value: net, badge: payload.net_balance < 0 ? "Deficit" : "Surplus", subTitle: "Raw Net", subLabel: formatInr(payload.net_balance || 0) },
+      ];
+      renderCorbelHatchedChart("apex-exec-primary", items, { isCurrency: true, height: 256 });
       return;
     }
 
     if (activeAnalyticsTab === "zone") {
       const zones = payload.zones || [];
-      if (!zones.length) return;
-      const maxZone = Math.max(1, ...zones.map((z) => z.total || 0));
-      activePrimaryChart = new window.ApexCharts(el, {
-        chart: {
-          type: "bar",
-          height: 278,
-          stacked: true,
-          background: "transparent",
-          fontFamily,
-          toolbar: { show: false },
-          events: {
-            dataPointSelection: (_e, _ctx, cfg) => {
-              const z = zones[cfg.dataPointIndex];
-              if (z) navigateFilterUrl(`/registrations?zone=${encodeURIComponent(z.label)}`);
-            },
-          },
-        },
-        theme: { mode: themeMode },
-        series: [
-          { name: "Verified Paid", data: zones.map((z) => z.paid) },
-          { name: "Pending", data: zones.map((z) => z.pending) },
-        ],
-        colors: ["#1d4ed8", isDark ? "rgba(147, 197, 253, 0.28)" : "#bfdbfe"],
-        plotOptions: {
-          bar: {
-            columnWidth: zones.length <= 2 ? "54px" : "46%",
-            borderRadius: 9,
-            borderRadiusApplication: "end",
-            dataLabels: { total: { enabled: true, style: { fontSize: "12px", fontWeight: 700, color: textColor } } },
-          },
-        },
-        dataLabels: { enabled: false },
-        xaxis: {
-          categories: zones.map((z) => z.label),
-          labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 600 } },
-          axisBorder: { show: false },
-          axisTicks: { show: false },
-        },
-        yaxis: {
-          min: 0,
-          max: maxZone,
-          tickAmount: Math.min(5, maxZone),
-          labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
-        },
-        grid: { borderColor: gridColor, strokeDashArray: 4 },
-        legend: { position: "top", horizontalAlign: "left", fontSize: "12px", labels: { colors: mutedColor } },
-      });
-      activePrimaryChart.render();
+      const items = zones.map((z) => ({
+        label: z.label,
+        value: Number(z.total || 0),
+        metricLabel: "Guests",
+        subTitle: "Paid / Pend",
+        subLabel: `${z.paid || 0} / ${z.pending || 0}`,
+        href: `/registrations?zone=${encodeURIComponent(z.label)}`,
+      }));
+      renderCorbelHatchedChart("apex-exec-primary", items, { isCurrency: false, height: 256 });
       return;
     }
 
     if (activeAnalyticsTab === "food") {
       const foods = payload.foods || [];
-      if (!foods.length) return;
-      const maxFood = Math.max(1, ...foods.map((f) => f.total || 0));
-      activePrimaryChart = new window.ApexCharts(el, {
-        chart: {
-          type: "bar",
-          height: 278,
-          stacked: true,
-          background: "transparent",
-          fontFamily,
-          toolbar: { show: false },
-          events: {
-            dataPointSelection: (_e, _ctx, cfg) => {
-              const f = foods[cfg.dataPointIndex];
-              if (f) navigateFilterUrl(`/registrations?food=${encodeURIComponent(f.label)}`);
-            },
-          },
-        },
-        theme: { mode: themeMode },
-        series: [
-          { name: "Verified Paid", data: foods.map((f) => f.paid) },
-          { name: "Pending", data: foods.map((f) => f.pending) },
-        ],
-        colors: ["#10b981", isDark ? "rgba(245, 158, 11, 0.35)" : "#fde68a"],
-        plotOptions: {
-          bar: {
-            columnWidth: foods.length <= 2 ? "58px" : "48%",
-            borderRadius: 9,
-            borderRadiusApplication: "end",
-            dataLabels: { total: { enabled: true, style: { fontSize: "12px", fontWeight: 700, color: textColor } } },
-          },
-        },
-        dataLabels: { enabled: false },
-        xaxis: {
-          categories: foods.map((f) => f.label),
-          labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 600 } },
-          axisBorder: { show: false },
-          axisTicks: { show: false },
-        },
-        yaxis: {
-          min: 0,
-          max: maxFood,
-          tickAmount: Math.min(5, maxFood),
-          labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
-        },
-        grid: { borderColor: gridColor, strokeDashArray: 4 },
-        legend: { position: "top", horizontalAlign: "left", fontSize: "12px", labels: { colors: mutedColor } },
-      });
-      activePrimaryChart.render();
+      const items = foods.map((f) => ({
+        label: f.label,
+        value: Number(f.total || 0),
+        metricLabel: "Plates",
+        subTitle: "Paid / Pend",
+        subLabel: `${f.paid || 0} / ${f.pending || 0}`,
+        href: `/registrations?food=${encodeURIComponent(f.label)}`,
+      }));
+      renderCorbelHatchedChart("apex-exec-primary", items, { isCurrency: false, height: 256 });
       return;
     }
 
-    // Default: "slab" view (smooth executive area spline for >=2 slabs, column bar for single slab)
     const slabs = payload.slabs || [];
-    if (!slabs.length || (payload.total || 0) === 0) return;
-    const rawMaxSlab = Math.max(1, ...slabs.map((s) => Math.max(s.paid || 0, s.pending || 0, slabs.length < 2 ? s.count || 0 : 0)));
-    const maxSlab = Math.max(2, Math.ceil(rawMaxSlab * 1.25));
-    const useArea = slabs.length >= 2;
-    activePrimaryChart = new window.ApexCharts(el, {
-      chart: {
-        type: useArea ? "area" : "bar",
-        height: 278,
-        stacked: !useArea,
-        background: "transparent",
-        fontFamily,
-        toolbar: { show: false },
-        events: {
-          dataPointSelection: (_e, _ctx, cfg) => {
-            const s = slabs[cfg.dataPointIndex];
-            if (s) navigateFilterUrl(`/registrations?slab=${encodeURIComponent(s.name)}`);
-          },
-        },
-      },
-      theme: { mode: themeMode },
-      series: [
-        { name: "Verified Paid", data: slabs.map((s) => s.paid) },
-        { name: "Pending", data: slabs.map((s) => s.pending) },
-      ],
-      colors: ["#4f6df5", "#10b981"],
-      stroke: useArea ? { curve: "smooth", width: [3, 2.8] } : { width: 0 },
-      markers: useArea ? { size: [5, 4], strokeWidth: 2, hover: { size: 7 } } : { size: 0 },
-      fill: useArea
-        ? {
-            type: "gradient",
-            gradient: { shadeIntensity: 0.35, opacityFrom: 0.32, opacityTo: 0.03, stops: [0, 95, 100] },
-          }
-        : { type: "solid", opacity: 0.94 },
-      plotOptions: useArea
-        ? {}
-        : {
-            bar: {
-              columnWidth: "52px",
-              borderRadius: 9,
-              borderRadiusApplication: "end",
-            },
-          },
-      dataLabels: { enabled: false },
-      xaxis: {
-        categories: slabs.map((s) => s.name),
-        labels: { style: { colors: textColor, fontSize: "12px", fontWeight: 600 } },
-        axisBorder: { show: false },
-        axisTicks: { show: false },
-      },
-      yaxis: {
-        min: 0,
-        max: maxSlab,
-        tickAmount: Math.min(5, maxSlab),
-        labels: { style: { colors: mutedColor, fontSize: "11.5px" }, formatter: (v) => Math.round(v) },
-      },
-      grid: { borderColor: gridColor, strokeDashArray: 4 },
-      legend: { position: "top", horizontalAlign: "left", fontSize: "12px", labels: { colors: mutedColor } },
-      tooltip: {
-        y: {
-          formatter: (val, opts) => {
-            const s = slabs[opts.dataPointIndex];
-            return `${val} guests · ${formatInr(s ? s.revenue : 0)} collected`;
-          },
-        },
-      },
+    const totalRev = slabs.reduce((acc, s) => acc + Number(s.revenue || 0), 0);
+    const items = slabs.map((s) => ({
+      label: s.name,
+      value: totalRev > 0 ? Number(s.revenue || 0) : Number(s.count || 0),
+      metricLabel: totalRev > 0 ? "Collected" : "Passes",
+      subTitle: "Paid / Pend",
+      subLabel: `${s.paid || 0} / ${s.pending || 0}`,
+      href: `/registrations?slab=${encodeURIComponent(s.name)}`,
+    }));
+    renderCorbelHatchedChart("apex-exec-primary", items, { isCurrency: totalRev > 0, height: 256 });
+  }
+
+  function renderCorbelHeatmap(payload) {
+    const el = document.getElementById("cb-zone-heatmap");
+    if (!el || !payload) return;
+    const matrix = payload.matrix || [];
+    if (!matrix.length) return;
+
+    const cols = [
+      { key: "total", label: "Total" },
+      { key: "paid", label: "Paid" },
+      { key: "pending", label: "Pending" },
+      { key: "regular", label: "Regular" },
+      { key: "jain", label: "Jain" },
+    ];
+    const gridData = matrix.map((z) => {
+      const cells = z.cells || {};
+      const reg = cells.Regular || {};
+      const jain = cells.Jain || {};
+      const regTotal = Number(reg.total || 0);
+      const jainTotal = Number(jain.total || 0);
+      const paidTot = Number(reg.paid || 0) + Number(jain.paid || 0);
+      const pendTot = Number(reg.pending || 0) + Number(jain.pending || 0);
+      const total = regTotal + jainTotal;
+      return { zone: z.label, vals: [total, paidTot, pendTot, regTotal, jainTotal] };
     });
-    activePrimaryChart.render();
+    const maxVal = Math.max(1, ...gridData.flatMap((r) => r.vals));
+    const levelOf = (v) => (v <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((v / maxVal) * 4))));
+
+    let html = `<div class="cb-heat-grid"><span></span>`;
+    cols.forEach((c) => { html += `<span class="cb-heat-col-lbl">${escHtml(c.label)}</span>`; });
+    gridData.forEach((row) => {
+      html += `<span class="cb-heat-row-lbl">${escHtml(row.zone)}</span>`;
+      row.vals.forEach((val, ci) => {
+        const lvl = levelOf(val);
+        html += `<a class="cb-heat-cell ${lvl >= 3 ? "is-dark-lvl" : ""}" style="background:var(--cb-heat-${lvl})" href="/registrations?zone=${encodeURIComponent(row.zone)}" data-heat-tip="${escHtml(row.zone)} · ${escHtml(cols[ci].label)}: ${val} guest${val === 1 ? "" : "s"}">${val}</a>`;
+      });
+    });
+    html += `<div id="cb-heat-pop" class="cb-heat-tooltip" hidden></div></div>`;
+    el.innerHTML = html;
+
+    const wrap = el.querySelector(".cb-heat-grid");
+    const pop = el.querySelector("#cb-heat-pop");
+    wrap?.querySelectorAll("[data-heat-tip]").forEach((cell) => {
+      cell.addEventListener("pointerenter", () => {
+        if (!pop || !wrap) return;
+        const wr = wrap.getBoundingClientRect();
+        const cr = cell.getBoundingClientRect();
+        pop.textContent = cell.dataset.heatTip || "";
+        pop.style.left = `${cr.left - wr.left + cr.width / 2}px`;
+        pop.style.top = `${cr.top - wr.top}px`;
+        pop.hidden = false;
+      });
+    });
+    wrap?.addEventListener("pointerleave", () => {
+      if (pop) pop.hidden = true;
+    });
   }
 
   function renderDistDonutChart(payload) {
     const el = document.getElementById("apex-exec-donut");
     if (!el || !payload) return;
-    if (activeDonutChart) {
-      try {
-        activeDonutChart.destroy();
-      } catch {
-        // Ignore unmounted node.
-      }
-      activeDonutChart = null;
-    }
-
-    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-    const textColor = isDark ? "#f8fafc" : "#0b1530";
-    const mutedColor = isDark ? "#94a3b8" : "#64748b";
-    const fontFamily = '"Inter", -apple-system, BlinkMacSystemFont, sans-serif';
-    const themeMode = isDark ? "dark" : "light";
 
     let items = [];
-    let centerLabel = "Total Guests";
     let filterParam = "slab";
     if (activeDistTab === "zone") {
-      items = (payload.zones || []).map((z) => ({ label: z.label, value: z.total || 0, paid: z.paid || 0, pending: z.pending || 0 }));
-      centerLabel = "By Zone";
+      items = (payload.zones || []).map((z) => ({ label: z.label, value: Number(z.total || 0), paid: z.paid || 0, pending: z.pending || 0 }));
       filterParam = "zone";
     } else if (activeDistTab === "food") {
-      items = (payload.foods || []).map((f) => ({ label: f.label, value: f.total || 0, paid: f.paid || 0, pending: f.pending || 0 }));
-      centerLabel = "Food Plates";
+      items = (payload.foods || []).map((f) => ({ label: f.label, value: Number(f.total || 0), paid: f.paid || 0, pending: f.pending || 0 }));
       filterParam = "food";
     } else {
-      items = (payload.slabs || []).map((s) => ({ label: s.name, value: s.count || 0, paid: s.paid || 0, pending: s.pending || 0 }));
-      centerLabel = "Total Guests";
+      items = (payload.slabs || []).map((s) => ({ label: s.name, value: Number(s.count || 0), paid: s.paid || 0, pending: s.pending || 0 }));
       filterParam = "slab";
     }
     const activeItems = items.filter((x) => x.value > 0);
     if (activeItems.length) items = activeItems;
-    if (!items.length || (payload.total || 0) === 0) return;
+    const tot = items.reduce((a, b) => a + b.value, 0);
+    if (!items.length || tot === 0) {
+      el.innerHTML = `<div class="empty-state" style="padding:24px">No distribution data yet.</div>`;
+      return;
+    }
 
-    const palette = activeDistTab === "food"
-      ? items.map((x, idx) => (String(x.label).toLowerCase().includes("jain") ? "#f59e0b" : ["#10b981", "#4f6df5", "#0ea5e9"][idx % 3]))
-      : ["#4f6df5", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"];
-
-    activeDonutChart = new window.ApexCharts(el, {
-      chart: {
-        type: "donut",
-        height: 256,
-        background: "transparent",
-        fontFamily,
-        events: {
-          dataPointSelection: (_e, _ctx, cfg) => {
-            const it = items[cfg.dataPointIndex];
-            if (it) navigateFilterUrl(`/registrations?${filterParam}=${encodeURIComponent(it.label)}`);
-          },
-        },
-      },
-      theme: { mode: themeMode },
-      series: items.map((x) => x.value),
-      labels: items.map((x) => x.label),
-      colors: palette,
-      stroke: { width: 3, colors: [isDark ? "#0f172a" : "#ffffff"] },
-      plotOptions: {
-        pie: {
-          donut: {
-            size: "68%",
-            labels: {
-              show: true,
-              name: { show: true, fontSize: "12px", fontWeight: 600, color: mutedColor },
-              value: { show: true, fontSize: "22px", fontWeight: 700, color: textColor },
-              total: {
-                show: true,
-                label: centerLabel,
-                fontSize: "11px",
-                fontWeight: 600,
-                color: mutedColor,
-                formatter: () => `${payload.total || 0}`,
-              },
-            },
-          },
-        },
-      },
-      legend: { position: "bottom", fontSize: "12px", labels: { colors: textColor }, markers: { size: 7, shape: "circle" } },
-      dataLabels: { enabled: true, style: { fontSize: "11.5px", fontWeight: 700 }, dropShadow: { enabled: false } },
-      tooltip: {
-        y: {
-          formatter: (val, opts) => {
-            const it = items[opts.seriesIndex];
-            return `${val} (${it ? it.paid : 0} Paid · ${it ? it.pending : 0} Pending)`;
-          },
-        },
-      },
+    const r = 62;
+    const circ = 2 * Math.PI * r;
+    const gapPct = items.length > 1 ? 1.4 : 0;
+    let accPct = 0;
+    let bigIdx = 0;
+    items.forEach((it, idx) => {
+      if (it.value > items[bigIdx].value) bigIdx = idx;
     });
-    activeDonutChart.render();
+
+    const segsSvg = items.map((it, idx) => {
+      const sharePct = (it.value / tot) * 100;
+      const drawPct = Math.max(0.5, sharePct - gapPct);
+      const dash = ((drawPct / 100) * circ).toFixed(2);
+      const rot = (-90 + (accPct + gapPct / 2) * 3.6).toFixed(2);
+      accPct += sharePct;
+      const colorVar = `var(--cb-c${(idx % 5) + 1})`;
+      return `<circle cx="80" cy="80" r="${r}" fill="none" stroke="${colorVar}" stroke-width="20" stroke-dasharray="${dash} ${circ.toFixed(2)}" transform="rotate(${rot} 80 80)" data-cb-seg="${idx}" style="cursor:pointer;transform-origin:80px 80px;transition:opacity .22s ease, transform .28s cubic-bezier(.22,1,.36,1)"/>`;
+    }).join("");
+
+    const rowsHtml = items.map((it, idx) => {
+      const colorVar = `var(--cb-c${(idx % 5) + 1})`;
+      return `
+        <li>
+          <button type="button" class="cb-donut-row" data-cb-legend="${idx}" aria-label="${escHtml(it.label)}: ${it.value}">
+            <span class="cb-donut-dot" style="background:${colorVar}"></span>
+            <span class="cb-donut-name">${escHtml(it.label)}</span>
+            <b class="cb-donut-val tnum">${it.value}</b>
+          </button>
+        </li>
+      `;
+    }).join("");
+
+    el.innerHTML = `
+      <div class="cb-donut-layout">
+        <div style="min-width:0">
+          <p class="cb-donut-total tnum">${tot}</p>
+          <span class="cb-faint" style="font-size:12px">${activeDistTab === "food" ? "Total plates" : (activeDistTab === "zone" ? "Zone guests" : "Active passes")}</span>
+          <ul class="cb-donut-list">${rowsHtml}</ul>
+        </div>
+        <div class="cb-donut-svg-wrap">
+          <svg viewBox="0 0 160 160" role="img" aria-label="Distribution chart">
+            <circle cx="80" cy="80" r="${r}" fill="none" stroke="var(--cb-well)" stroke-width="20"/>
+            ${segsSvg}
+          </svg>
+          <div class="cb-donut-center">
+            <b class="tnum" id="cb-donut-pct">${Math.round((items[bigIdx].value / tot) * 100)}%</b>
+            <small id="cb-donut-lbl">${escHtml(items[bigIdx].label)}</small>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const pctEl = el.querySelector("#cb-donut-pct");
+    const lblEl = el.querySelector("#cb-donut-lbl");
+    const segEls = el.querySelectorAll("[data-cb-seg]");
+    const rowEls = el.querySelectorAll("[data-cb-legend]");
+
+    function focusSlice(idx) {
+      const k = idx < 0 ? bigIdx : idx;
+      if (pctEl) pctEl.textContent = `${Math.round((items[k].value / tot) * 100)}%`;
+      if (lblEl) lblEl.textContent = items[k].label;
+      segEls.forEach((s, i) => {
+        s.style.opacity = idx < 0 || i === idx ? "1" : "0.32";
+      });
+      rowEls.forEach((row, i) => {
+        row.classList.toggle("is-focus", i === idx);
+        row.classList.toggle("is-dim", idx >= 0 && i !== idx);
+      });
+    }
+
+    segEls.forEach((s, i) => {
+      s.addEventListener("pointerenter", () => focusSlice(i));
+      s.addEventListener("pointerleave", () => focusSlice(-1));
+      s.addEventListener("click", () => {
+        navigateFilterUrl(`/registrations?${filterParam}=${encodeURIComponent(items[i].label)}`);
+      });
+    });
+    rowEls.forEach((rBtn, i) => {
+      rBtn.addEventListener("pointerenter", () => focusSlice(i));
+      rBtn.addEventListener("pointerleave", () => focusSlice(-1));
+      rBtn.addEventListener("click", () => {
+        navigateFilterUrl(`/registrations?${filterParam}=${encodeURIComponent(items[i].label)}`);
+      });
+    });
   }
 
   function renderVerticalBarsChart(payload) {
-    const el = document.getElementById("apex-exec-bars");
-    if (!el || !payload) return;
-    if (activeBarsChart) {
-      try {
-        activeBarsChart.destroy();
-      } catch {
-        // Ignore unmounted node.
-      }
-      activeBarsChart = null;
-    }
-
-    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-    const textColor = isDark ? "#f8fafc" : "#111827";
-    const mutedColor = isDark ? "#94a3b8" : "#64748b";
-    const gridColor = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(15, 23, 42, 0.07)";
-    const fontFamily = '"Inter", -apple-system, BlinkMacSystemFont, sans-serif';
-    const themeMode = isDark ? "dark" : "light";
-
+    if (!payload) return;
     let items = [];
     if (activeBarsTab === "expenses" && Array.isArray(payload.expense_categories) && payload.expense_categories.length) {
-      items = payload.expense_categories.slice(0, 7).map((c) => ({ label: c.category, value: Number(c.total || 0) }));
+      items = payload.expense_categories.slice(0, 7).map((c) => ({
+        label: c.category,
+        value: Number(c.total || 0),
+        metricLabel: "Spent",
+        href: "/expenses",
+      }));
     } else if (activeBarsTab === "expenses") {
-      items = [{ label: "No Expenses Yet", value: 0 }];
+      items = [{ label: "No Expenses", value: 0, metricLabel: "Spent" }];
     } else {
-      items = (payload.slabs || []).map((s) => ({ label: s.name, value: Number(s.revenue || 0) }));
+      items = (payload.slabs || []).map((s) => ({
+        label: s.name,
+        value: Number(s.revenue || 0),
+        metricLabel: "Collected",
+        subTitle: "Paid",
+        subLabel: `${s.paid || 0} Passes`,
+        href: `/registrations?slab=${encodeURIComponent(s.name)}`,
+      }));
     }
-    if (!items.length) return;
-    const maxVal = Math.max(1000, ...items.map((i) => i.value || 0));
-
-    activeBarsChart = new window.ApexCharts(el, {
-      chart: {
-        type: "bar",
-        height: 245,
-        background: "transparent",
-        fontFamily,
-        toolbar: { show: false },
-      },
-      theme: { mode: themeMode },
-      series: [{ name: activeBarsTab === "expenses" ? "Expense (INR)" : "Revenue (INR)", data: items.map((i) => i.value) }],
-      colors: ["#8b5cf6"],
-      fill: {
-        type: "gradient",
-        gradient: { shade: "light", type: "vertical", shadeIntensity: 0.25, gradientToColors: ["#a78bfa"], opacityFrom: 0.96, opacityTo: 0.85 },
-      },
-      plotOptions: {
-        bar: {
-          columnWidth: items.length <= 3 ? "42px" : "52%",
-          borderRadius: 7,
-          borderRadiusApplication: "end",
-        },
-      },
-      dataLabels: { enabled: false },
-      xaxis: {
-        categories: items.map((i) => i.label),
-        labels: { style: { colors: textColor, fontSize: "11px", fontWeight: 600 } },
-        axisBorder: { show: false },
-        axisTicks: { show: false },
-      },
-      yaxis: {
-        min: 0,
-        max: Math.ceil(maxVal * 1.15),
-        tickAmount: 4,
-        labels: { style: { colors: mutedColor, fontSize: "10.5px" }, formatter: (v) => formatInr(Math.round(v)) },
-      },
-      grid: { borderColor: gridColor, strokeDashArray: 4 },
-      legend: { show: false },
-      tooltip: { y: { formatter: (v) => formatInr(Math.round(v)) } },
-    });
-    activeBarsChart.render();
+    renderCorbelHatchedChart("apex-exec-bars", items, { isCurrency: true, height: 236 });
   }
 
   function applyBarsTab(tabName) {
@@ -771,7 +848,7 @@
       btn.setAttribute("aria-selected", btn.dataset.barsTab === activeBarsTab ? "true" : "false");
     });
     const payload = parseChartPayload();
-    if (payload && typeof window.ApexCharts !== "undefined") renderVerticalBarsChart(payload);
+    if (payload) renderVerticalBarsChart(payload);
   }
 
   function applyAnalyticsTab(tabName) {
@@ -805,67 +882,13 @@
     });
   }
 
-  let apexPromise = null;
-  function ensureApexCharts() {
-    if (typeof window.ApexCharts !== "undefined") return Promise.resolve(window.ApexCharts);
-    if (!apexPromise) {
-      apexPromise = new Promise((resolve, reject) => {
-        const s = document.createElement("script");
-        s.src = "https://cdn.jsdelivr.net/npm/apexcharts@4.5.0/dist/apexcharts.min.js";
-        s.onload = () => (window.ApexCharts ? resolve(window.ApexCharts) : reject(new Error("ApexCharts load failed")));
-        s.onerror = () => {
-          apexPromise = null;
-          reject(new Error("ApexCharts network error"));
-        };
-        document.head.appendChild(s);
-      });
-    }
-    return apexPromise;
-  }
-
-  function renderChartsFallbackSvg(payload) {
-    const primEl = document.getElementById("apex-exec-primary");
-    const barsEl = document.getElementById("apex-exec-bars");
-    if (primEl && !primEl.children.length) {
-      const slabs = payload.slabs || [];
-      const maxS = Math.max(1, ...slabs.map((s) => Number(s.count || 0)));
-      const ptsPaid = slabs.map((s, idx) => `${40 + (idx * 340) / Math.max(1, slabs.length - 1)},${160 - (Number(s.paid || 0) / maxS) * 120}`).join(" ");
-      const ptsPend = slabs.map((s, idx) => `${40 + (idx * 340) / Math.max(1, slabs.length - 1)},${160 - (Number(s.pending || 0) / maxS) * 120}`).join(" ");
-      primEl.innerHTML = `<svg viewBox="0 0 420 190" style="width:100%;height:220px"><polyline fill="none" stroke="#4f6df5" stroke-width="3" points="${ptsPaid || "40,140 380,140"}"/><polyline fill="none" stroke="#10b981" stroke-width="3" points="${ptsPend || "40,155 380,155"}"/></svg>`;
-    }
-    if (barsEl && !barsEl.children.length) {
-      const items = (payload.slabs || []).slice(0, 6);
-      const maxR = Math.max(1, ...items.map((s) => Number(s.revenue || 0)));
-      const rects = items.map((s, idx) => {
-        const h = Math.max(8, Math.round((Number(s.revenue || 0) / maxR) * 130));
-        return `<rect x="${24 + idx * 54}" y="${155 - h}" width="28" height="${h}" rx="6" fill="#8b5cf6"/>`;
-      }).join("");
-      barsEl.innerHTML = `<svg viewBox="0 0 360 180" style="width:100%;height:210px">${rects}</svg>`;
-    }
-  }
-
   function initApexDashboardCharts() {
+    renderCorbelGauge();
     const payload = parseChartPayload();
-    if (!payload) {
-      destroyApexCharts();
-      return;
-    }
+    if (!payload) return;
     applyLedgerTab(activeLedgerTab);
-    if (typeof window.ApexCharts === "undefined") {
-      ensureApexCharts()
-        .then(() => {
-          if (parseChartPayload()) {
-            applyAnalyticsTab(activeAnalyticsTab);
-            applyDistTab(activeDistTab);
-            applyBarsTab(activeBarsTab);
-          }
-        })
-        .catch(() => {
-          renderChartsFallbackSvg(payload);
-        });
-      return;
-    }
     applyAnalyticsTab(activeAnalyticsTab);
+    renderCorbelHeatmap(payload);
     applyDistTab(activeDistTab);
     applyBarsTab(activeBarsTab);
   }
@@ -949,9 +972,6 @@
       });
       syncBulkSelection();
       return;
-    }
-    if (e.target.closest("#theme-toggle")) {
-      setTimeout(() => initApexDashboardCharts(), 0);
     }
   });
 
@@ -1618,6 +1638,18 @@
         const curSidebarNav = document.querySelector(".sidebar-nav");
         if (freshSidebarNav && curSidebarNav) curSidebarNav.innerHTML = freshSidebarNav.innerHTML;
 
+        const freshDock = doc.querySelector("#app-sidebar");
+        const curDock = document.querySelector("#app-sidebar");
+        if (freshDock && curDock) curDock.innerHTML = freshDock.innerHTML;
+
+        const freshMorePop = doc.querySelector("#cb-top-more-menu");
+        const curMorePop = document.querySelector("#cb-top-more-menu");
+        if (freshMorePop && curMorePop) {
+          curMorePop.innerHTML = freshMorePop.innerHTML;
+          curMorePop.hidden = true;
+        }
+        document.getElementById("cb-top-more-btn")?.setAttribute("aria-expanded", "false");
+
         const freshTopNav = doc.querySelector(".top-nav");
         const curTopNav = document.querySelector(".top-nav");
         if (freshTopNav && curTopNav) curTopNav.innerHTML = freshTopNav.innerHTML;
@@ -1652,6 +1684,8 @@
         restorePaymentPane();
         applyFilters();
         syncBulkSelection();
+        syncThemeAndPaletteControls();
+        requestAnimationFrame(() => syncCorbelNavInk(false));
         initApexDashboardCharts();
         if (typeof window.__udaanInitInvoicesPage === "function") window.__udaanInitInvoicesPage();
         window.scrollTo({ top: 0, behavior: "auto" });

@@ -2683,11 +2683,11 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="cmdk-open-btn"', home_html)
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn('id="topbar-logout-btn"', home_html)
-        self.assertIn("app.css?v=32", home_html)
-        self.assertIn("app.js?v=29", home_html)
+        self.assertIn("app.css?v=33", home_html)
+        self.assertIn("app.js?v=30", home_html)
         self.assertIn("invoices.js?v=9", home_html)
 
-        css_res = self.client.get("/static/css/app.css?v=32")
+        css_res = self.client.get("/static/css/app.css?v=33")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn("@view-transition", css_txt)
@@ -3462,6 +3462,40 @@ class UdaanHubTestCase(unittest.TestCase):
         inv_js_r.close()
         self.assertIn("captureCanvas(3)", inv_js_txt)
         self.assertIn('toDataURL("image/png")', inv_js_txt)
+
+    def test_corbel_ui_shell_tiles_gauge_lens_heatmap_and_palettes(self) -> None:
+        self._login()
+        dash = self.client.get("/").get_data(as_text=True)
+        for token in (
+            "cb-mesh",
+            "cb-pillbar",
+            "cb-ink-glider",
+            "cb-dock-rail",
+            "cb-mobile-dock",
+            "cb-tile cb-sky",
+            "cb-tile cb-mint",
+            "cb-tile cb-lemon",
+            "cb-tile cb-coral",
+            "cb-ocean",
+            "cb-gauge-mount",
+        ):
+            self.assertIn(token, dash)
+
+        prof = self.client.get("/profile").get_data(as_text=True)
+        for pal in ("pastel", "mono", "ocean", "sage"):
+            self.assertIn(f'data-set-palette="{pal}"', prof)
+
+        css_r = self.client.get("/static/css/app.css?v=33")
+        css_txt = css_r.get_data(as_text=True)
+        css_r.close()
+        for tok in ("--cb-mesh-a", "--cb-sky", "--cb-ocean", ".cb-lens-bar", ".cb-heat-grid", ".cb-donut-layout"):
+            self.assertIn(tok, css_txt)
+
+        js_r = self.client.get("/static/js/app.js?v=30")
+        js_txt = js_r.get_data(as_text=True)
+        js_r.close()
+        for fn in ("renderCorbelHatchedChart", "renderCorbelHeatmap", "renderCorbelGauge", "syncCorbelNavInk", "setPaletteChoice"):
+            self.assertIn(fn, js_txt)
 
 
 if __name__ == "__main__":

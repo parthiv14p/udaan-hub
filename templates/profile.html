@@ -167,6 +167,46 @@
   {% endif %}
 </div>
 
+{% if is_own %}
+  <!-- Corbel Live Appearance Studio (Theme + 4 Palettes) -->
+  <section class="card" style="margin-bottom:16px">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Corbel Appearance</h3>
+        <p class="card-subtitle">Applies straight away across Dashboard, Orders &amp; Invoice Desk on this device</p>
+      </div>
+      <div class="segmented-tabs" role="group" aria-label="Theme">
+        <button type="button" class="seg-tab" data-set-theme="light" aria-selected="true">Light</button>
+        <button type="button" class="seg-tab" data-set-theme="dark" aria-selected="false">Dark</button>
+      </div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
+      <div>
+        <strong style="font-size:13.5px;display:block">Colour Palette</strong>
+        <span class="sub-text" style="margin:2px 0 0">Pastel tiles (default), Mono black &amp; white, Ocean sapphire, or Sage botanical</span>
+      </div>
+      <div class="cb-palette-grid" role="radiogroup" aria-label="Color palette">
+        <button type="button" class="cb-pal-opt" role="radio" aria-checked="true" data-set-palette="pastel">
+          <span class="cb-pal-swatch" aria-hidden="true"><i style="background:#a9d2f1"></i><i style="background:#a7e1ca"></i><i style="background:#f1e08f"></i><i style="background:#f6b4a3"></i></span>
+          Pastel
+        </button>
+        <button type="button" class="cb-pal-opt" role="radio" aria-checked="false" data-set-palette="mono">
+          <span class="cb-pal-swatch" aria-hidden="true"><i style="background:#121212"></i><i style="background:#ffffff"></i><i style="background:#e2e2de"></i><i style="background:#a6a6a1"></i></span>
+          Mono
+        </button>
+        <button type="button" class="cb-pal-opt" role="radio" aria-checked="false" data-set-palette="ocean">
+          <span class="cb-pal-swatch" aria-hidden="true"><i style="background:#173f5f"></i><i style="background:#9fcbef"></i><i style="background:#9fdce0"></i><i style="background:#8fc6d6"></i></span>
+          Ocean
+        </button>
+        <button type="button" class="cb-pal-opt" role="radio" aria-checked="false" data-set-palette="sage">
+          <span class="cb-pal-swatch" aria-hidden="true"><i style="background:#234a3a"></i><i style="background:#bfe0c4"></i><i style="background:#ece2a8"></i><i style="background:#e9c9a7"></i></span>
+          Sage
+        </button>
+      </div>
+    </div>
+  </section>
+{% endif %}
+
 <!-- Tab 1: Personal Activity Feed -->
 <section data-profile-panel="activity">
   {% if actions_logs %}

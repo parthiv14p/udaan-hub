@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#566cf7">
+  <meta name="theme-color" content="#e6ecef">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -16,39 +16,118 @@
   <title>{% block title %}UDAAN HUB{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" media="print" onload="this.media='all'">
-  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"></noscript>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"></noscript>
   <script>
-    if (localStorage.getItem("udaan-theme") === "dark") {
-      document.documentElement.setAttribute("data-theme", "dark");
-    }
+    (function () {
+      if (localStorage.getItem("udaan-theme") === "dark") {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+      var pal = localStorage.getItem("udaan-palette") || "pastel";
+      if (/^(mono|pastel|ocean|sage)$/.test(pal)) {
+        document.documentElement.setAttribute("data-palette", pal);
+      } else {
+        document.documentElement.setAttribute("data-palette", "pastel");
+      }
+    })();
   </script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=32">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=33">
 </head>
 <body data-authenticated="{{ '1' if session.get('user_id') else '0' }}" data-role="{{ current_role if session.get('user_id') else 'guest' }}">
+  <div class="cb-mesh" aria-hidden="true"><i></i><i></i><i></i></div>
   <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
 {% if session.get('user_id') %}
   {% set ep = request.endpoint or '' %}
-  <div id="app-shell" class="app-shell">
-    <!-- Crisp Topbar (Event Management Software Layout) -->
+  <div id="app-shell" class="app-shell cb-shell">
+    <!-- Corbel Floating Topbar: Brand · Floating PillTabs · Live Badge & Profile -->
     <header class="topbar">
       <div class="topbar-inner">
         <div class="topbar-left">
-          <button type="button" id="sidebar-toggle-btn" class="sidebar-burger" title="Toggle menu" aria-label="Toggle navigation sidebar">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-          </button>
           <a class="brand-link" href="{{ url_for('main.dashboard') }}">
             <span class="brand-icon-box">
               <img class="brand-logo" src="{{ url_for('static', filename='udaan-logo.png') }}?v=16" alt="UDAAN HUB">
             </span>
-            <span class="brand-title">UDAAN HUB</span>
+            <span>
+              <span class="brand-title">UDAAN HUB</span>
+              <span class="cb-brand-sub mobile-hide-xs">Jaisalmer &amp; Online Desk</span>
+            </span>
           </a>
         </div>
 
-        <form class="topbar-search" method="get" action="{{ url_for('main.registrations') }}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="search" name="q" value="{{ request.args.get('q', '') }}" placeholder="Search registrations, phone, club, UTR..." aria-label="Search registrations">
-        </form>
+        <div class="cb-pilltabs-wrap">
+          <div class="cb-pilltabs-scroll">
+            <nav class="sidebar-nav cb-pillbar" aria-label="Primary navigation">
+              <span id="cb-ink-glider" class="cb-ink-glider" aria-hidden="true"></span>
+              <a class="{{ 'sidebar-link active' if ep == 'main.dashboard' else 'sidebar-link' }}" href="{{ url_for('main.dashboard') }}">Dashboard</a>
+              <a class="{{ 'sidebar-link active' if ep in ('main.registrations', 'main.registration_form', 'main.import_registrations') else 'sidebar-link' }}" href="{{ url_for('main.registrations') }}">Registrations</a>
+              <a class="{{ 'sidebar-link active' if ep == 'main.payments' else 'sidebar-link' }}" href="{{ url_for('main.payments') }}">
+                Payments
+                <span class="nav-count" data-badge-pending {{ 'hidden' if not badges.pending else '' }}>{{ badges.pending }}</span>
+              </a>
+              <a class="{{ 'sidebar-link active' if ep == 'main.expenses' else 'sidebar-link' }}" href="{{ url_for('main.expenses') }}">Expenses</a>
+              <a class="{{ 'sidebar-link active' if ep == 'main.sponsorships' else 'sidebar-link' }}" href="{{ url_for('main.sponsorships') }}">Sponsorships</a>
+              {% if current_role == 'admin' %}
+                <a class="{{ 'sidebar-link active' if ep == 'main.invoices_desk' else 'sidebar-link' }}" href="{{ url_for('main.invoices_desk') }}">Invoices</a>
+              {% endif %}
+              <button type="button" id="cb-top-more-btn" class="cb-more-trigger" aria-expanded="false" aria-controls="cb-top-more-menu">
+                More
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+            </nav>
+          </div>
+          <div id="cb-top-more-menu" class="cb-more-popover" hidden>
+            <a class="cb-more-pop-link {{ 'active' if ep == 'main.catering_sheet' else '' }}" href="{{ url_for('main.catering_sheet') }}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              Catering Sheet
+            </a>
+            <a class="cb-more-pop-link {{ 'active' if ep == 'main.clubs_leaderboard' else '' }}" href="{{ url_for('main.clubs_leaderboard') }}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/><path d="M4 22h16"/></svg>
+              Club Dues Leaderboard
+            </a>
+            {% if current_role in ('admin', 'viewer') %}
+              <a class="cb-more-pop-link {{ 'active' if ep == 'main.hotel_rooms' else '' }}" href="{{ url_for('main.hotel_rooms') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7v11m0-4h18m0 4v-8a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2"/><path d="M7 10V7h4v3"/></svg>
+                Hotel Rooms
+              </a>
+              <a class="cb-more-pop-link {{ 'active' if ep == 'main.travel_manifest' else '' }}" href="{{ url_for('main.travel_manifest') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="6" width="18" height="11" rx="2"/><circle cx="7" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>
+                Travel &amp; Coaches
+              </a>
+            {% endif %}
+            {% if current_role in ('admin', 'finance') %}
+              <a class="cb-more-pop-link {{ 'active' if ep == 'main.financial_report' else '' }}" href="{{ url_for('main.financial_report') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+                Net P&amp;L Balance Sheet
+              </a>
+              <a class="cb-more-pop-link {{ 'active' if ep == 'main.reconcile_payments' else '' }}" href="{{ url_for('main.reconcile_payments') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                Bank CSV Match
+              </a>
+            {% endif %}
+            {% if current_role == 'admin' %}
+              <a class="cb-more-pop-link {{ 'active' if ep == 'main.desk' else '' }}" href="{{ url_for('main.desk') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h7v7h-7z"/></svg>
+                Gate Check-In &amp; Kits
+              </a>
+              <a class="cb-more-pop-link {{ 'active' if ep == 'main.slabs' else '' }}" href="{{ url_for('main.slabs') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/></svg>
+                Slabs &amp; Emails
+              </a>
+              <a class="cb-more-pop-link {{ 'active' if ep == 'main.google_sync' else '' }}" href="{{ url_for('main.google_sync') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                Google Sync
+              </a>
+              <a class="cb-more-pop-link {{ 'active' if ep == 'main.activity' else '' }}" href="{{ url_for('main.activity') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                Reports &amp; Log
+              </a>
+              <a class="cb-more-pop-link {{ 'active' if ep == 'main.account' else '' }}" href="{{ url_for('main.account') }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                iOS &amp; BoD
+              </a>
+            {% endif %}
+          </div>
+        </div>
 
         <div class="topbar-right">
           <span id="live-status-pill" class="live-pill" title="Real-time sync connected">
@@ -60,7 +139,7 @@
             <button type="button" id="cmdk-open-btn" class="topbar-icon-btn" title="Quick Search & Jump (Ctrl+K)" aria-label="Quick Search and Jump">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             </button>
-            <a class="topbar-icon-btn mobile-hide-xs" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf" title="Export Registrations PDF Report" aria-label="Export Registrations PDF Report">
+            <a class="topbar-icon-btn mobile-hide-xs" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf" title="Export Vector PDF Report" aria-label="Export Registrations PDF Report">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             </a>
             {% if current_role == 'admin' %}
@@ -96,143 +175,61 @@
       </div>
     </header>
 
-    <!-- Fixed Left Navigation Sidebar + Main Content Canvas -->
+    <!-- Corbel Left Floating Dark Dock (>= 1024px) & Main Canvas -->
     <div class="workspace-shell">
       <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
-      <aside id="app-sidebar" class="sidebar" aria-label="Primary sidebar navigation">
-        <nav class="sidebar-nav">
-          <a class="sidebar-link {{ 'active' if ep == 'main.dashboard' else '' }}" href="{{ url_for('main.dashboard') }}">
-            <span class="sidebar-link-main">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-              Dashboard
-            </span>
+      <aside id="app-sidebar" class="cb-dock-rail" aria-label="Quick tools dock">
+        <a class="cb-dock-btn {{ 'active' if ep == 'main.catering_sheet' else '' }}" href="{{ url_for('main.catering_sheet') }}" aria-label="Catering Sheet">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <span class="cb-tipr">Catering Sheet</span>
+        </a>
+        <a class="cb-dock-btn {{ 'active' if ep == 'main.clubs_leaderboard' else '' }}" href="{{ url_for('main.clubs_leaderboard') }}" aria-label="Club Dues">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/><path d="M4 22h16"/></svg>
+          <span class="cb-tipr">Club Dues</span>
+        </a>
+        {% if current_role in ('admin', 'viewer') %}
+          <a class="cb-dock-btn {{ 'active' if ep == 'main.hotel_rooms' else '' }}" href="{{ url_for('main.hotel_rooms') }}" aria-label="Hotel Rooms">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7v11m0-4h18m0 4v-8a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2"/><path d="M7 10V7h4v3"/></svg>
+            <span class="cb-tipr">Hotel Rooms</span>
           </a>
-
-          <a class="sidebar-link {{ 'active' if ep in ('main.registrations', 'main.registration_form', 'main.import_registrations') else '' }}" href="{{ url_for('main.registrations') }}">
-            <span class="sidebar-link-main">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-              Registrations
-            </span>
+          <a class="cb-dock-btn {{ 'active' if ep == 'main.travel_manifest' else '' }}" href="{{ url_for('main.travel_manifest') }}" aria-label="Travel and Coaches">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="6" width="18" height="11" rx="2"/><circle cx="7" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>
+            <span class="cb-tipr">Travel &amp; Coaches</span>
           </a>
-
-          <a class="sidebar-link {{ 'active' if ep == 'main.payments' else '' }}" href="{{ url_for('main.payments') }}">
-            <span class="sidebar-link-main">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-              Payments
-            </span>
-            <span class="nav-count" data-badge-pending {{ 'hidden' if not badges.pending else '' }}>{{ badges.pending }}</span>
+        {% endif %}
+        {% if current_role in ('admin', 'finance') %}
+          <a class="cb-dock-btn {{ 'active' if ep == 'main.financial_report' else '' }}" href="{{ url_for('main.financial_report') }}" aria-label="Net P&L Report">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+            <span class="cb-tipr">Net P&amp;L</span>
           </a>
-
-          <a class="sidebar-link {{ 'active' if ep == 'main.expenses' else '' }}" href="{{ url_for('main.expenses') }}">
-            <span class="sidebar-link-main">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-              Expenses
-            </span>
+        {% endif %}
+        {% if current_role == 'admin' %}
+          <a class="cb-dock-btn {{ 'active' if ep == 'main.desk' else '' }}" href="{{ url_for('main.desk') }}" aria-label="Gate Check-In Desk">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h7v7h-7z"/></svg>
+            <span class="cb-tipr">Gate Check-In</span>
           </a>
-
-          <a class="sidebar-link {{ 'active' if ep == 'main.sponsorships' else '' }}" href="{{ url_for('main.sponsorships') }}">
-            <span class="sidebar-link-main">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-              Sponsorships
-            </span>
+          <a class="cb-dock-btn {{ 'active' if ep == 'main.google_sync' else '' }}" href="{{ url_for('main.google_sync') }}" aria-label="Google Sync">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            <span class="cb-tipr">Google Sync</span>
           </a>
-
-          <a class="sidebar-link {{ 'active' if ep == 'main.catering_sheet' else '' }}" href="{{ url_for('main.catering_sheet') }}">
-            <span class="sidebar-link-main">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-              Catering Sheet
-            </span>
+          <a class="cb-dock-btn {{ 'active' if ep == 'main.activity' else '' }}" href="{{ url_for('main.activity') }}" aria-label="Reports &amp; Log">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span class="cb-tipr">Activity Log</span>
           </a>
-
-          {% if current_role in ('admin', 'viewer') %}
-            <a class="sidebar-link {{ 'active' if ep == 'main.hotel_rooms' else '' }}" href="{{ url_for('main.hotel_rooms') }}">
-              <span class="sidebar-link-main">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7v11m0-4h18m0 4v-8a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2"/><path d="M7 10V7h4v3"/></svg>
-                Hotel Rooms
-              </span>
-            </a>
-            <a class="sidebar-link {{ 'active' if ep == 'main.travel_manifest' else '' }}" href="{{ url_for('main.travel_manifest') }}">
-              <span class="sidebar-link-main">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="6" width="18" height="11" rx="2"/><circle cx="7" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>
-                Travel &amp; Coaches
-              </span>
-            </a>
-          {% endif %}
-
-          {% if current_role in ('admin', 'finance') %}
-            <a class="sidebar-link {{ 'active' if ep == 'main.financial_report' else '' }}" href="{{ url_for('main.financial_report') }}">
-              <span class="sidebar-link-main">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
-                Net P&amp;L Report
-              </span>
-            </a>
-          {% endif %}
-
-          <a class="sidebar-link {{ 'active' if ep == 'main.clubs_leaderboard' else '' }}" href="{{ url_for('main.clubs_leaderboard') }}">
-            <span class="sidebar-link-main">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
-              Club Dues
-            </span>
-          </a>
-
-          {% if current_role in ('admin', 'finance') %}
-            <a class="sidebar-link {{ 'active' if ep == 'main.reconcile_payments' else '' }}" href="{{ url_for('main.reconcile_payments') }}">
-              <span class="sidebar-link-main">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                Bank Match
-              </span>
-            </a>
-          {% endif %}
-
-          {% if current_role == 'admin' %}
-            <a class="sidebar-link {{ 'active' if ep == 'main.invoices_desk' else '' }}" href="{{ url_for('main.invoices_desk') }}">
-              <span class="sidebar-link-main">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
-                Invoices
-              </span>
-            </a>
-
-            <a class="sidebar-link {{ 'active' if ep == 'main.slabs' else '' }}" href="{{ url_for('main.slabs') }}">
-              <span class="sidebar-link-main">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
-                Slabs &amp; Emails
-              </span>
-            </a>
-
-            <a class="sidebar-link {{ 'active' if ep == 'main.google_sync' else '' }}" href="{{ url_for('main.google_sync') }}">
-              <span class="sidebar-link-main">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-                Google Sync
-              </span>
-            </a>
-
-            <a class="sidebar-link {{ 'active' if ep == 'main.activity' else '' }}" href="{{ url_for('main.activity') }}">
-              <span class="sidebar-link-main">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-                Reports &amp; Log
-              </span>
-            </a>
-
-            <a class="sidebar-link {{ 'active' if ep == 'main.account' else '' }}" href="{{ url_for('main.account') }}">
-              <span class="sidebar-link-main">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-                iOS &amp; BoD
-              </span>
-            </a>
-          {% endif %}
-        </nav>
-
-        <div class="sidebar-promo-card">
-          <div class="sidebar-promo-ico">&#127942;</div>
-          <div class="sidebar-promo-title">Make UDAAN : HIGH FIVE<br>A Big Success!</div>
-          {% if current_role == 'admin' %}
-            <a class="sidebar-promo-btn" href="{{ url_for('main.registration_form') }}">Add Registration +</a>
-          {% elif current_role == 'finance' %}
-            <a class="sidebar-promo-btn" href="{{ url_for('main.payments') }}">Manage Money &rarr;</a>
-          {% else %}
-            <a class="sidebar-promo-btn" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">Download PDF &rarr;</a>
-          {% endif %}
-        </div>
+        {% endif %}
+        <span class="cb-dock-sep" aria-hidden="true"></span>
+        <a class="cb-dock-btn {{ 'active' if ep in ('main.profile', 'main.member_profile') else '' }}" href="{{ url_for('main.profile') }}" aria-label="Profile &amp; Appearance">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span class="cb-tipr">Appearance &amp; Profile</span>
+        </a>
+        <button type="button" class="cb-dock-btn" data-palette-cycle aria-label="Switch color palette">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.68-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.56-2.5 5.56-5.56C22 6.02 17.5 2 12 2Z"/></svg>
+          <span class="cb-tipr">Palette: <span data-palette-name>Pastel</span></span>
+        </button>
+        <button type="button" class="cb-dock-btn" data-theme-toggle aria-label="Toggle Light/Dark theme">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <span class="cb-tipr">Theme</span>
+        </button>
       </aside>
 
       <main class="main-content {% block main_class %}{% endblock %}">
@@ -264,28 +261,33 @@
     </div>
   </div>
 
-  <!-- Attached iOS / Mobile Bottom Tab Bar -->
-  <nav class="mobile-tabbar" aria-label="Mobile navigation">
-    <a class="tab-item {{ 'active' if ep == 'main.dashboard' else '' }}" href="{{ url_for('main.dashboard') }}">
+  <!-- Corbel Floating Mobile Bottom Dock -->
+  <nav class="mobile-tabbar cb-mobile-dock" aria-label="Mobile navigation">
+    <a class="tab-item {{ 'active' if ep == 'main.dashboard' else '' }}" href="{{ url_for('main.dashboard') }}" aria-label="Dashboard">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
       Home
     </a>
-    <a class="tab-item {{ 'active' if ep in ('main.registrations', 'main.registration_form', 'main.import_registrations') else '' }}" href="{{ url_for('main.registrations') }}">
+    <a class="tab-item {{ 'active' if ep in ('main.registrations', 'main.registration_form', 'main.import_registrations') else '' }}" href="{{ url_for('main.registrations') }}" aria-label="Registrations">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
       People
     </a>
-    <a class="tab-item {{ 'active' if ep == 'main.payments' else '' }}" href="{{ url_for('main.payments') }}">
+    <a class="tab-item {{ 'active' if ep == 'main.payments' else '' }}" href="{{ url_for('main.payments') }}" aria-label="Payments">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
       Payments
       <span class="tab-dot" data-badge-pending {{ 'hidden' if not badges.pending else '' }}>{{ badges.pending }}</span>
     </a>
-    <a class="tab-item {{ 'active' if ep == 'main.expenses' else '' }}" href="{{ url_for('main.expenses') }}">
+    <a class="tab-item {{ 'active' if ep == 'main.expenses' else '' }}" href="{{ url_for('main.expenses') }}" aria-label="Expenses">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
       Expenses
     </a>
-    <button type="button" id="open-more-sheet" class="tab-item {{ 'active' if ep in ('main.invoices_desk', 'main.slabs', 'main.google_sync', 'main.account', 'main.sponsorships', 'main.activity', 'main.reconcile_payments', 'main.hotel_rooms', 'main.travel_manifest', 'main.financial_report', 'main.clubs_leaderboard', 'main.desk', 'main.catering_sheet', 'main.profile', 'main.member_profile') else '' }}">
+    <button type="button" id="open-more-sheet" class="tab-item {{ 'active' if ep in ('main.invoices_desk', 'main.slabs', 'main.google_sync', 'main.account', 'main.sponsorships', 'main.activity', 'main.reconcile_payments', 'main.hotel_rooms', 'main.travel_manifest', 'main.financial_report', 'main.clubs_leaderboard', 'main.desk', 'main.catering_sheet', 'main.profile', 'main.member_profile') else '' }}" aria-label="More pages">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
       More
+    </button>
+    <span class="cb-dock-mob-sep" aria-hidden="true"></span>
+    <button type="button" class="tab-item" data-theme-toggle aria-label="Toggle theme">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      Theme
     </button>
   </nav>
 
@@ -518,7 +520,7 @@
   {% endif %}
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='js/app.js') }}?v=29" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=30" defer></script>
   {% if session.get('user_id') and current_role == 'admin' %}
     <script src="{{ url_for('static', filename='js/invoices.js') }}?v=9" defer></script>
   {% endif %}
