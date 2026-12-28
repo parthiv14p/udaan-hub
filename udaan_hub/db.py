@@ -57,7 +57,7 @@ _SETTINGS_TTL_SEC = 4.0
 
 
 def get_database_url() -> str:
-    url = os.environ.get("DATABASE_URL", "").strip()
+    url = os.environ.get("DATABASE_URL", "").strip().strip('"').strip("'")
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://") :]
     return url
@@ -147,10 +147,10 @@ def _acquire_pg_conn(db_url: str) -> Any:
             except Exception:
                 pass
     try:
-        return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15)
+        return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15, prepare_threshold=None)
     except Exception:
         time.sleep(0.35)
-        return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15)
+        return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15, prepare_threshold=None)
 
 
 def _release_pg_conn(db_url: str, raw: Any) -> None:

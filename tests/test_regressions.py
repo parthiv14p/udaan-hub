@@ -217,8 +217,14 @@ class RegressionTestCase(unittest.TestCase):
 
         dead = _DeadConn()
         fresh = _FreshConn()
+        captured_kwargs = {}
+
+        def _fake_connect(*_a, **kw):
+            captured_kwargs.update(kw)
+            return fresh
+
         fake_psycopg = types.ModuleType("psycopg")
-        fake_psycopg.connect = lambda *_a, **_k: fresh
+        fake_psycopg.connect = _fake_connect
         fake_rows = types.ModuleType("psycopg.rows")
         fake_rows.dict_row = object()
 
@@ -233,9 +239,23 @@ class RegressionTestCase(unittest.TestCase):
                 got = db_mod._acquire_pg_conn("postgresql://demo/db")
             self.assertIs(got, fresh)
             self.assertTrue(dead.was_closed)
+            self.assertIn("prepare_threshold", captured_kwargs)
+            self.assertIsNone(captured_kwargs["prepare_threshold"])
         finally:
             db_mod._PG_POOL = orig_pool
             db_mod._PG_POOL_URL = orig_url
+
+    def test_cloud_postgres_url_quotes_and_idle_sync_interval(self) -> None:
+        import os
+        import app as app_mod
+
+        with patch.dict(os.environ, {"DATABASE_URL": '  "postgres://u:p@host:6543/db"  '}, clear=False):
+            self.assertEqual(db_mod.get_database_url(), "postgresql://u:p@host:6543/db")
+            self.assertEqual(app_mod._auto_sync_interval_sec(), 900)
+            with patch.dict(os.environ, {"UDAAN_AUTO_SYNC_INTERVAL_SEC": "120"}, clear=False):
+                self.assertEqual(app_mod._auto_sync_interval_sec(), 120)
+        with patch.dict(os.environ, {"DATABASE_URL": ""}, clear=False):
+            self.assertEqual(app_mod._auto_sync_interval_sec(), 20)
 
 
 if __name__ == "__main__":

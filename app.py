@@ -25,7 +25,7 @@ from udaan_hub.config import (
     get_server_host_port,
     load_or_create_secret_key,
 )
-from udaan_hub.db import init_db
+from udaan_hub.db import init_db, is_postgres
 from udaan_hub.realtime import broker
 from udaan_hub.routes import bp
 from udaan_hub.services import configured_sources, get_lan_urls, sync_google_sheets, tunnel_manager
@@ -35,9 +35,16 @@ _SYNC_THREAD_STARTED = False
 _SYNC_LOCK = threading.Lock()
 
 
+def _auto_sync_interval_sec() -> int:
+    raw = os.environ.get("UDAAN_AUTO_SYNC_INTERVAL_SEC", "").strip()
+    if raw.isdigit():
+        return max(20, int(raw))
+    return 900 if is_postgres() else 20
+
+
 def _background_google_sync() -> None:
-    # Run initial check shortly after boot, then every 20s while app stays open.
-    time.sleep(5)
+    # Local SQLite polls every 20s; cloud Postgres defaults to 15 min so free-tier DBs can sleep while webhooks push live.
+    time.sleep(15 if is_postgres() else 5)
     while True:
         try:
             if configured_sources():
@@ -46,7 +53,7 @@ def _background_google_sync() -> None:
                     print(f"[UDAAN HUB] Auto-sync imported {imported} new Google Form response(s).")
         except Exception as exc:
             print(f"[UDAAN HUB] Google auto-sync warning: {exc}")
-        time.sleep(20)
+        time.sleep(_auto_sync_interval_sec())
 
 
 def start_background_sync() -> None:
