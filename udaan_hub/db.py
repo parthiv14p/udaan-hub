@@ -137,7 +137,7 @@ def _acquire_pg_conn(db_url: str) -> Any:
             if getattr(raw, "closed", False) or getattr(raw, "broken", False):
                 raw.close()
                 continue
-            if now - last_used > 45.0:
+            if now - last_used > 2.0:
                 raw.execute("SELECT 1").fetchone()
                 raw.commit()
             return raw
@@ -146,7 +146,11 @@ def _acquire_pg_conn(db_url: str) -> Any:
                 raw.close()
             except Exception:
                 pass
-    return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15)
+    try:
+        return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15)
+    except Exception:
+        time.sleep(0.35)
+        return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15)
 
 
 def _release_pg_conn(db_url: str, raw: Any) -> None:

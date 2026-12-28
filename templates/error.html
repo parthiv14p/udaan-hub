@@ -5,6 +5,9 @@
 <div class="card" style="max-width:520px">
   <h3 class="card-title">{{ message }}</h3>
   <p class="card-subtitle" style="margin-bottom:16px">If this happened after sitting idle, refresh and retry your action.</p>
+  {% if error_detail and current_role == 'admin' %}
+    <p class="sub-text mono" style="margin-bottom:14px;padding:8px 10px;border-radius:8px;background:var(--surface-muted);word-break:break-word">{{ error_detail }}</p>
+  {% endif %}
   <a class="btn primary" href="{{ url_for('main.dashboard') }}">Back to dashboard</a>
 </div>
 {% endblock %}

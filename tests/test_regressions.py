@@ -174,6 +174,69 @@ class RegressionTestCase(unittest.TestCase):
         self.assertTrue(self.reg(rid)["created_at"].endswith("+05:30"))
         self.assertTrue(self.reg(rid)["checked_in_at"].endswith("+05:30"))
 
+    def test_admin_sees_500_detail_while_pg_pool_discards_stale_conn(self) -> None:
+        import queue
+        import sys
+        import time
+        import types
+
+        self.app.config.update(TESTING=False, PROPAGATE_EXCEPTIONS=False)
+        with patch.object(routes_mod, "_fetch_dashboard_payload", side_effect=RuntimeError("db_boom_xyz")):
+            res = self.client.get("/")
+        self.assertEqual(res.status_code, 500)
+        body = res.get_data(as_text=True)
+        self.assertIn("Something went wrong", body)
+        self.assertIn("RuntimeError: db_boom_xyz", body)
+
+        # Viewer session must not see internal exception details on 500
+        self.post("/account", form_kind="team_create", team_username="vcheck", team_password="vcheck@123", team_role="viewer")
+        v_cli = self.app.test_client()
+        l_html = v_cli.get("/login").get_data(as_text=True)
+        v_csrf = re.search(r'name="_csrf"\s+value="([^"]+)"', l_html).group(1)
+        v_cli.post("/login", data={"_csrf": v_csrf, "username": "vcheck", "password": "vcheck@123"})
+        with patch.object(routes_mod, "_fetch_dashboard_payload", side_effect=RuntimeError("secret_trace")):
+            v_res = v_cli.get("/")
+        self.assertEqual(v_res.status_code, 500)
+        self.assertNotIn("secret_trace", v_res.get_data(as_text=True))
+
+        # Stale (>2s) pooled PG connection failing SELECT 1 is closed and replaced
+        class _DeadConn:
+            closed = False
+            broken = False
+            was_closed = False
+
+            def execute(self, *_a, **_k):
+                raise OSError("SSL connection closed")
+
+            def close(self):
+                self.was_closed = True
+
+        class _FreshConn:
+            closed = False
+            broken = False
+
+        dead = _DeadConn()
+        fresh = _FreshConn()
+        fake_psycopg = types.ModuleType("psycopg")
+        fake_psycopg.connect = lambda *_a, **_k: fresh
+        fake_rows = types.ModuleType("psycopg.rows")
+        fake_rows.dict_row = object()
+
+        orig_pool = db_mod._PG_POOL
+        orig_url = db_mod._PG_POOL_URL
+        try:
+            test_q: queue.LifoQueue = queue.LifoQueue(maxsize=4)
+            test_q.put((dead, time.monotonic() - 3.0))
+            db_mod._PG_POOL = test_q
+            db_mod._PG_POOL_URL = "postgresql://demo/db"
+            with patch.dict(sys.modules, {"psycopg": fake_psycopg, "psycopg.rows": fake_rows}):
+                got = db_mod._acquire_pg_conn("postgresql://demo/db")
+            self.assertIs(got, fresh)
+            self.assertTrue(dead.was_closed)
+        finally:
+            db_mod._PG_POOL = orig_pool
+            db_mod._PG_POOL_URL = orig_url
+
 
 if __name__ == "__main__":
     unittest.main()

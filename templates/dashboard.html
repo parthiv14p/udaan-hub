@@ -283,7 +283,7 @@
                 <span class="avatar-badge tone-2" style="border-radius:50%">₹</span>
                 <div style="min-width:0">
                   <strong style="display:block;font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ e.title }}</strong>
-                  <span class="sub-text" style="margin:0;font-size:11px">{{ e.category }} · ₹{{ "{:,}".format(e.amount) }}</span>
+                  <span class="sub-text" style="margin:0;font-size:11px">{{ e.category }} · ₹{{ "{:,}".format(e.amount or 0) }}</span>
                 </div>
               </div>
               <span class="pill {{ 'paid' if e.payment_status == 'Paid' else 'pending' }}">{{ e.payment_status }}</span>
@@ -308,7 +308,7 @@
                 <span class="avatar-badge tone-1" style="border-radius:50%">★</span>
                 <div style="min-width:0">
                   <strong style="display:block;font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ sp.sponsor_name }}</strong>
-                  <span class="sub-text" style="margin:0;font-size:11px">{{ sp.tier }} · ₹{{ "{:,}".format(sp.amount) }}</span>
+                  <span class="sub-text" style="margin:0;font-size:11px">{{ sp.tier }} · ₹{{ "{:,}".format(sp.amount or 0) }}</span>
                 </div>
               </div>
               <span class="pill {{ 'paid' if sp.payment_status == 'Received' else 'pending' }}">{{ sp.payment_status }}</span>

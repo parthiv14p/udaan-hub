@@ -14,12 +14,14 @@ import sqlite3
 import tempfile
 import threading
 import time
+import traceback
 import zipfile
 from functools import wraps
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from markupsafe import escape
 import qrcode
 from flask import (
     Blueprint,
@@ -661,6 +663,16 @@ def inject_globals():
         is_admin
         and request.endpoint in ("main.account", "main.google_sync", "main.passes", "main.desk")
     )
+    sync_at = ""
+    sync_status = ""
+    sync_msg = ""
+    if is_admin:
+        try:
+            sync_at = get_setting("last_sync_at", "")
+            sync_status = get_setting("last_sync_status", "")
+            sync_msg = get_setting("last_sync_message", "")
+        except Exception:
+            pass
     return {
         "csrf": csrf_token(),
         "now": now_ist().strftime("%d %b %Y, %I:%M %p"),
@@ -668,9 +680,9 @@ def inject_globals():
         "current_user": session.get("username", "admin"),
         "current_role": cur_role,
         "current_profile": current_profile,
-        "last_sync_at": get_setting("last_sync_at", "") if is_admin else "",
-        "last_sync_status": get_setting("last_sync_status", "") if is_admin else "",
-        "last_sync_message": get_setting("last_sync_message", "") if is_admin else "",
+        "last_sync_at": sync_at,
+        "last_sync_status": sync_status,
+        "last_sync_message": sync_msg,
         "tunnel_state": tunnel_manager.state(include_available=need_network_meta),
         "lan_urls": get_lan_urls(port) if need_network_meta else [],
         "public_url": get_public_base_url(request.url_root, port) if need_network_meta else "",
@@ -725,15 +737,21 @@ def handle_internal_error(exc: BaseException):
         release_request_pg_conn()
     except Exception:
         pass
-    print(f"[UDAAN HUB] Unhandled 500 error on {request.path}: {exc}")
+    real_exc = getattr(exc, "original_exception", None) or exc
+    print(f"[UDAAN HUB] Unhandled 500 error on {request.path}: {type(real_exc).__name__}: {real_exc}")
+    tb_txt = "".join(traceback.format_exception(type(real_exc), real_exc, real_exc.__traceback__))
+    print(tb_txt)
+    is_admin = bool(session.get("user_id")) and str(session.get("role") or "").strip().lower() == "admin"
+    detail = f"{type(real_exc).__name__}: {str(real_exc)[:180]}" if is_admin else ""
     if _is_json_request() or request.path.startswith("/api/"):
-        return jsonify({"ok": False, "error": f"Server error: {type(exc).__name__}. Check Render logs for details."}), 500
+        return jsonify({"ok": False, "error": f"Server error: {type(real_exc).__name__}. Check Render logs for details."}), 500
     # Render in place: redirecting to the dashboard loops forever when the dashboard itself is failing.
     msg = "Something went wrong while loading this page. Please try again in a moment."
     try:
-        return render_template("error.html", code=500, message=msg), 500
+        return render_template("error.html", code=500, message=msg, error_detail=detail), 500
     except Exception:
-        return Response(f"<h1>Error 500</h1><p>{msg}</p>", status=500, mimetype="text/html")
+        extra = f"<pre>{escape(detail)}</pre>" if detail else ""
+        return Response(f"<h1>Error 500</h1><p>{msg}</p>{extra}", status=500, mimetype="text/html")
 
 
 @bp.get("/health")
