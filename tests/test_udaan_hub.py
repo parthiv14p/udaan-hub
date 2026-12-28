@@ -2683,11 +2683,11 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="cmdk-open-btn"', home_html)
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn('id="topbar-logout-btn"', home_html)
-        self.assertIn("app.css?v=32", home_html)
-        self.assertIn("app.js?v=29", home_html)
-        self.assertIn("invoices.js?v=9", home_html)
+        self.assertIn("app.css?v=33", home_html)
+        self.assertIn("app.js?v=30", home_html)
+        self.assertIn("invoices.js?v=10", home_html)
 
-        css_res = self.client.get("/static/css/app.css?v=32")
+        css_res = self.client.get("/static/css/app.css?v=33")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn("@view-transition", css_txt)
@@ -2701,7 +2701,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="inv-act-zoom"', inv_page)
         self.assertIn('id="inv-hero-chip"', inv_page)
 
-        inv_js_res = self.client.get("/static/js/invoices.js?v=9")
+        inv_js_res = self.client.get("/static/js/invoices.js?v=10")
         inv_js = inv_js_res.get_data(as_text=True)
         inv_js_res.close()
         self.assertIn("buildPendingMinimalInvoiceHtml", inv_js)
@@ -3457,11 +3457,69 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(im.size, (2080, 1160))
 
         # Invoice client PDF builder uses crisp scale=3 & lossless PNG
-        inv_js_r = self.client.get("/static/js/invoices.js?v=9")
+        inv_js_r = self.client.get("/static/js/invoices.js?v=10")
         inv_js_txt = inv_js_r.get_data(as_text=True)
         inv_js_r.close()
         self.assertIn("captureCanvas(3)", inv_js_txt)
         self.assertIn('toDataURL("image/png")', inv_js_txt)
+
+    def test_mobile_pwa_pdf_download_and_no_cache_exports(self) -> None:
+        self._login()
+
+        # Verify bumped SW cache & mobile download JS/CSS assets
+        sw_res = self.client.get("/service-worker.js")
+        sw_txt = sw_res.get_data(as_text=True)
+        sw_res.close()
+        self.assertIn("udaan-hub-static-v39", sw_txt)
+        self.assertIn("/static/js/app.js?v=30", sw_txt)
+        self.assertIn("/static/js/invoices.js?v=10", sw_txt)
+
+        app_js_res = self.client.get("/static/js/app.js?v=30")
+        app_js_txt = app_js_res.get_data(as_text=True)
+        app_js_res.close()
+        self.assertIn("smartMobileDownload", app_js_txt)
+        self.assertIn("isExportDownloadLink", app_js_txt)
+        self.assertIn("shareActivePreview", app_js_txt)
+        self.assertIn("window.__udaanOpenPreview", app_js_txt)
+
+        inv_js_res = self.client.get("/static/js/invoices.js?v=10")
+        inv_js_txt = inv_js_res.get_data(as_text=True)
+        inv_js_res.close()
+        self.assertIn("window.__udaanOpenPreview", inv_js_txt)
+
+        css_res = self.client.get("/static/css/app.css?v=33")
+        css_txt = css_res.get_data(as_text=True)
+        css_res.close()
+        self.assertIn(".modal-mobile-hint", css_txt)
+        self.assertIn(".modal-file-card", css_txt)
+
+        # Verify all dynamic export PDFs, CSVs, and backup archive send no-store cache headers & attachments
+        for ep, expected_ct in (
+            ("/reports.pdf", "application/pdf"),
+            ("/expenses.pdf", "application/pdf"),
+            ("/sponsorships.pdf", "application/pdf"),
+            ("/invoices/export.pdf", "application/pdf"),
+            ("/rooms.pdf", "application/pdf"),
+            ("/travel.pdf", "application/pdf"),
+            ("/financial-report.pdf", "application/pdf"),
+            ("/reports.csv", "text/csv"),
+            ("/expenses.csv", "text/csv"),
+            ("/sponsorships.csv", "text/csv"),
+            ("/invoices/export.csv", "text/csv"),
+            ("/rooms.csv", "text/csv"),
+            ("/backup.zip", "application/zip"),
+        ):
+            r = self.client.get(ep)
+            self.assertEqual(r.status_code, 200, f"Unexpected HTTP status for {ep}")
+            self.assertIn(expected_ct, r.headers.get("Content-Type", ""))
+            self.assertIn("attachment", r.headers.get("Content-Disposition", ""))
+            self.assertIn("no-store", r.headers.get("Cache-Control", ""))
+            r.close()
+
+        # Upload endpoint returns clean 404 for empty/missing safe paths
+        missing_r = self.client.get("/uploads/nonexistent-proof.pdf")
+        self.assertEqual(missing_r.status_code, 404)
+        missing_r.close()
 
 
 if __name__ == "__main__":

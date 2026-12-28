@@ -1787,7 +1787,9 @@ tbody tr:hover {
 .modal-panel {
   width: min(760px, 100%);
   max-height: 90vh;
+  max-height: 90dvh;
   overflow: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--surface-solid);
   border-radius: 16px;
   padding: 20px;
@@ -1798,13 +1800,66 @@ tbody tr:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
   margin-bottom: 14px;
+}
+
+.modal-head .card-title {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modal-head .actions-row {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.modal-mobile-hint {
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--blue-soft);
+  border: 1px solid rgba(37, 99, 235, 0.22);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.modal-file-card {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 18px;
+  border-radius: 14px;
+  background: var(--surface-muted);
+  border: 1px dashed var(--border-strong);
+}
+
+.modal-file-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 56px;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--blue);
+  color: #fff;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.04em;
 }
 
 .modal-body img {
   max-width: 100%;
   max-height: 68vh;
+  max-height: 68dvh;
   display: block;
   margin: 0 auto;
   border-radius: 8px;
@@ -1814,8 +1869,31 @@ tbody tr:hover {
 .modal-body iframe {
   width: 100%;
   height: 68vh;
+  height: 68dvh;
   border: 1px solid var(--border);
   border-radius: 8px;
+  background: #fff;
+}
+
+@media (max-width: 640px) {
+  .modal-backdrop {
+    padding: 10px;
+  }
+  .modal-panel {
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .modal-head .card-title {
+    flex-basis: 100%;
+    font-size: 15px;
+  }
+  .modal-head .actions-row {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .modal-body iframe {
+    height: 60dvh;
+  }
 }
 
 /* iOS Attached Bottom Navigation */

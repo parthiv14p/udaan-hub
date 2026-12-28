@@ -42,8 +42,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 from .config import DEVELOPER_WATERMARK, SLAB_SOURCES, STATIC_DIR, UPLOAD_DIR, get_server_host_port
+from . import db as _db_mod
 from .db import (
-    DB_PATH,
     db_conn,
     delete_setting,
     format_ist_display,
@@ -132,6 +132,22 @@ ROLE_LABELS = {
 def _csv_safe(vals: list[Any]) -> list[Any]:
     """Prefix text cells that a spreadsheet would otherwise execute as a formula."""
     return ["'" + v if isinstance(v, str) and re.match(r"[=@\t]|[+-](?![\d ]+$)", v) else v for v in vals]
+
+
+def _send_no_cache_file(
+    buf: io.BytesIO,
+    *,
+    mimetype: str | None = None,
+    download_name: str,
+    as_attachment: bool = True,
+):
+    kwargs: dict[str, Any] = {"as_attachment": as_attachment, "download_name": download_name}
+    if mimetype:
+        kwargs["mimetype"] = mimetype
+    resp = make_response(send_file(buf, **kwargs))
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
 
 
 def _actor_name() -> str:
@@ -396,6 +412,10 @@ _PROFILE_CACHE_LOCK = threading.Lock()
 _PROFILE_CACHE: dict[tuple[str, int], tuple[dict[str, Any], float]] = {}
 
 
+def _current_db_key() -> str:
+    return get_database_url() or str(_db_mod.DB_PATH)
+
+
 def _invalidate_user_cache(uid: int | None = None) -> None:
     with _SESSION_CACHE_LOCK:
         if uid is None:
@@ -471,7 +491,7 @@ def enforce_active_session():
     if request.path.startswith("/static/") or request.path in ("/health", "/login", "/logout", "/service-worker.js", "/manifest.webmanifest"):
         return
     uid_int = int(uid)
-    db_key = get_database_url() or str(DB_PATH)
+    db_key = _current_db_key()
     use_cache = not current_app.config.get("TESTING", False)
     u_row: tuple[str, int, int] | None = None
     if use_cache:
@@ -565,7 +585,7 @@ def inject_globals():
     _, port = get_server_host_port()
     badges = {"pending": 0, "total": 0, "checked_in": 0}
     if session.get("user_id"):
-        db_key = get_database_url() or str(DB_PATH)
+        db_key = _current_db_key()
         cache_key = f"{db_key}|{broker.version}"
         use_cache = not current_app.config.get("TESTING", False)
         hit = None
@@ -609,7 +629,7 @@ def inject_globals():
     }
     if session.get("user_id"):
         uid_int = int(session["user_id"])
-        db_key = get_database_url() or str(DB_PATH)
+        db_key = _current_db_key()
         use_cache = not current_app.config.get("TESTING", False)
         p_hit = None
         if use_cache:
@@ -2359,7 +2379,7 @@ def expenses_csv():
         ]
         writer.writerow(_csv_safe(vals))
     mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
-    return send_file(mem, mimetype="text/csv", as_attachment=True, download_name="udaan-expenses.csv")
+    return _send_no_cache_file(mem, mimetype="text/csv", download_name="udaan-expenses.csv")
 
 
 @bp.route("/sponsorships", methods=["GET", "POST"])
@@ -2567,7 +2587,7 @@ def sponsorships_csv():
         ]
         writer.writerow(_csv_safe(vals))
     mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
-    return send_file(mem, mimetype="text/csv", as_attachment=True, download_name="udaan-sponsorships.csv")
+    return _send_no_cache_file(mem, mimetype="text/csv", download_name="udaan-sponsorships.csv")
 
 
 @bp.post("/registrations/<int:rid>/ocr")
@@ -2716,13 +2736,16 @@ def resend_confirmation(rid: int):
 @bp.get("/uploads/<path:filename>")
 @login_required
 def uploaded_file(filename: str):
-    if (UPLOAD_DIR / secure_filename(filename)).is_file():
-        return send_from_directory(UPLOAD_DIR, filename, as_attachment=False)
-    loaded = get_uploaded_file(filename)
+    safe_name = secure_filename(filename)
+    if not safe_name:
+        abort(404)
+    if (UPLOAD_DIR / safe_name).is_file():
+        return send_from_directory(UPLOAD_DIR, safe_name, as_attachment=False)
+    loaded = get_uploaded_file(safe_name) or get_uploaded_file(filename)
     if not loaded:
         abort(404)
     raw_bytes, ctype = loaded
-    return send_file(io.BytesIO(raw_bytes), mimetype=ctype, download_name=secure_filename(filename))
+    return send_file(io.BytesIO(raw_bytes), mimetype=ctype, download_name=safe_name)
 
 
 @bp.route("/slabs", methods=["GET", "POST"])
@@ -3355,7 +3378,7 @@ def reports_csv():
         writer.writerow(_csv_safe(vals))
     mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
     fname = "udaan-hub-filtered.csv" if has_filters else "udaan-hub-report.csv"
-    return send_file(mem, mimetype="text/csv", as_attachment=True, download_name=fname)
+    return _send_no_cache_file(mem, mimetype="text/csv", download_name=fname)
 
 
 @bp.get("/reports.pdf")
@@ -3406,7 +3429,7 @@ def export_registrations_pdf():
         pill_cols={5, 6, 8, 10},
     )
     fname = "UDAAN-Registrations-Filtered.pdf" if has_filters else "UDAAN-Registrations-Report.pdf"
-    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name=fname)
+    return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name=fname)
 
 
 @bp.get("/backup.zip")
@@ -3414,7 +3437,7 @@ def export_registrations_pdf():
 @role_required("admin")
 def backup():
     mem = export_backup_zip_bytes()
-    return send_file(mem, as_attachment=True, download_name=f"udaan-backup-{now_ist():%Y%m%d-%H%M}.zip")
+    return _send_no_cache_file(mem, mimetype="application/zip", download_name=f"udaan-backup-{now_ist():%Y%m%d-%H%M}.zip")
 
 
 @bp.post("/restore-backup")
@@ -4684,7 +4707,10 @@ def export_invoices_csv():
     return Response(
         out,
         mimetype="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="UDAAN-invoices.csv"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="UDAAN-invoices.csv"',
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
     )
 
 
@@ -4928,7 +4954,10 @@ def export_rooms_csv():
     return Response(
         ("\ufeff" + buf.getvalue()).encode("utf-8"),
         mimetype="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="UDAAN-rooming-sheet.csv"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="UDAAN-rooming-sheet.csv"',
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
     )
 
 
@@ -5091,7 +5120,7 @@ def export_expenses_pdf():
         col_weights=[0.8, 1.8, 1.2, 1.2, 1.0, 0.9, 0.9, 0.95, 1.4],
         pill_cols={5},
     )
-    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Expenses-Report.pdf")
+    return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name="UDAAN-Expenses-Report.pdf")
 
 
 @bp.get("/sponsorships.pdf")
@@ -5132,7 +5161,7 @@ def export_sponsorships_pdf():
         col_weights=[0.8, 1.8, 1.15, 1.1, 1.05, 1.0, 0.95, 0.85, 1.15, 0.95],
         pill_cols={6},
     )
-    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Sponsorships-Report.pdf")
+    return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name="UDAAN-Sponsorships-Report.pdf")
 
 
 @bp.get("/invoices/export.pdf")
@@ -5175,7 +5204,7 @@ def export_invoices_pdf():
         col_weights=[1.35, 1.6, 1.05, 1.1, 0.8, 0.8, 0.95, 0.9, 1.05, 1.45],
         pill_cols={4, 5, 7},
     )
-    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Invoices-Ledger.pdf")
+    return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name="UDAAN-Invoices-Ledger.pdf")
 
 
 @bp.get("/rooms.pdf")
@@ -5226,7 +5255,7 @@ def export_rooms_pdf():
         col_weights=[0.95, 1.0, 1.65, 1.35, 0.65, 1.05, 1.35, 0.85, 0.9, 0.9],
         pill_cols={7, 8, 9},
     )
-    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Rooming-Sheet.pdf")
+    return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name="UDAAN-Rooming-Sheet.pdf")
 
 
 def _fetch_financial_pnl() -> dict[str, Any]:
@@ -5380,7 +5409,7 @@ def export_financial_pdf():
         col_weights=[1.35, 1.8, 1.25, 1.1, 1.1, 1.15, 0.9],
         pill_cols={6},
     )
-    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Financial-Balance-Sheet.pdf")
+    return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name="UDAAN-Financial-Balance-Sheet.pdf")
 
 
 TRAVEL_PRESETS = ("Bus 1 (AC Sleeper)", "Bus 2 (AC Seater)", "Train (Jaisalmer Exp)", "Self-Drive / Own", "Direct Jaisalmer")
@@ -5532,7 +5561,7 @@ def export_travel_pdf():
         col_weights=[1.5, 1.0, 2.0, 0.7, 1.1, 1.4, 0.9, 1.0],
         pill_cols={6, 7},
     )
-    return send_file(pdf_buf, mimetype="application/pdf", as_attachment=True, download_name="UDAAN-Travel-Manifest.pdf")
+    return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name="UDAAN-Travel-Manifest.pdf")
 
 
 @bp.get("/api/stream")

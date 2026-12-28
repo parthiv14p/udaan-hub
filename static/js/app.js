@@ -91,26 +91,259 @@
   const modalTitle = document.getElementById("preview-modal-title");
   const modalBody = document.getElementById("preview-modal-body");
   const modalDownload = document.getElementById("preview-modal-download");
+  const modalShareBtn = document.getElementById("preview-modal-share");
   const modalClose = document.getElementById("preview-modal-close");
 
-  function openPreview(url, title = "Preview", kind = "image") {
-    if (!modal || !modalBody) return;
+  let activePreview = {
+    blobUrl: "",
+    ownedBlobUrl: "",
+    blob: null,
+    file: null,
+    filename: "udaan-file",
+    sourceUrl: "",
+    kind: "image",
+    title: "Preview",
+    shareText: "",
+    promise: null,
+  };
+
+  function getDownloadEnv() {
+    const ua = navigator.userAgent || "";
+    const isIos =
+      /iPad|iPhone|iPod/i.test(ua) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+    const isStandalone =
+      window.navigator.standalone === true ||
+      Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+    const isTouchMobile =
+      isIos ||
+      isAndroid ||
+      isStandalone ||
+      /Mobile|Tablet|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+    return { isIos, isAndroid, isStandalone, isTouchMobile };
+  }
+
+  function parseContentDispositionFilename(headerVal) {
+    const h = String(headerVal || "");
+    const mStar = h.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\s]+)/i);
+    if (mStar && mStar[1]) {
+      try {
+        return decodeURIComponent(mStar[1].replace(/^["']|["']$/g, ""));
+      } catch {
+        return mStar[1].replace(/^["']|["']$/g, "");
+      }
+    }
+    const mPlain = h.match(/filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;\s]+)/i);
+    if (mPlain) return (mPlain[1] || mPlain[2] || "").trim();
+    return "";
+  }
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function inferMimeFromFilename(filename, fallbackType = "") {
+    const lower = String(filename || "").toLowerCase();
+    if (lower.endsWith(".pdf")) return "application/pdf";
+    if (lower.endsWith(".csv")) return "text/csv;charset=utf-8";
+    if (lower.endsWith(".zip")) return "application/zip";
+    if (lower.endsWith(".png")) return "image/png";
+    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+    if (lower.endsWith(".webp")) return "image/webp";
+    if (lower.endsWith(".gs")) return "text/plain;charset=utf-8";
+    return fallbackType || "application/octet-stream";
+  }
+
+  function inferDownloadMeta(res, link, url) {
+    const fromHeader = parseContentDispositionFilename(res?.headers?.get("Content-Disposition"));
+    const fromAttr = (link?.getAttribute("download") || "").trim();
+    let lastSeg = "";
+    try {
+      lastSeg = decodeURIComponent((url.pathname || "").split("/").filter(Boolean).pop() || "");
+    } catch {
+      lastSeg = "";
+    }
+    const filename = fromHeader || fromAttr || lastSeg || "udaan-download.pdf";
+    let mime = (res?.headers?.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    if (!mime || mime === "application/octet-stream") {
+      mime = inferMimeFromFilename(filename, "application/pdf");
+    }
+    const lower = filename.toLowerCase();
+    const kind = lower.endsWith(".pdf")
+      ? "pdf"
+      : /\.(png|jpe?g|webp|gif|svg)$/i.test(lower)
+        ? "image"
+        : "file";
+    return { filename, mime, kind };
+  }
+
+  function inferPreviewFilename(url, title, kind) {
+    try {
+      const parsed = new URL(url, window.location.origin);
+      if (parsed.protocol !== "blob:") {
+        const seg = decodeURIComponent((parsed.pathname || "").split("/").filter(Boolean).pop() || "");
+        if (seg && /\.[a-z0-9]{2,5}$/i.test(seg)) return seg;
+      }
+    } catch {
+      // Ignore parse failure.
+    }
+    const slug = String(title || "udaan-document")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "udaan-document";
+    if (kind === "pdf") return `${slug}.pdf`;
+    if (kind === "image") return `${slug}.png`;
+    return slug;
+  }
+
+  function triggerBlobDownload(href, filename) {
+    const a = document.createElement("a");
+    a.href = href;
+    if (filename) a.download = filename;
+    a.setAttribute("data-native-download", "1");
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function openPreview(url, title = "Preview", kind = "image", opts = {}) {
+    if (!modal || !modalBody || !url) return;
+
+    const prevOwnedUrl = activePreview.ownedBlobUrl;
+    if (prevOwnedUrl && prevOwnedUrl !== url) {
+      try {
+        URL.revokeObjectURL(prevOwnedUrl);
+      } catch {
+        // Ignore revoke error.
+      }
+    }
+
+    const urlLower = String(url).toLowerCase();
+    const resolvedKind =
+      kind === "html"
+        ? "html"
+        : kind === "file"
+          ? "file"
+          : kind === "pdf" || urlLower.endsWith(".pdf") || String(opts.filename || "").toLowerCase().endsWith(".pdf")
+            ? "pdf"
+            : "image";
+    const filename = (opts.filename || inferPreviewFilename(url, title, resolvedKind)).trim();
+    const shareText = opts.shareText || title;
+    const env = getDownloadEnv();
+    const frameSrc = opts.blobUrl || url;
+
+    activePreview = {
+      blobUrl: opts.blobUrl || (String(url).startsWith("blob:") ? url : ""),
+      ownedBlobUrl: opts.ownBlobUrl ? (opts.blobUrl || url) : "",
+      blob: opts.blob || null,
+      file: opts.file || null,
+      filename,
+      sourceUrl: url,
+      kind: resolvedKind,
+      title,
+      shareText,
+      promise: null,
+    };
+
     modalTitle.textContent = title;
     modalBody.innerHTML = "";
-    if (kind === "pdf" || kind === "html" || url.toLowerCase().endsWith(".pdf")) {
+
+    const hintText =
+      opts.hint ||
+      (env.isTouchMobile && resolvedKind === "pdf"
+        ? "Tap Save / Share above to save to Files or send on WhatsApp, or tap Download."
+        : "");
+    if (hintText) {
+      const hintBar = document.createElement("div");
+      hintBar.className = "modal-mobile-hint";
+      hintBar.textContent = hintText;
+      modalBody.appendChild(hintBar);
+    }
+
+    if (resolvedKind === "pdf" || resolvedKind === "html") {
       const frame = document.createElement("iframe");
-      frame.src = url;
+      frame.src = frameSrc;
+      frame.title = title;
+      if (resolvedKind === "pdf") frame.className = "modal-pdf-frame";
       modalBody.appendChild(frame);
+    } else if (resolvedKind === "file") {
+      const card = document.createElement("div");
+      card.className = "modal-file-card";
+      const badge = document.createElement("div");
+      badge.className = "modal-file-badge";
+      badge.textContent = (filename.split(".").pop() || "FILE").toUpperCase();
+      const nameEl = document.createElement("strong");
+      nameEl.textContent = filename;
+      const metaEl = document.createElement("p");
+      metaEl.className = "sub-text";
+      const sz = formatBytes(opts.blob?.size);
+      metaEl.textContent = sz ? `File size: ${sz} · Ready to save or share` : "Ready to save or share";
+      card.append(badge, nameEl, metaEl);
+      modalBody.appendChild(card);
     } else {
       const img = document.createElement("img");
-      img.src = url;
+      img.src = frameSrc;
       img.alt = title;
       modalBody.appendChild(img);
     }
+
     if (modalDownload) {
-      modalDownload.href = url;
-      modalDownload.hidden = kind === "html";
+      modalDownload.hidden = resolvedKind === "html";
+      modalDownload.href = frameSrc;
+      modalDownload.setAttribute("download", filename);
+      modalDownload.setAttribute("data-native-download", "1");
     }
+
+    if (modalShareBtn) {
+      if (resolvedKind === "html") {
+        modalShareBtn.hidden = true;
+      } else {
+        modalShareBtn.hidden = false;
+        const lowerT = title.toLowerCase();
+        if (resolvedKind === "pdf" || resolvedKind === "file") {
+          modalShareBtn.textContent = "Save / Share";
+        } else {
+          modalShareBtn.textContent = lowerT.includes("upi")
+            ? "Share QR"
+            : lowerT.includes("pass")
+              ? "Share Pass"
+              : "Share Image";
+        }
+      }
+    }
+
+    if (!activePreview.file && resolvedKind !== "html" && !String(url).startsWith("blob:")) {
+      const captured = activePreview;
+      captured.promise = fetch(url, { credentials: "same-origin", cache: "no-store" })
+        .then(async (resp) => {
+          if (!resp.ok) return null;
+          const b = await resp.blob();
+          const mime = inferMimeFromFilename(filename, b.type || (resolvedKind === "pdf" ? "application/pdf" : "image/png"));
+          const typed = b.type ? b : new Blob([b], { type: mime });
+          const f = new File([typed], filename, { type: mime });
+          if (activePreview === captured) {
+            captured.blob = typed;
+            captured.file = f;
+            if (!captured.blobUrl) {
+              const bUrl = URL.createObjectURL(typed);
+              captured.blobUrl = bUrl;
+              captured.ownedBlobUrl = bUrl;
+              if (modalDownload) {
+                modalDownload.href = bUrl;
+                modalDownload.setAttribute("download", filename);
+              }
+            }
+          }
+          return f;
+        })
+        .catch(() => null);
+    }
+
     modal.hidden = false;
   }
 
@@ -118,9 +351,95 @@
     if (!modal) return;
     modal.hidden = true;
     if (modalBody) modalBody.innerHTML = "";
+    if (modalDownload) {
+      modalDownload.href = "#";
+      modalDownload.removeAttribute("download");
+    }
+    const owned = activePreview.ownedBlobUrl;
+    activePreview = {
+      blobUrl: "",
+      ownedBlobUrl: "",
+      blob: null,
+      file: null,
+      filename: "udaan-file",
+      sourceUrl: "",
+      kind: "image",
+      title: "Preview",
+      shareText: "",
+      promise: null,
+    };
+    if (owned) {
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(owned);
+        } catch {
+          // Ignore revoke error.
+        }
+      }, 1500);
+    }
   }
 
+  async function shareActivePreview() {
+    const snap = activePreview;
+    try {
+      let file = snap.file;
+      if (!file && snap.promise) {
+        file = await snap.promise;
+      }
+      if (!file && snap.blob) {
+        const mime = inferMimeFromFilename(snap.filename, snap.blob.type);
+        file = new File([snap.blob], snap.filename, { type: mime });
+      }
+      if (file && navigator.share) {
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: snap.title || snap.filename,
+            text: snap.shareText || undefined,
+          });
+          return true;
+        }
+        if (snap.sourceUrl && !snap.sourceUrl.startsWith("blob:")) {
+          await navigator.share({
+            title: snap.title || snap.filename,
+            text: snap.shareText || undefined,
+            url: new URL(snap.sourceUrl, window.location.origin).href,
+          });
+          return true;
+        }
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return false;
+    }
+
+    const fallbackHref = snap.blobUrl || modalDownload?.href || snap.sourceUrl;
+    if (fallbackHref && fallbackHref !== "#") {
+      triggerBlobDownload(fallbackHref, snap.filename);
+      const msg = snap.kind === "pdf" || snap.kind === "file"
+        ? `Saved ${snap.filename}.`
+        : "Downloaded PNG — attach directly in WhatsApp.";
+      showToast(msg, "info");
+    }
+    return false;
+  }
+
+  window.__udaanOpenPreview = openPreview;
+
   modalClose?.addEventListener("click", closePreview);
+  modalDownload?.addEventListener("click", (e) => {
+    const env = getDownloadEnv();
+    if (
+      env.isIos &&
+      env.isStandalone &&
+      activePreview.file &&
+      navigator.share &&
+      navigator.canShare &&
+      navigator.canShare({ files: [activePreview.file] })
+    ) {
+      e.preventDefault();
+      shareActivePreview();
+    }
+  });
   modal?.addEventListener("click", (e) => {
     if (e.target === modal) closePreview();
   });
@@ -138,7 +457,10 @@
     openPreview(
       trigger.dataset.previewUrl,
       trigger.dataset.previewTitle || "Document Preview",
-      trigger.dataset.previewKind || "image"
+      trigger.dataset.previewKind || "image",
+      {
+        shareText: trigger.dataset.shareText || trigger.dataset.previewTitle || "",
+      }
     );
   });
 
@@ -1541,6 +1863,8 @@
       p === "/backup.zip" ||
       p.endsWith(".pdf") ||
       p.endsWith(".csv") ||
+      p.endsWith(".zip") ||
+      p.endsWith(".gs") ||
       p.startsWith("/uploads/") ||
       p.startsWith("/qr/") ||
       p.startsWith("/api/")
@@ -1548,6 +1872,122 @@
       return false;
     }
     return true;
+  }
+
+  function isExportDownloadLink(link) {
+    if (!link || document.body.dataset.authenticated !== "1") return false;
+    if (link.hasAttribute("data-native-download") || link.hasAttribute("data-preview-url")) return false;
+    const rawHref = (link.getAttribute("href") || "").trim();
+    if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("blob:") || rawHref.startsWith("javascript:")) {
+      return false;
+    }
+    const target = (link.getAttribute("target") || "").toLowerCase();
+    if (target === "_blank") return false;
+    let url;
+    try {
+      url = new URL(link.href, window.location.origin);
+    } catch {
+      return false;
+    }
+    if (url.origin !== window.location.origin) return false;
+    const p = url.pathname.toLowerCase();
+    return Boolean(
+      link.hasAttribute("download") ||
+        p.endsWith(".pdf") ||
+        p.endsWith(".csv") ||
+        p.endsWith(".zip") ||
+        p.endsWith(".gs")
+    );
+  }
+
+  async function smartMobileDownload(link) {
+    if (!link || link.dataset.dlBusy === "1") return;
+    link.dataset.dlBusy = "1";
+    link.setAttribute("aria-busy", "true");
+    toggleSheet(false);
+
+    const href = link.href;
+    const urlObj = new URL(href, window.location.origin);
+    const isPdfUrl = urlObj.pathname.toLowerCase().endsWith(".pdf") || (link.getAttribute("download") || "").toLowerCase().endsWith(".pdf");
+    showToast(isPdfUrl ? "Preparing PDF…" : "Preparing download…", "info");
+
+    try {
+      const res = await fetch(href, { credentials: "same-origin", cache: "no-store" });
+      if (res.redirected && res.url.includes("/login")) {
+        showToast("Session expired — please sign in again.", "error");
+        window.location.href = res.url;
+        return;
+      }
+      if (!res.ok) {
+        let errMsg = `Download failed (HTTP ${res.status}).`;
+        try {
+          const data = await res.json();
+          if (data?.error) errMsg = data.error;
+        } catch {
+          // Keep generic HTTP error message.
+        }
+        showToast(errMsg, "error");
+        return;
+      }
+
+      const meta = inferDownloadMeta(res, link, urlObj);
+      const rawBlob = await res.blob();
+      const typedBlob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: meta.mime });
+      const file = new File([typedBlob], meta.filename, { type: meta.mime });
+      const blobUrl = URL.createObjectURL(typedBlob);
+      const env = getDownloadEnv();
+
+      if (env.isIos) {
+        let shared = false;
+        if (navigator.share) {
+          try {
+            if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+              await navigator.share({ files: [file], title: meta.filename });
+              shared = true;
+              showToast(`Ready in Share Sheet — tap "Save to Files" for ${meta.filename}`, "success");
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+              return;
+            }
+          } catch (err) {
+            if (err && err.name === "AbortError") {
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+              return;
+            }
+          }
+        }
+        if (!shared) {
+          openPreview(blobUrl, meta.filename, meta.kind, {
+            blob: typedBlob,
+            blobUrl,
+            file,
+            filename: meta.filename,
+            ownBlobUrl: true,
+            hint: "PDF / file ready! Tap Save / Share above to Save to Files or send on WhatsApp.",
+          });
+          return;
+        }
+      }
+
+      triggerBlobDownload(blobUrl, meta.filename);
+      if (meta.kind === "pdf" || env.isStandalone) {
+        openPreview(blobUrl, meta.filename, meta.kind, {
+          blob: typedBlob,
+          blobUrl,
+          file,
+          filename: meta.filename,
+          ownBlobUrl: true,
+          hint: "Download started. Use Save / Share or Download below if your mobile viewer didn't save automatically.",
+        });
+      } else {
+        showToast(`Downloaded ${meta.filename}`, "success");
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      }
+    } catch (err) {
+      showToast(err?.message || "Could not prepare download.", "error");
+    } finally {
+      delete link.dataset.dlBusy;
+      link.removeAttribute("aria-busy");
+    }
   }
 
   async function fetchPageHtml(url, usePrefetch = true) {
@@ -1857,59 +2297,9 @@
       return;
     }
 
-    // ---------- 1-Tap Preview Image Share (iOS / Android Share Sheet + Desktop fallback) ----------
-    const previewTrigger = e.target.closest("[data-preview-url]");
-    if (previewTrigger) {
-      const pUrl = previewTrigger.dataset.previewUrl || "";
-      const pTitle = previewTrigger.dataset.previewTitle || "UDAAN HUB Pass";
-      const pKind = previewTrigger.dataset.previewKind || "";
-      const pShareText = previewTrigger.dataset.shareText || pTitle;
-      const shareBtn = document.getElementById("preview-modal-share");
-      if (shareBtn) {
-        if (pKind === "image" && pUrl) {
-          shareBtn.hidden = false;
-          const lowerT = pTitle.toLowerCase();
-          shareBtn.textContent = lowerT.includes("upi") ? "Share QR" : (lowerT.includes("pass") ? "Share Pass" : "Share Image");
-          shareBtn.dataset.shareUrl = pUrl;
-          shareBtn.dataset.shareTitle = pTitle;
-          shareBtn.dataset.shareText = pShareText;
-          window.__udaanShareBlobPromise = fetch(pUrl, { credentials: "same-origin" })
-            .then((resp) => (resp.ok ? resp.blob() : null))
-            .catch(() => null);
-        } else {
-          shareBtn.hidden = true;
-          window.__udaanShareBlobPromise = null;
-        }
-      }
-    }
-
+    // ---------- 1-Tap Preview Share / Save (iOS & Android Share Sheet + Desktop fallback) ----------
     if (e.target.closest("#preview-modal-share")) {
-      const shareBtn = document.getElementById("preview-modal-share");
-      const sUrl = shareBtn?.dataset.shareUrl || "";
-      const sTitle = shareBtn?.dataset.shareTitle || "UDAAN : HIGH FIVE";
-      const sText = shareBtn?.dataset.shareText || sTitle;
-      const fileSlug = sTitle.toLowerCase().includes("upi") ? "udaan-upi-qr.png" : "udaan-pass.png";
-      (async () => {
-        try {
-          const blob = window.__udaanShareBlobPromise ? await window.__udaanShareBlobPromise : await fetch(sUrl).then((r) => r.blob());
-          if (blob && navigator.share) {
-            const file = new File([blob], fileSlug, { type: blob.type || "image/png" });
-            if (navigator.canShare && navigator.canShare({ files: [file] })) {
-              await navigator.share({ files: [file], title: sTitle, text: sText });
-              return;
-            }
-            await navigator.share({ title: sTitle, text: sText, url: new URL(sUrl, window.location.origin).href });
-            return;
-          }
-        } catch (err) {
-          if (err && err.name === "AbortError") return;
-        }
-        const dl = document.getElementById("preview-modal-download");
-        if (dl && dl.href && dl.href !== "#") {
-          dl.click();
-          showToast("Downloaded PNG — attach directly in WhatsApp.", "info");
-        }
-      })();
+      shareActivePreview();
       return;
     }
 
@@ -2040,6 +2430,11 @@
 
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const navLink = e.target.closest("a[href]");
+    if (navLink && getDownloadEnv().isTouchMobile && isExportDownloadLink(navLink)) {
+      e.preventDefault();
+      smartMobileDownload(navLink);
+      return;
+    }
     if (navLink && isFastNavEligible(navLink)) {
       e.preventDefault();
       softNavigate(navLink.href, true);

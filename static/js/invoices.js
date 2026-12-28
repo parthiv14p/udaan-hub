@@ -636,10 +636,13 @@
   }
 
   async function downloadBlob(blob, filename) {
-    const isIos = /iPad|iPhone|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const ua = navigator.userAgent || "";
+    const isIos = /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isStandalone = window.navigator.standalone === true || Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+    const isTouchMobile = isIos || /Android/i.test(ua) || isStandalone;
+    const file = new File([blob], filename, { type: "application/pdf" });
     if (isIos && navigator.share) {
       try {
-        const file = new File([blob], filename, { type: "application/pdf" });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
           await navigator.share({ files: [file], title: filename });
           toast(`Shared / saved ${filename}`, "success");
@@ -650,18 +653,42 @@
       }
     }
     const url = URL.createObjectURL(blob);
+    if (isIos && typeof window.__udaanOpenPreview === "function") {
+      window.__udaanOpenPreview(url, filename, "pdf", {
+        blob,
+        blobUrl: url,
+        file,
+        filename,
+        ownBlobUrl: true,
+        hint: "Invoice PDF ready! Tap Save / Share to Save to Files or send on WhatsApp.",
+      });
+      return;
+    }
     if (isIos) {
       window.open(url, "_blank", "noopener");
       toast(`Opened ${filename} — tap Share (↑) → Save to Files`, "info");
-    } else {
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      toast(`Saved ${filename}`, "success");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      return;
     }
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.setAttribute("data-native-download", "1");
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (isTouchMobile && typeof window.__udaanOpenPreview === "function") {
+      window.__udaanOpenPreview(url, filename, "pdf", {
+        blob,
+        blobUrl: url,
+        file,
+        filename,
+        ownBlobUrl: true,
+        hint: "Invoice PDF downloading. You can also Share / Save or Download again below.",
+      });
+      return;
+    }
+    toast(`Saved ${filename}`, "success");
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
