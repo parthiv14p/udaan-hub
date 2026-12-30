@@ -257,6 +257,39 @@ class RegressionTestCase(unittest.TestCase):
         with patch.dict(os.environ, {"DATABASE_URL": ""}, clear=False):
             self.assertEqual(app_mod._auto_sync_interval_sec(), 20)
 
+    def test_supabase_session_pooler_upgrades_to_transaction_mode_with_fallback(self) -> None:
+        import sys
+        import types
+
+        self.assertEqual(db_mod._PG_POOL.maxsize, 3)
+        session_url = "postgresql://postgres.projref:pw@aws-1-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require"
+        candidates = db_mod._pg_connect_candidates(session_url)
+        self.assertEqual(
+            candidates,
+            [
+                "postgresql://postgres.projref:pw@aws-1-us-east-2.pooler.supabase.com:6543/postgres?sslmode=require",
+                session_url,
+            ],
+        )
+
+        tried_urls: list[str] = []
+        fresh = object()
+
+        def _fake_connect(url, **_kw):
+            tried_urls.append(url)
+            if ":6543/" in url:
+                raise RuntimeError("6543 unreachable")
+            return fresh
+
+        fake_psycopg = types.ModuleType("psycopg")
+        fake_psycopg.connect = _fake_connect
+        fake_rows = types.ModuleType("psycopg.rows")
+        fake_rows.dict_row = object()
+        with patch.dict(sys.modules, {"psycopg": fake_psycopg, "psycopg.rows": fake_rows}):
+            got = db_mod._acquire_pg_conn(session_url)
+        self.assertIs(got, fresh)
+        self.assertEqual(tried_urls, [candidates[0], session_url])
+
 
 if __name__ == "__main__":
     unittest.main()

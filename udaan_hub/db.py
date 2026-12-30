@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import sqlite3
 import threading
 import time
@@ -49,7 +50,11 @@ from .config import DB_PATH
 
 _PG_POOL_LOCK = threading.Lock()
 _PG_POOL_URL = ""
-_PG_POOL: queue.LifoQueue[tuple[Any, float]] = queue.LifoQueue(maxsize=16)
+# Keep idle pooled connections minimal so free-tier DBs (e.g. Supabase Session Pooler's 15-client cap)
+# still leave headroom for zero-downtime Render deploys and companion services.
+_PG_POOL: queue.LifoQueue[tuple[Any, float]] = queue.LifoQueue(maxsize=3)
+_PG_IDLE_EVICT_SEC = 45.0
+_SUPABASE_SESSION_RE = re.compile(r"(\.pooler\.supabase\.com):5432(?=/|\?|$)", re.IGNORECASE)
 
 _SETTINGS_LOCK = threading.Lock()
 _SETTINGS_CACHE: dict[str, Any] = {"db_key": "", "loaded_at": 0.0, "data": {}}
@@ -112,6 +117,15 @@ class _PgConn:
         self._con.close()
 
 
+def _pg_connect_candidates(db_url: str) -> list[str]:
+    """Prefer Supabase Transaction Pooler (:6543) when given Session Mode (:5432), falling back safely."""
+    if os.environ.get("UDAAN_KEEP_POOLER_PORT", "").strip() != "1" and _SUPABASE_SESSION_RE.search(db_url):
+        tx_url = _SUPABASE_SESSION_RE.sub(r"\1:6543", db_url, count=1)
+        if tx_url != db_url:
+            return [tx_url, db_url]
+    return [db_url]
+
+
 def _acquire_pg_conn(db_url: str) -> Any:
     import psycopg
     from psycopg.rows import dict_row
@@ -134,7 +148,7 @@ def _acquire_pg_conn(db_url: str) -> Any:
         except queue.Empty:
             break
         try:
-            if getattr(raw, "closed", False) or getattr(raw, "broken", False):
+            if getattr(raw, "closed", False) or getattr(raw, "broken", False) or (now - last_used) > _PG_IDLE_EVICT_SEC:
                 raw.close()
                 continue
             if now - last_used > 2.0:
@@ -146,11 +160,19 @@ def _acquire_pg_conn(db_url: str) -> Any:
                 raw.close()
             except Exception:
                 pass
-    try:
-        return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15, prepare_threshold=None)
-    except Exception:
-        time.sleep(0.35)
-        return psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15, prepare_threshold=None)
+
+    candidates = _pg_connect_candidates(db_url)
+    last_exc: Exception | None = None
+    for idx, target_url in enumerate(candidates):
+        try:
+            return psycopg.connect(target_url, row_factory=dict_row, connect_timeout=15, prepare_threshold=None)
+        except Exception as exc:
+            last_exc = exc
+            if idx == len(candidates) - 1:
+                time.sleep(0.35)
+                return psycopg.connect(target_url, row_factory=dict_row, connect_timeout=15, prepare_threshold=None)
+    assert last_exc is not None
+    raise last_exc
 
 
 def _release_pg_conn(db_url: str, raw: Any) -> None:
