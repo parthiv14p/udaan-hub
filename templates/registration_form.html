@@ -151,13 +151,21 @@
 <script>
   (function () {
     const slabEl = document.getElementById("f-slab");
+    const amtEl = document.getElementById("f-amount");
     const patanCb = document.getElementById("f-is-patan");
     const patanDualCb = document.getElementById("f-is-patan-dual");
+    function syncSlabAmountHint() {
+      if (!slabEl || !amtEl) return;
+      const opt = slabEl.options[slabEl.selectedIndex];
+      const hasPrice = Boolean((opt?.dataset?.price || "").trim());
+      amtEl.placeholder = hasPrice ? "Auto-uses slab price if blank" : "Enter amount in INR (required for custom/Patan slab)";
+    }
     if (slabEl && patanCb) {
       slabEl.addEventListener("change", function () {
         const opt = slabEl.options[slabEl.selectedIndex];
         const sName = String(opt?.dataset?.name || opt?.textContent || "").toLowerCase();
         if (sName.includes("patan")) patanCb.checked = true;
+        syncSlabAmountHint();
       });
     }
     if (patanDualCb && patanCb) {
@@ -165,6 +173,7 @@
         if (patanDualCb.checked) patanCb.checked = true;
       });
     }
+    syncSlabAmountHint();
   })();
 </script>
 {% endblock %}

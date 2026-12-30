@@ -2683,11 +2683,11 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="cmdk-open-btn"', home_html)
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn('id="topbar-logout-btn"', home_html)
-        self.assertIn("app.css?v=33", home_html)
-        self.assertIn("app.js?v=30", home_html)
+        self.assertIn("app.css?v=34", home_html)
+        self.assertIn("app.js?v=31", home_html)
         self.assertIn("invoices.js?v=10", home_html)
 
-        css_res = self.client.get("/static/css/app.css?v=33")
+        css_res = self.client.get("/static/css/app.css?v=34")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn("@view-transition", css_txt)
@@ -3470,11 +3470,11 @@ class UdaanHubTestCase(unittest.TestCase):
         sw_res = self.client.get("/service-worker.js")
         sw_txt = sw_res.get_data(as_text=True)
         sw_res.close()
-        self.assertIn("udaan-hub-static-v39", sw_txt)
-        self.assertIn("/static/js/app.js?v=30", sw_txt)
+        self.assertIn("udaan-hub-static-v40", sw_txt)
+        self.assertIn("/static/js/app.js?v=31", sw_txt)
         self.assertIn("/static/js/invoices.js?v=10", sw_txt)
 
-        app_js_res = self.client.get("/static/js/app.js?v=30")
+        app_js_res = self.client.get("/static/js/app.js?v=31")
         app_js_txt = app_js_res.get_data(as_text=True)
         app_js_res.close()
         self.assertIn("smartMobileDownload", app_js_txt)
@@ -3487,7 +3487,7 @@ class UdaanHubTestCase(unittest.TestCase):
         inv_js_res.close()
         self.assertIn("window.__udaanOpenPreview", inv_js_txt)
 
-        css_res = self.client.get("/static/css/app.css?v=33")
+        css_res = self.client.get("/static/css/app.css?v=34")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn(".modal-mobile-hint", css_txt)
@@ -3646,6 +3646,8 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(state["patan_summary"]["headcount"], 4)  # 1 + 2 (Couple) + 1
         self.assertEqual(state["patan_summary"]["paid_amount"], 6000)
         self.assertEqual(state["patan_summary"]["pending_amount"], 16555)
+        self.assertEqual(state["patan_summary"]["separate_count"], 3)
+        self.assertEqual(state["patan_summary"]["shared_count"], 0)
 
         dash_html = self.client.get("/").get_data(as_text=True)
         self.assertIn("PATAN SEPARATE", dash_html)
@@ -3661,7 +3663,7 @@ class UdaanHubTestCase(unittest.TestCase):
         clubs_html = self.client.get("/clubs").get_data(as_text=True)
         self.assertNotIn("Rajesh Patel", clubs_html)
         pnl_html = self.client.get("/financial-report").get_data(as_text=True)
-        self.assertIn("Patan Accounting Excluded", pnl_html)
+        self.assertIn("Patan Separate Ledger Excluded", pnl_html)
         self.assertIn("₹6,555", pnl_html)
 
         main_csv = self.client.get("/reports.csv").get_data(as_text=True)
@@ -3674,6 +3676,9 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn("Kiran Desai", patan_html)
         self.assertIn("Meera Desai", patan_html)
         self.assertIn("Direct Patan Guest", patan_html)
+        self.assertIn("Patan Collection &amp; Slab Mix", patan_html)
+        self.assertIn("Patan Plates by Zone &amp; Food", patan_html)
+        self.assertIn("patan-progress-fill", patan_html)
         self.assertNotIn("Main Hub Patan Club Guest", patan_html)
 
         p_pdf = self.client.get("/patan.pdf")

@@ -30,9 +30,9 @@
 {% endblock %}
 {% block content %}
 {% if patan_summary and patan_summary.total > 0 %}
-  <div class="notice-banner" style="justify-content:space-between">
+  <div class="notice-banner" style="justify-content:space-between;align-items:center;flex-wrap:wrap">
     <div>
-      <strong>Patan Section Tracked Separately:</strong> {{ patan_summary.total }} Patan pass{{ '' if patan_summary.total == 1 else 'es' }} ({{ patan_summary.headcount }} guests · {{ patan_summary.paid_amount|inr }} Paid) are managed in the dedicated Patan ledger.
+      <strong>Patan Section ({{ patan_summary.total }}):</strong> {{ patan_summary.headcount }} guests · {{ patan_summary.paid_amount|inr }} Paid{% if patan_summary.separate_count and patan_summary.shared_count %} ({{ patan_summary.separate_count }} separate, {{ patan_summary.shared_count }} shared with Main){% elif patan_summary.shared_count and not patan_summary.separate_count %} (shared with Main Hub){% else %} (tracked separately from Main){% endif %}.
     </div>
     <a class="btn small primary" href="{{ url_for('main.patan_section') }}">Open Patan Section &rarr;</a>
   </div>

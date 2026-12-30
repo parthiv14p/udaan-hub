@@ -38,9 +38,9 @@
 </div>
 
 {% if patan_summary and patan_summary.total > 0 %}
-  <div class="notice-banner" style="justify-content:space-between">
+  <div class="notice-banner" style="justify-content:space-between;align-items:center;flex-wrap:wrap">
     <div>
-      <strong>Patan Contingent Payments Separate:</strong> {{ patan_summary.pending }} Pending &amp; {{ patan_summary.paid }} Paid Patan payment{{ '' if patan_summary.total == 1 else 's' }} ({{ (patan_summary.paid_amount + patan_summary.pending_amount)|inr }}) are reviewed directly inside Patan Section.
+      <strong>Patan Contingent Payments ({{ patan_summary.total }}):</strong> {{ patan_summary.pending }} Pending &amp; {{ patan_summary.paid }} Paid ({{ (patan_summary.paid_amount + patan_summary.pending_amount)|inr }}) — review &amp; filter inside Patan Section.
     </div>
     <a class="btn small primary" href="{{ url_for('main.patan_section') }}">Review Patan Money &rarr;</a>
   </div>

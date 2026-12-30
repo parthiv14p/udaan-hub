@@ -15,10 +15,17 @@
   <p>Generated: {{ generated_at }} · Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</p>
 </div>
 
-{% if patan_summary and patan_summary.total > 0 %}
-  <div class="notice-banner no-print" style="justify-content:space-between">
+{% if patan_summary and patan_summary.separate_count > 0 %}
+  <div class="notice-banner no-print" style="justify-content:space-between;align-items:center;flex-wrap:wrap">
     <div>
-      <strong>Patan Accounting Excluded:</strong> {{ patan_summary.total }} Patan pass{{ '' if patan_summary.total == 1 else 'es' }} ({{ patan_summary.paid_amount|inr }} Paid · {{ patan_summary.pending_amount|inr }} Pending) are kept separate from this Main P&amp;L Balance Sheet.
+      <strong>Patan Separate Ledger Excluded:</strong> {{ patan_summary.separate_count }} Patan-only pass{{ '' if patan_summary.separate_count == 1 else 'es' }} ({{ patan_summary.separate_paid_amount|inr }} Paid · {{ patan_summary.separate_pending_amount|inr }} Pending) are kept separate from this Main P&amp;L Balance Sheet.
+    </div>
+    <a class="btn small primary" href="{{ url_for('main.patan_section') }}">View Patan Section &rarr;</a>
+  </div>
+{% elif patan_summary and patan_summary.shared_count > 0 %}
+  <div class="notice-banner no-print" style="justify-content:space-between;align-items:center;flex-wrap:wrap">
+    <div>
+      <strong>Patan Shared Entries Included:</strong> {{ patan_summary.shared_count }} shared Patan pass{{ '' if patan_summary.shared_count == 1 else 'es' }} ({{ patan_summary.shared_paid_amount|inr }} Paid) count in both Main P&amp;L and Patan Section.
     </div>
     <a class="btn small primary" href="{{ url_for('main.patan_section') }}">View Patan Section &rarr;</a>
   </div>

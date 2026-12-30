@@ -465,7 +465,8 @@
   });
 
   // ---------- Filtering & Live Search (Preserves Server Query!) ----------
-  let activeStatusFilter = "";
+  let activeStatusFilter =
+    document.querySelector('[data-chips] button[data-value][aria-pressed="true"]')?.dataset?.value || "";
   function applyFilters() {
     const chipBar = document.querySelector("[data-chips]");
     const searchInput = document.querySelector("[data-live-search]");
@@ -1218,8 +1219,11 @@
   }
 
   document.addEventListener("change", (e) => {
-    if (e.target && e.target.id === "bulk-select-all") {
+    if (e.target && e.target.matches("#bulk-select-all, .bulk-select-all")) {
       const checked = e.target.checked;
+      document.querySelectorAll("#bulk-select-all, .bulk-select-all").forEach((el) => {
+        if (el !== e.target) el.checked = checked;
+      });
       document.querySelectorAll("tr[data-filter-item]").forEach((row) => {
         const cb = row.querySelector("[data-bulk-check]");
         if (cb) cb.checked = row.hidden ? false : checked;
@@ -1311,6 +1315,12 @@
       document.querySelectorAll("[data-badge-pending]").forEach((el) => {
         el.textContent = data.pending;
         el.hidden = !data.pending;
+      });
+      document.querySelectorAll("[data-badge-patan]").forEach((el) => {
+        if (typeof data.patan_total === "number") {
+          el.textContent = data.patan_total;
+          el.hidden = !data.patan_total;
+        }
       });
       const syncText = document.getElementById("sidebar-sync-text");
       if (syncText && data.last_sync_message) {
@@ -2463,6 +2473,13 @@
     if (document.body.dataset.authenticated === "1") {
       softNavigate(window.location.href, false);
     }
+  });
+
+  document.addEventListener("click", (e) => {
+    const insideMenu = e.target.closest(".patan-action-menu");
+    document.querySelectorAll("details.patan-action-menu[open]").forEach((menu) => {
+      if (menu !== insideMenu) menu.open = false;
+    });
   });
 
   // Initial setup on load.

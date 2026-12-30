@@ -2035,15 +2035,17 @@ def render_pass_receipt_png(row: dict[str, Any], pass_url: str = "") -> io.Bytes
     return out
 
 
-def batch_run_payment_ocr(limit: int = 25) -> dict[str, Any]:
+def batch_run_payment_ocr(limit: int = 25, patan_only: bool = False) -> dict[str, Any]:
     """Run OCR across unscanned registrations; uses server Tesseract or queues browser OCR tasks."""
+    patan_clause = "AND COALESCE(r.is_patan, 0) IN (1, 2)" if patan_only else ""
     with db_conn() as con:
         pending_rows = con.execute(
-            """
+            f"""
             SELECT r.*, s.name AS slab_name
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
             WHERE r.payment_status != 'Rejected'
+              {patan_clause}
               AND (r.payment_file IS NOT NULL OR (r.payment_file_url IS NOT NULL AND r.payment_file_url != ''))
               AND (r.ocr_status IS NULL OR r.ocr_status = '' OR r.ocr_status = 'Not run')
             ORDER BY r.id DESC

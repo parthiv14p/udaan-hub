@@ -45,9 +45,10 @@
 {% if patan_summary and patan_summary.total > 0 %}
   <div class="budget-alert-item" style="margin-bottom:14px;border-color:rgba(14,165,233,.28);background:var(--surface)">
     <div class="budget-alert-main">
-      <span class="pill paid">PATAN SEPARATE</span>
+      <span class="pill paid">{{ 'PATAN SEPARATE' if patan_summary.separate_count > 0 else 'PATAN SECTION' }}</span>
       <div>
-        <strong>Patan Contingent</strong> is tracked separately from Main Dashboard totals: <strong>{{ patan_summary.total }} pass{{ '' if patan_summary.total == 1 else 'es' }}</strong> ({{ patan_summary.headcount }} guests) · <strong>{{ patan_summary.paid_amount|inr }}</strong> Paid · <strong>{{ patan_summary.pending_amount|inr }}</strong> Pending.
+        <strong>Patan Contingent:</strong>
+        <strong>{{ patan_summary.total }} pass{{ '' if patan_summary.total == 1 else 'es' }}</strong> ({{ patan_summary.headcount }} guests · <strong>{{ patan_summary.paid_amount|inr }}</strong> Paid{% if patan_summary.pending_amount %} · <strong>{{ patan_summary.pending_amount|inr }}</strong> Pending{% endif %}){% if patan_summary.separate_count and patan_summary.shared_count %} — {{ patan_summary.separate_count }} separate, {{ patan_summary.shared_count }} shared with Main{% elif patan_summary.shared_count and not patan_summary.separate_count %} — currently shared with Main Hub{% else %} — tracked separately from Main totals{% endif %}.
       </div>
     </div>
     <a class="btn small primary" href="{{ url_for('main.patan_section') }}">Open Patan Section &rarr;</a>

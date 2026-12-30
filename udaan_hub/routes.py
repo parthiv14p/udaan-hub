@@ -183,40 +183,48 @@ def _fetch_patan_summary(con: Any) -> dict[str, int]:
             COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS paid_amount,
             COALESCE(SUM(CASE WHEN r.payment_status = 'Pending' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS pending_amount,
             COALESCE(SUM(CASE WHEN r.payment_status != 'Rejected' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS expected_amount,
-            COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' AND (r.email_sent_at IS NULL OR r.email_sent_at = '') AND TRIM(COALESCE(r.email, '')) != '' THEN 1 ELSE 0 END), 0) AS missing_emails
+            COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' AND (r.email_sent_at IS NULL OR r.email_sent_at = '') AND TRIM(COALESCE(r.email, '')) != '' THEN 1 ELSE 0 END), 0) AS missing_emails,
+            COALESCE(SUM(CASE WHEN COALESCE(r.is_patan, 0) = 1 THEN 1 ELSE 0 END), 0) AS separate_count,
+            COALESCE(SUM(CASE WHEN COALESCE(r.is_patan, 0) = 1 AND r.payment_status != 'Rejected' THEN COALESCE(r.guest_count, 1) ELSE 0 END), 0) AS separate_heads,
+            COALESCE(SUM(CASE WHEN COALESCE(r.is_patan, 0) = 1 AND r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS separate_paid_amount,
+            COALESCE(SUM(CASE WHEN COALESCE(r.is_patan, 0) = 1 AND r.payment_status = 'Pending' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS separate_pending_amount,
+            COALESCE(SUM(CASE WHEN COALESCE(r.is_patan, 0) = 2 THEN 1 ELSE 0 END), 0) AS shared_count,
+            COALESCE(SUM(CASE WHEN COALESCE(r.is_patan, 0) = 2 AND r.payment_status != 'Rejected' THEN COALESCE(r.guest_count, 1) ELSE 0 END), 0) AS shared_heads,
+            COALESCE(SUM(CASE WHEN COALESCE(r.is_patan, 0) = 2 AND r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS shared_paid_amount,
+            COALESCE(SUM(CASE WHEN COALESCE(r.is_patan, 0) = 2 AND r.payment_status = 'Pending' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS shared_pending_amount
         FROM registrations r
         LEFT JOIN slabs s ON s.id = r.slab_id
         WHERE {_PATAN_REG_COND}
         """
     ).fetchone()
+    keys = (
+        "total",
+        "headcount",
+        "paid",
+        "pending",
+        "rejected",
+        "checked_in",
+        "paid_amount",
+        "pending_amount",
+        "expected_amount",
+        "missing_emails",
+        "separate_count",
+        "separate_heads",
+        "separate_paid_amount",
+        "separate_pending_amount",
+        "shared_count",
+        "shared_heads",
+        "shared_paid_amount",
+        "shared_pending_amount",
+    )
     if not row:
-        return {
-            "total": 0,
-            "headcount": 0,
-            "paid": 0,
-            "pending": 0,
-            "rejected": 0,
-            "checked_in": 0,
-            "paid_amount": 0,
-            "pending_amount": 0,
-            "expected_amount": 0,
-            "missing_emails": 0,
-        }
-    return {
-        k: int(row[k] or 0)
-        for k in (
-            "total",
-            "headcount",
-            "paid",
-            "pending",
-            "rejected",
-            "checked_in",
-            "paid_amount",
-            "pending_amount",
-            "expected_amount",
-            "missing_emails",
-        )
-    }
+        out = {k: 0 for k in keys}
+        out["paid_pct"] = 0
+        return out
+    out = {k: int(row[k] or 0) for k in keys}
+    exp = out["expected_amount"]
+    out["paid_pct"] = int(round((out["paid_amount"] / exp) * 100)) if exp > 0 else (100 if out["paid"] > 0 and out["pending"] == 0 else 0)
+    return out
 
 
 def _load_expense_budgets() -> dict[str, int]:
@@ -1338,6 +1346,34 @@ def patan_section():
         and (r.get("payment_file") or r.get("payment_file_url"))
         and not (r.get("ocr_status") or "").strip()
     )
+    patan_slabs_breakdown: list[dict[str, Any]] = []
+    for s in listing["slabs"]:
+        s_rows = [r for r in all_rows if r["slab_name"] == s["name"] and r["payment_status"] != "Rejected"]
+        if s_rows or "patan" in str(s["name"]).lower():
+            patan_slabs_breakdown.append(
+                {
+                    "name": s["name"],
+                    "count": len(s_rows),
+                    "heads": sum(max(1, int(r.get("guest_count") or 1)) for r in s_rows),
+                    "paid_amount": sum(int(r.get("effective_amount") or 0) for r in s_rows if r["payment_status"] == "Paid"),
+                    "pending_amount": sum(int(r.get("effective_amount") or 0) for r in s_rows if r["payment_status"] == "Pending"),
+                }
+            )
+    pending_lines = [
+        f"• {r['name']}{' & ' + r['partner_name'] if r.get('partner_name') else ''} (₹{int(r.get('effective_amount') or 0):,})"
+        for r in all_rows
+        if r["payment_status"] == "Pending"
+    ]
+    wa_dues_text = ""
+    wa_dues_url = ""
+    if pending_lines:
+        wa_dues_text = (
+            "*UDAAN : HIGH FIVE — Patan Contingent Pending Dues*\n"
+            f"Pending ({summary['pending']} passes · ₹{summary['pending_amount']:,}):\n"
+            + "\n".join(pending_lines[:20])
+        )
+        wa_dues_url = f"https://wa.me/?text={quote(wa_dues_text)}"
+
     patan_url, patan_token = source_config("patan")
     patan_slab = next((s for s in listing["slabs"] if "patan" in str(s["name"]).lower()), None)
     return render_template(
@@ -1345,12 +1381,15 @@ def patan_section():
         rows=listing["rows"],
         slabs=listing["slabs"],
         patan_slab=patan_slab,
+        patan_slabs_breakdown=patan_slabs_breakdown,
         summary=summary,
         unscanned_count=unscanned_count,
         patan_sync_connected=bool(patan_url and patan_token),
         last_sync_at=get_setting("last_sync_at", ""),
         last_sync_status=get_setting("last_sync_status", ""),
         last_sync_message=get_setting("last_sync_message", ""),
+        wa_dues_text=wa_dues_text,
+        wa_dues_url=wa_dues_url,
         q=q,
         status_filter=status_filter,
         zone_filter=zone_filter,
@@ -2296,7 +2335,8 @@ def payments():
 @login_required
 @role_required("admin", "finance")
 def batch_payment_ocr():
-    result = batch_run_payment_ocr(limit=25)
+    patan_only = request.args.get("patan") == "1" or "/patan" in (request.referrer or "")
+    result = batch_run_payment_ocr(limit=25, patan_only=patan_only)
     if result.get("mode") == "server" and result.get("processed"):
         record_audit(_actor_name(), "Batch OCR scan", details=result.get("message", ""))
     return jsonify(result)

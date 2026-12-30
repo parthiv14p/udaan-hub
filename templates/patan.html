@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Patan Section — UDAAN HUB{% endblock %}
 {% block heading %}Patan Contingent Section{% endblock %}
-{% block subheading %}Separate money, delegate names &amp; Google Form counting for Patan · Catering, Rooms &amp; Travel stay synced{% endblock %}
+{% block subheading %}Dedicated Patan ledger, Google Form sync &amp; counting · Catering, Rooms &amp; Travel stay synced{% endblock %}
 {% block header_actions %}
   <div class="actions-row">
     {% if current_role == 'admin' %}
@@ -20,27 +20,31 @@
     <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_patan_pdf', q=q, zone=zone_filter, food=food_filter) }}" download="UDAAN-Patan-Report.pdf">
       Download Patan PDF
     </a>
-    <a class="hero-cta-ghost" href="{{ url_for('main.export_patan_csv', q=q, zone=zone_filter, food=food_filter) }}" download="udaan-patan-report.csv">
-      CSV
+    <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_patan_csv', q=q, zone=zone_filter, food=food_filter) }}" download="udaan-patan-report.csv">
+      Export CSV
     </a>
   </div>
 {% endblock %}
 {% block content %}
 {% set can_money = current_role in ('admin', 'finance') %}
 
-<div class="notice-banner" style="justify-content:space-between">
-  <div>
-    <strong>Separate Patan Ledger:</strong> Patan registrations and ₹ collections below are excluded from Main Dashboard, Main Revenue, Expenses/Sponsorships Balance, Club Dues, Invoices, and Main Net P&amp;L — while meals, hotel rooms, travel coaches, and Gate Check-In include Patan automatically.
+<div class="notice-banner patan-banner">
+  <div class="patan-banner-copy">
+    <strong>Patan Section Counting:</strong>
+    Patan-only entries (<strong>{{ summary.separate_count }}</strong>) stay excluded from Main Hub money totals; Shared entries (<strong>{{ summary.shared_count }}</strong>) count in both Main &amp; Patan. Meals, Hotel Rooms, Coaches, and Gate Check-In always count each guest once.
   </div>
-  <div class="actions-row">
+  <div class="actions-row patan-banner-actions">
     <span class="pill {{ 'paid' if patan_sync_connected else 'warning' }}">
       {{ 'Patan Form Connected' if patan_sync_connected else 'Patan Form Not Connected' }}
     </span>
     {% if current_role == 'admin' and not patan_sync_connected %}
       <a class="btn small primary" href="{{ url_for('main.google_sync') }}">Connect Patan Form &rarr;</a>
     {% endif %}
+    {% if wa_dues_url %}
+      <a class="btn small" target="_blank" rel="noopener" href="{{ wa_dues_url }}">WhatsApp Dues ({{ summary.pending }})</a>
+    {% endif %}
     {% if can_money and unscanned_count > 0 %}
-      <button type="button" class="btn small" data-batch-ocr data-url="{{ url_for('main.batch_payment_ocr') }}">Auto-Scan {{ unscanned_count }} Proof{{ '' if unscanned_count == 1 else 's' }}</button>
+      <button type="button" class="btn small" data-batch-ocr data-url="{{ url_for('main.batch_payment_ocr', patan=1) }}">Auto-Scan {{ unscanned_count }} Proof{{ '' if unscanned_count == 1 else 's' }}</button>
     {% endif %}
     {% if can_money and summary.missing_emails > 0 %}
       <form method="post" action="{{ url_for('main.send_missing_emails') }}" data-ajax data-confirm="Send confirmation emails to {{ summary.missing_emails }} Paid Patan delegate(s)?">
@@ -53,6 +57,7 @@
   </div>
 </div>
 
+<!-- 5-Card Patan KPI Row -->
 <section class="kpi-grid-5" style="margin-bottom:16px">
   <article class="kpi-card">
     <div class="kpi-circle-icon">
@@ -70,9 +75,9 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
     </div>
     <div class="kpi-body">
-      <div class="kpi-label">Patan Money Collected</div>
+      <div class="kpi-label">Patan Collected</div>
       <div class="kpi-value tnum">{{ summary.paid_amount|inr }}</div>
-      <div class="kpi-delta good tnum">{{ summary.paid }} Paid pass{{ '' if summary.paid == 1 else 'es' }}</div>
+      <div class="kpi-delta good tnum">{{ summary.paid }} Paid ({{ summary.paid_pct }}%)</div>
     </div>
   </article>
 
@@ -83,7 +88,7 @@
     <div class="kpi-body">
       <div class="kpi-label">Patan Pending Dues</div>
       <div class="kpi-value tnum">{{ summary.pending_amount|inr }}</div>
-      <div class="kpi-delta {{ 'warn' if summary.pending > 0 else 'good' }} tnum">{{ summary.pending }} Pending pass{{ '' if summary.pending == 1 else 'es' }}</div>
+      <div class="kpi-delta {{ 'warn' if summary.pending > 0 else 'good' }} tnum">{{ summary.pending }} awaiting payment</div>
     </div>
   </article>
 
@@ -94,27 +99,106 @@
     <div class="kpi-body">
       <div class="kpi-label">Expected Patan Total</div>
       <div class="kpi-value tnum">{{ summary.expected_amount|inr }}</div>
-      <div class="kpi-delta">{{ summary.checked_in }} Checked in at Gate</div>
+      <div class="kpi-delta tnum">{{ summary.checked_in }} Checked in at Gate</div>
     </div>
   </article>
 
   <article class="kpi-card">
     <div class="kpi-circle-icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M14 7h7m-3-3v6M3 17h7"/></svg>
     </div>
     <div class="kpi-body">
-      <div class="kpi-label">Patan Slab Rate</div>
-      <div class="kpi-value tnum">{{ patan_slab.price|inr if patan_slab and patan_slab.price is not none else 'Custom / Form' }}</div>
-      <div class="kpi-delta">{{ 'Auto-Sync Active' if patan_sync_connected else 'Setup in Google Sync' }}</div>
+      <div class="kpi-label">Accounting Split</div>
+      <div class="kpi-value tnum" style="font-size:16px">{{ summary.separate_count }} Sep · {{ summary.shared_count }} Shared</div>
+      <div class="kpi-delta tnum">Slab Rate: {{ patan_slab.price|inr if patan_slab and patan_slab.price is not none else 'Custom / Sheet' }}</div>
     </div>
   </article>
+</section>
+
+<!-- Patan Collection Progress & Catering Matrix -->
+<section class="dash-row-2" style="margin-bottom:16px">
+  <div class="card">
+    <div class="card-header" style="margin-bottom:12px">
+      <div>
+        <h2 class="card-title">Patan Collection &amp; Slab Mix</h2>
+        <p class="card-subtitle">Verified Paid vs Pending receivables and Separate vs Main-Shared split</p>
+      </div>
+      <span class="pill {{ 'paid' if summary.paid_pct == 100 and summary.total > 0 else ('pending' if summary.pending > 0 else 'neutral') }}">{{ summary.paid_pct }}% Collected</span>
+    </div>
+
+    <div class="patan-progress-wrap">
+      <div class="patan-progress-head">
+        <span>Paid: <strong class="tnum">{{ summary.paid_amount|inr }}</strong></span>
+        <span>Pending: <strong class="tnum">{{ summary.pending_amount|inr }}</strong></span>
+      </div>
+      <div class="patan-progress-track" role="progressbar" aria-valuenow="{{ summary.paid_pct }}" aria-valuemin="0" aria-valuemax="100">
+        <div class="patan-progress-fill" style="width:{{ summary.paid_pct }}%"></div>
+      </div>
+    </div>
+
+    <div class="grid-equal" style="gap:10px;margin-top:12px">
+      <div class="detail-box">
+        <small>Patan-Only (Separate Ledger)</small>
+        <strong class="tnum">{{ summary.separate_count }} passes ({{ summary.separate_heads }} guests)</strong>
+        <span class="sub-text tnum" style="margin:2px 0 0">{{ (summary.separate_paid_amount + summary.separate_pending_amount)|inr }} · Paid {{ summary.separate_paid_amount|inr }}</span>
+      </div>
+      <div class="detail-box">
+        <small>Shared with Main Hub</small>
+        <strong class="tnum">{{ summary.shared_count }} passes ({{ summary.shared_heads }} guests)</strong>
+        <span class="sub-text tnum" style="margin:2px 0 0">{{ (summary.shared_paid_amount + summary.shared_pending_amount)|inr }} · Paid {{ summary.shared_paid_amount|inr }}</span>
+      </div>
+    </div>
+
+    {% if patan_slabs_breakdown %}
+      <div class="actions-row" style="margin-top:12px">
+        {% for sb in patan_slabs_breakdown %}
+          <a class="pill {{ 'paid' if slab_filter|lower == sb.name|lower else 'neutral' }}" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food=food_filter, slab='' if slab_filter|lower == sb.name|lower else sb.name, group=group_by) }}">
+            {{ sb.name }}: {{ sb.count }} ({{ sb.heads }}G · {{ (sb.paid_amount + sb.pending_amount)|inr }})
+          </a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <div class="card-header" style="margin-bottom:10px">
+      <div>
+        <h2 class="card-title">Patan Plates by Zone &amp; Food</h2>
+        <p class="card-subtitle">Couple passes counted as 2 guest plates</p>
+      </div>
+      <button type="button" class="btn small ghost" data-copy-text="{{ catering_copy_text }}" data-copy-toast="Copied Patan catering count report!">Copy Report</button>
+    </div>
+
+    {% if zone_food_matrix %}
+      <div class="patan-matrix-list">
+        {% for row in zone_food_matrix %}
+          <div class="patan-matrix-row">
+            <a class="patan-matrix-zone" href="{{ url_for('main.patan_section', q=q, zone='' if zone_filter|lower == row.label|lower else row.label, food=food_filter, slab=slab_filter, group=group_by) }}">
+              <strong>{{ row.label }}</strong>
+              <span class="sub-text" style="margin:0">{{ row.total }} guest{{ '' if row.total == 1 else 's' }}</span>
+            </a>
+            <div class="actions-row" style="gap:6px">
+              {% for f in foods_summary %}
+                {% set cell = row.cells.get(f.label, {'total': 0}) %}
+                {% if cell.total > 0 %}
+                  <span class="pill {{ 'warning' if f.label == 'Jain' else 'neutral' }}">{{ f.label }}: {{ cell.total }}</span>
+                {% endif %}
+              {% endfor %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="empty-state" style="padding:18px">No active Patan guest plates yet.</div>
+    {% endif %}
+  </div>
 </section>
 
 {% if can_money %}
   <details class="card" style="margin-bottom:14px;padding:12px 16px">
     <summary class="unclaimed-summary">
       <span>+ Log Unclaimed / Direct Patan Money Received (Finance Entry)</span>
-      <span class="sub-text" style="margin:0">Counts directly into Patan Section revenue without touching Main Hub</span>
+      <span class="sub-text" style="margin:0">Records Paid entry into Patan Section without editing Main Hub</span>
     </summary>
     <form method="post" action="{{ url_for('main.create_unclaimed_payment') }}" style="margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;align-items:end">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -155,7 +239,7 @@
     <input type="hidden" name="food" value="{{ food_filter }}">
     <input type="hidden" name="slab" value="{{ slab_filter }}">
     <input type="hidden" name="group" value="{{ group_by }}">
-    <input class="input" name="q" value="{{ q }}" data-live-search placeholder="Search Patan name, phone, email, club, zone, food, or UDAAN ID…">
+    <input class="input" name="q" value="{{ q }}" data-live-search placeholder="Search Patan name, phone, email, club, zone, food, UTR, or UDAAN ID…">
     <button class="btn">Search</button>
   </form>
 </div>
@@ -163,37 +247,37 @@
 <div class="card filter-panel" style="padding:12px 14px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
   <div class="actions-row chip-scroll" style="gap:6px">
     <span style="font-size:12px;font-weight:650;color:var(--muted);margin-right:2px;flex-shrink:0">Group:</span>
-    <a class="chip" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food=food_filter) }}" aria-pressed="{{ 'true' if not group_by else 'false' }}">All ({{ rows|length }})</a>
-    <a class="chip" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food=food_filter, group='zone') }}" aria-pressed="{{ 'true' if group_by == 'zone' else 'false' }}">Zones ({{ zones_summary|length }})</a>
-    <a class="chip" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food=food_filter, group='food') }}" aria-pressed="{{ 'true' if group_by == 'food' else 'false' }}">Food ({{ foods_summary|length }})</a>
-    <a class="chip" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food=food_filter, group='slab') }}" aria-pressed="{{ 'true' if group_by == 'slab' else 'false' }}">Slabs</a>
+    <a class="chip" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}" aria-pressed="{{ 'true' if not group_by else 'false' }}">All ({{ rows|length }})</a>
+    <a class="chip" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='zone') }}" aria-pressed="{{ 'true' if group_by == 'zone' else 'false' }}">Zones ({{ zones_summary|length }})</a>
+    <a class="chip" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='food') }}" aria-pressed="{{ 'true' if group_by == 'food' else 'false' }}">Food ({{ foods_summary|length }})</a>
+    <a class="chip" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='slab') }}" aria-pressed="{{ 'true' if group_by == 'slab' else 'false' }}">Slabs</a>
   </div>
 
   <div class="actions-row chip-scroll" style="gap:6px">
     {% for z in zones_summary %}
-      <a class="pill {{ 'paid' if zone_filter|lower == z.label|lower else 'neutral' }}" href="{{ url_for('main.patan_section', q=q, zone='' if zone_filter|lower == z.label|lower else z.label, food=food_filter, group=group_by) }}">
+      <a class="pill {{ 'paid' if zone_filter|lower == z.label|lower else 'neutral' }}" href="{{ url_for('main.patan_section', q=q, zone='' if zone_filter|lower == z.label|lower else z.label, food=food_filter, slab=slab_filter, group=group_by) }}">
         {{ z.label }}: {{ z.total }}
       </a>
     {% endfor %}
     {% for f in foods_summary %}
-      <a class="pill {{ 'warning' if food_filter|lower == f.label|lower else 'neutral' }}" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food='' if food_filter|lower == f.label|lower else f.label, group=group_by) }}">
+      <a class="pill {{ 'warning' if food_filter|lower == f.label|lower else 'neutral' }}" href="{{ url_for('main.patan_section', q=q, zone=zone_filter, food='' if food_filter|lower == f.label|lower else f.label, slab=slab_filter, group=group_by) }}">
         {{ f.label }}: {{ f.total }}
       </a>
     {% endfor %}
-    {% if zone_filter or food_filter or slab_filter %}
-      <a class="btn small ghost" href="{{ url_for('main.patan_section', q=q, group=group_by) }}">Clear</a>
+    {% if zone_filter or food_filter or slab_filter or q %}
+      <a class="btn small ghost" href="{{ url_for('main.patan_section', group=group_by) }}">Reset</a>
     {% endif %}
-    <button type="button" class="btn small ghost" data-copy-text="{{ catering_copy_text }}" data-copy-toast="Copied Patan catering count report!">Copy Patan Catering</button>
   </div>
 </div>
 
+{% set st_low = status_filter|lower %}
 <div class="chips" data-chips>
-  <button type="button" class="chip" data-value="" aria-pressed="true">All Status ({{ rows|length }})</button>
-  <button type="button" class="chip" data-value="Pending" aria-pressed="false">Pending ({{ summary.pending }})</button>
-  <button type="button" class="chip" data-value="Paid" aria-pressed="false">Paid ({{ summary.paid }})</button>
-  <button type="button" class="chip" data-value="Rejected" aria-pressed="false">Rejected ({{ summary.rejected }})</button>
+  <button type="button" class="chip" data-value="" aria-pressed="{{ 'true' if st_low not in ('pending', 'paid', 'rejected', 'duplicates') else 'false' }}">All Status ({{ rows|length }})</button>
+  <button type="button" class="chip" data-value="Pending" aria-pressed="{{ 'true' if st_low == 'pending' else 'false' }}">Pending ({{ summary.pending }})</button>
+  <button type="button" class="chip" data-value="Paid" aria-pressed="{{ 'true' if st_low == 'paid' else 'false' }}">Paid ({{ summary.paid }})</button>
+  <button type="button" class="chip" data-value="Rejected" aria-pressed="{{ 'true' if st_low == 'rejected' else 'false' }}">Rejected ({{ summary.rejected }})</button>
   {% if dup_count %}
-    <button type="button" class="chip" data-value="Duplicates" aria-pressed="false">Duplicates ({{ dup_count }})</button>
+    <button type="button" class="chip" data-value="Duplicates" aria-pressed="{{ 'true' if st_low == 'duplicates' else 'false' }}">Duplicates ({{ dup_count }})</button>
   {% endif %}
 </div>
 
@@ -216,14 +300,14 @@
   </form>
 {% endif %}
 
-{% macro render_patan_desktop(items) %}
+{% macro render_patan_desktop(items, is_first_group=true) %}
   <div class="card table-card desktop-table-wrap">
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
             {% if can_money %}
-              <th style="width:36px"><input type="checkbox" id="bulk-select-all" aria-label="Select all visible Patan registrations"></th>
+              <th style="width:36px"><input type="checkbox" {% if is_first_group %}id="bulk-select-all"{% endif %} class="bulk-select-all" aria-label="Select all visible Patan registrations"></th>
             {% endif %}
             <th>Patan Delegate</th>
             <th>Contact</th>
@@ -231,7 +315,7 @@
             <th>Amount &amp; UTR</th>
             <th>Status</th>
             <th>Proofs &amp; Pass</th>
-            <th>Actions</th>
+            <th style="min-width:225px">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -246,7 +330,7 @@
                   <span class="avatar-badge tone-{{ (r.id % 4) + 1 }}">{{ r.name|initials }}</span>
                   <div>
                     <strong>{{ r.name or 'Participant' }}</strong>{% if r.partner_name %} <span style="color:var(--muted)">&amp;</span> <strong>{{ r.partner_name }}</strong>{% endif %}
-                    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:2px">
+                    <div class="patan-badges-row">
                       <span class="sub-text mono" style="margin:0">UDAAN-{{ '%04d'|format(r.id) }}</span>
                       {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
                       {% if r.is_patan == 2 %}<span class="pill neutral" title="Counted in both Main Hub &amp; Patan Section">Shared · Main + Patan</span>{% endif %}
@@ -271,25 +355,25 @@
               </td>
               <td><span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span></td>
               <td>
-                <div class="actions-row">
+                <div class="actions-row" style="gap:6px">
+                  <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image" data-share-text="{{ r.share_text }}">Pass Card</button>
+                  {% if r.payment_status == 'Pending' and upi_vpa %}
+                    <button type="button" class="btn small" data-preview-url="{{ url_for('main.registration_upi_qr', rid=r.id) }}" data-preview-title="{{ r.name }} — UPI Pay QR ({{ r.effective_amount|inr }})" data-preview-kind="image" data-share-text="{{ r.share_text }}">UPI QR</button>
+                  {% endif %}
                   {% if r.payment_file %}
-                    <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay proof</button>
+                    <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay</button>
                   {% elif r.payment_file_url %}
                     <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Drive Pay ↗</a>
                   {% endif %}
                   {% if r.id_file %}
-                    <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.id_file) }}" data-preview-title="{{ r.name }} — ID Proof" data-preview-kind="{{ 'pdf' if r.id_file.endswith('.pdf') else 'image' }}">ID proof</button>
+                    <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.id_file) }}" data-preview-title="{{ r.name }} — ID Proof" data-preview-kind="{{ 'pdf' if r.id_file.endswith('.pdf') else 'image' }}">ID</button>
                   {% elif r.id_file_url %}
                     <a class="btn small" href="{{ r.id_file_url }}" target="_blank" rel="noopener">Drive ID ↗</a>
                   {% endif %}
-                  <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image" data-share-text="{{ r.share_text }}">Pass Card</button>
-                  {% if r.payment_status == 'Pending' and upi_vpa %}
-                    <button type="button" class="btn small" data-preview-url="{{ url_for('main.registration_upi_qr', rid=r.id) }}" data-preview-title="{{ r.name }} — UPI Pay QR ({{ r.effective_amount|inr }})" data-preview-kind="image" data-share-text="{{ r.share_text }}">UPI Pay QR</button>
-                  {% endif %}
                 </div>
               </td>
-              <td>
-                <div class="actions-row">
+              <td class="patan-actions-cell">
+                <div class="actions-row" style="gap:6px">
                   {% if can_money %}
                     {% if r.payment_status != 'Paid' %}
                       <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='approve') }}" data-ajax data-confirm="Approve Patan payment for {{ r.name }} ({{ r.effective_amount|inr }})?">
@@ -304,62 +388,78 @@
                         <button class="btn small">Pending</button>
                       </form>
                     {% endif %}
-                    {% if r.payment_status != 'Rejected' %}
-                      <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='reject') }}" data-ajax data-confirm="Reject Patan payment for {{ r.name }}?">
-                        <input type="hidden" name="_csrf" value="{{ csrf }}">
-                        <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-                        <button class="btn small danger">Reject</button>
-                      </form>
-                    {% endif %}
-                    {% if r.payment_file or r.payment_file_url %}
-                      <form method="post" action="{{ url_for('main.payment_ocr', rid=r.id) }}" data-ajax>
-                        <input type="hidden" name="_csrf" value="{{ csrf }}">
-                        <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-                        <button class="btn small">Run OCR</button>
-                      </form>
-                    {% endif %}
-                    {% if r.payment_status == 'Paid' and r.email and not r.email_sent_at %}
-                      <form method="post" action="{{ url_for('main.resend_confirmation', rid=r.id) }}" data-ajax>
-                        <input type="hidden" name="_csrf" value="{{ csrf }}">
-                        <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-                        <button class="btn small primary">Send Email</button>
-                      </form>
-                    {% endif %}
-                    {% if r.is_unclaimed or (current_role == 'admin' and (r.dup_phone or r.dup_utr)) %}
-                      <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
-                    {% endif %}
                   {% endif %}
                   {% if r.wa_url %}
-                    <a class="btn small" target="_blank" rel="noopener" href="{{ r.wa_url }}">{{ 'WhatsApp Confirmed' if r.payment_status == 'Paid' else ('WhatsApp UPI Pay' if upi_vpa and r.payment_status == 'Pending' else 'WhatsApp') }}</a>
+                    <a class="btn small" target="_blank" rel="noopener" href="{{ r.wa_url }}">{{ 'WA Paid' if r.payment_status == 'Paid' else 'WhatsApp' }}</a>
                   {% endif %}
                   {% if current_role == 'admin' %}
                     <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id, next=url_for('main.patan_section')) }}">Edit</a>
-                    <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Move ' ~ r.name ~ ' out of Patan Section into Main Hub?') }}">
-                      <input type="hidden" name="_csrf" value="{{ csrf }}">
-                      <input type="hidden" name="mode" value="main">
-                      <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-                      <button class="btn small ghost">{{ 'Remove from Patan' if r.is_patan == 2 else 'Move to Main' }}</button>
-                    </form>
-                    <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Permanently delete {{ r.name }} (UDAAN-{{ '%04d'|format(r.id) }})? Google Sync will not re-import it.">
-                      <input type="hidden" name="_csrf" value="{{ csrf }}">
-                      <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-                      <button class="btn small danger">Delete</button>
-                    </form>
+                  {% endif %}
+                  {% if can_money or current_role == 'admin' %}
+                    <details class="patan-action-menu">
+                      <summary class="btn small ghost">More &#9662;</summary>
+                      <div class="patan-action-drawer">
+                        <div class="actions-row" style="gap:6px">
+                          {% if can_money %}
+                            {% if r.payment_status != 'Rejected' %}
+                              <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='reject') }}" data-ajax data-confirm="Reject Patan payment for {{ r.name }}?">
+                                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                                <button class="btn small danger">Reject</button>
+                              </form>
+                            {% endif %}
+                            {% if r.payment_file or r.payment_file_url %}
+                              <form method="post" action="{{ url_for('main.payment_ocr', rid=r.id) }}" data-ajax>
+                                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                                <button class="btn small">Run OCR</button>
+                              </form>
+                            {% endif %}
+                            {% if r.payment_status == 'Paid' and r.email and not r.email_sent_at %}
+                              <form method="post" action="{{ url_for('main.resend_confirmation', rid=r.id) }}" data-ajax>
+                                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                                <button class="btn small primary">Send Email</button>
+                              </form>
+                            {% endif %}
+                            {% if r.is_unclaimed or (current_role == 'admin' and (r.dup_phone or r.dup_utr)) %}
+                              <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
+                            {% endif %}
+                          {% endif %}
+                          {% if current_role == 'admin' %}
+                            <a class="btn small" href="{{ url_for('main.invoices_desk', rid=r.id, status='Paid' if r.payment_status == 'Paid' else 'Pending') }}">Invoice</a>
+                            <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Move ' ~ r.name ~ ' out of Patan Section into Main Hub?') }}">
+                              <input type="hidden" name="_csrf" value="{{ csrf }}">
+                              <input type="hidden" name="mode" value="main">
+                              <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                              <button class="btn small ghost">{{ 'Remove from Patan' if r.is_patan == 2 else 'Move to Main' }}</button>
+                            </form>
+                            <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Permanently delete {{ r.name }} (UDAAN-{{ '%04d'|format(r.id) }})? Google Sync will not re-import it.">
+                              <input type="hidden" name="_csrf" value="{{ csrf }}">
+                              <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                              <button class="btn small danger">Delete</button>
+                            </form>
+                          {% endif %}
+                        </div>
+                        {% if can_money %}
+                          <form method="post" action="{{ url_for('main.payment_money_update', rid=r.id) }}" data-ajax class="patan-money-edit-grid">
+                            <input type="hidden" name="_csrf" value="{{ csrf }}">
+                            <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                            <input class="input" type="number" name="amount" min="0" value="{{ r.amount if r.amount is not none else '' }}" placeholder="Amount INR" aria-label="Amount INR">
+                            <input class="input" name="payment_method" value="{{ r.payment_method or '' }}" placeholder="Mode (UPI)" aria-label="Payment Mode">
+                            <input class="input" name="ocr_reference" value="{{ r.ocr_reference or '' }}" placeholder="UTR Reference" aria-label="UTR Reference">
+                            <select class="input" name="payment_status" aria-label="Payment Status">
+                              <option value="Pending" {% if r.payment_status == 'Pending' %}selected{% endif %}>Pending</option>
+                              <option value="Paid" {% if r.payment_status == 'Paid' %}selected{% endif %}>Paid</option>
+                              <option value="Rejected" {% if r.payment_status == 'Rejected' %}selected{% endif %}>Rejected</option>
+                            </select>
+                            <button class="btn small primary">Save ₹</button>
+                          </form>
+                        {% endif %}
+                      </div>
+                    </details>
                   {% endif %}
                 </div>
-                {% if can_money %}
-                  <details style="margin-top:6px">
-                    <summary class="sub-text" style="cursor:pointer;font-weight:600;margin:0">Edit ₹ / UTR</summary>
-                    <form method="post" action="{{ url_for('main.payment_money_update', rid=r.id) }}" data-ajax style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-                      <input type="hidden" name="_csrf" value="{{ csrf }}">
-                      <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-                      <input class="input" type="number" name="amount" min="0" value="{{ r.amount if r.amount is not none else '' }}" placeholder="INR" style="width:92px;height:30px;font-size:12px">
-                      <input class="input" name="payment_method" value="{{ r.payment_method or '' }}" placeholder="Mode" style="width:82px;height:30px;font-size:12px">
-                      <input class="input" name="ocr_reference" value="{{ r.ocr_reference or '' }}" placeholder="UTR" style="width:120px;height:30px;font-size:12px">
-                      <button class="btn small primary">Save</button>
-                    </form>
-                  </details>
-                {% endif %}
               </td>
             </tr>
           {% else %}
@@ -383,92 +483,116 @@
             <div style="min-width:0">
               <strong style="font-size:15px">{{ r.name }}{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}</strong>
               <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.phone or 'Unclaimed' }}</span>
-              {% if not r.phone or r.dup_phone or r.dup_utr or r.is_patan == 2 or (r.guest_count and r.guest_count > 1) %}
-                <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">
-                  {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
-                  {% if r.is_patan == 2 %}<span class="pill neutral">Shared · Main + Patan</span>{% endif %}
-                  {% if not r.phone %}<span class="pill warning">Unclaimed</span>{% endif %}
-                  {% if r.dup_phone %}<span class="pill danger">Dup Phone</span>{% endif %}
-                  {% if r.dup_utr %}<span class="pill danger">Dup UTR</span>{% endif %}
-                </div>
-              {% endif %}
+              <div class="patan-badges-row" style="margin-top:4px">
+                {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
+                {% if r.is_patan == 2 %}<span class="pill neutral">Shared · Main + Patan</span>{% endif %}
+                {% if not r.phone %}<span class="pill warning">Unclaimed</span>{% endif %}
+                {% if r.dup_phone %}<span class="pill danger">Dup Phone</span>{% endif %}
+                {% if r.dup_utr %}<span class="pill danger">Dup UTR</span>{% endif %}
+              </div>
             </div>
           </div>
           <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
         </div>
+
         <div class="m-card-meta">
-          <div><small>Slab</small><strong>{{ r.slab_name }}</strong></div>
-          <div><small>Amount</small><strong class="tnum">{{ r.amount|inr }}</strong></div>
+          <div><small>Slab · Club</small><strong>{{ r.slab_name }}{% if r.home_club %} · {{ r.home_club }}{% endif %}</strong></div>
+          <div><small>Amount · Mode</small><strong class="tnum">{{ r.amount|inr }} · {{ r.payment_method or '—' }}</strong></div>
           <div><small>Zone</small><strong>{{ r.zone_label }}</strong></div>
           <div><small>Food</small><strong>{{ r.food_label }}{% if r.partner_food %} + {{ r.partner_food }}{% endif %}</strong></div>
         </div>
-        {% if r.ocr_reference or r.payment_method %}
-          <p class="sub-text mono" style="margin:6px 0 8px">{{ r.payment_method or 'Mode TBD' }}{% if r.ocr_reference %} · UTR {{ r.ocr_reference }}{% endif %}</p>
+        {% if r.ocr_reference %}
+          <p class="sub-text mono" style="margin:0 0 8px">UTR: {{ r.ocr_reference }}</p>
         {% endif %}
-        <div class="actions-row">
-          {% if can_money %}
-            {% if r.payment_status != 'Paid' %}
-              <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='approve') }}" data-ajax data-confirm="Approve Patan payment for {{ r.name }} ({{ r.effective_amount|inr }})?">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-                <button class="btn small success">Approve</button>
-              </form>
-            {% else %}
-              <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='pending') }}" data-ajax>
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-                <button class="btn small">Pending</button>
-              </form>
-            {% endif %}
-            {% if r.payment_status != 'Rejected' %}
-              <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='reject') }}" data-ajax data-confirm="Reject Patan payment for {{ r.name }}?">
-                <input type="hidden" name="_csrf" value="{{ csrf }}">
-                <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-                <button class="btn small danger">Reject</button>
-              </form>
-            {% endif %}
-          {% endif %}
+
+        {% if can_money and r.payment_status != 'Paid' %}
+          <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='approve') }}" data-ajax data-confirm="Approve Patan payment for {{ r.name }} ({{ r.effective_amount|inr }})?" style="margin-bottom:8px">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+            <button class="btn small success block">Approve Payment ({{ r.effective_amount|inr }})</button>
+          </form>
+        {% endif %}
+
+        <div class="actions-row" style="gap:6px">
           <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image" data-share-text="{{ r.share_text }}">Pass Card</button>
           {% if r.payment_status == 'Pending' and upi_vpa %}
-            <button type="button" class="btn small" data-preview-url="{{ url_for('main.registration_upi_qr', rid=r.id) }}" data-preview-title="{{ r.name }} — UPI Pay QR ({{ r.effective_amount|inr }})" data-preview-kind="image" data-share-text="{{ r.share_text }}">UPI Pay QR</button>
+            <button type="button" class="btn small" data-preview-url="{{ url_for('main.registration_upi_qr', rid=r.id) }}" data-preview-title="{{ r.name }} — UPI Pay QR ({{ r.effective_amount|inr }})" data-preview-kind="image" data-share-text="{{ r.share_text }}">UPI QR</button>
           {% endif %}
           {% if r.payment_file %}
-            <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay proof</button>
+            <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof" data-preview-kind="{{ 'pdf' if r.payment_file.endswith('.pdf') else 'image' }}">Pay Proof</button>
           {% elif r.payment_file_url %}
             <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Drive Pay ↗</a>
           {% endif %}
           {% if r.wa_url %}
-            <a class="btn small" target="_blank" rel="noopener" href="{{ r.wa_url }}">{{ 'WhatsApp Confirmed' if r.payment_status == 'Paid' else ('WhatsApp UPI Pay' if upi_vpa and r.payment_status == 'Pending' else 'WhatsApp') }}</a>
-          {% endif %}
-          {% if can_money and (r.is_unclaimed or (current_role == 'admin' and (r.dup_phone or r.dup_utr))) %}
-            <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
+            <a class="btn small" target="_blank" rel="noopener" href="{{ r.wa_url }}">{{ 'WA Paid' if r.payment_status == 'Paid' else 'WhatsApp' }}</a>
           {% endif %}
           {% if current_role == 'admin' %}
             <a class="btn small" href="{{ url_for('main.registration_form', rid=r.id, next=url_for('main.patan_section')) }}">Edit</a>
-            <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Move ' ~ r.name ~ ' out of Patan Section into Main Hub?') }}">
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <input type="hidden" name="mode" value="main">
-              <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-              <button class="btn small ghost">{{ 'Remove from Patan' if r.is_patan == 2 else 'Move to Main' }}</button>
-            </form>
-            <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Permanently delete {{ r.name }} (UDAAN-{{ '%04d'|format(r.id) }})?">
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-              <button class="btn small danger">Delete</button>
-            </form>
           {% endif %}
         </div>
-        {% if can_money %}
-          <details style="margin-top:8px">
-            <summary class="sub-text" style="cursor:pointer;font-weight:600;margin:0">Edit Money / UTR</summary>
-            <form method="post" action="{{ url_for('main.payment_money_update', rid=r.id) }}" data-ajax style="margin-top:8px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
-              <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
-              <input class="input" type="number" name="amount" min="0" value="{{ r.amount if r.amount is not none else '' }}" placeholder="Amount INR">
-              <input class="input" name="payment_method" value="{{ r.payment_method or '' }}" placeholder="Mode">
-              <input class="input" name="ocr_reference" value="{{ r.ocr_reference or '' }}" placeholder="UTR Reference">
-              <button class="btn small primary">Save Money</button>
-            </form>
+
+        {% if can_money or current_role == 'admin' %}
+          <details class="patan-action-menu" style="margin-top:8px">
+            <summary class="sub-text" style="cursor:pointer;font-weight:650;margin:0">Manage ₹ / Status / Admin Actions &#9662;</summary>
+            <div class="patan-action-drawer" style="margin-top:8px">
+              <div class="actions-row" style="gap:6px;margin-bottom:8px">
+                {% if can_money %}
+                  {% if r.payment_status == 'Paid' %}
+                    <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='pending') }}" data-ajax>
+                      <input type="hidden" name="_csrf" value="{{ csrf }}">
+                      <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                      <button class="btn small">Mark Pending</button>
+                    </form>
+                  {% endif %}
+                  {% if r.payment_status != 'Rejected' %}
+                    <form method="post" action="{{ url_for('main.payment_action', rid=r.id, action='reject') }}" data-ajax data-confirm="Reject Patan payment for {{ r.name }}?">
+                      <input type="hidden" name="_csrf" value="{{ csrf }}">
+                      <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                      <button class="btn small danger">Reject</button>
+                    </form>
+                  {% endif %}
+                  {% if r.payment_file or r.payment_file_url %}
+                    <form method="post" action="{{ url_for('main.payment_ocr', rid=r.id) }}" data-ajax>
+                      <input type="hidden" name="_csrf" value="{{ csrf }}">
+                      <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                      <button class="btn small">Run OCR</button>
+                    </form>
+                  {% endif %}
+                  {% if r.is_unclaimed or (current_role == 'admin' and (r.dup_phone or r.dup_utr)) %}
+                    <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
+                  {% endif %}
+                {% endif %}
+                {% if current_role == 'admin' %}
+                  <a class="btn small" href="{{ url_for('main.invoices_desk', rid=r.id, status='Paid' if r.payment_status == 'Paid' else 'Pending') }}">Invoice</a>
+                  <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Move ' ~ r.name ~ ' out of Patan Section into Main Hub?') }}">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="mode" value="main">
+                    <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                    <button class="btn small ghost">{{ 'Remove from Patan' if r.is_patan == 2 else 'Move to Main' }}</button>
+                  </form>
+                  <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Permanently delete {{ r.name }} (UDAAN-{{ '%04d'|format(r.id) }})?">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                    <button class="btn small danger">Delete</button>
+                  </form>
+                {% endif %}
+              </div>
+              {% if can_money %}
+                <form method="post" action="{{ url_for('main.payment_money_update', rid=r.id) }}" data-ajax style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                  <input class="input" type="number" name="amount" min="0" value="{{ r.amount if r.amount is not none else '' }}" placeholder="Amount INR">
+                  <input class="input" name="payment_method" value="{{ r.payment_method or '' }}" placeholder="Mode">
+                  <input class="input" name="ocr_reference" value="{{ r.ocr_reference or '' }}" placeholder="UTR Reference">
+                  <select class="input" name="payment_status">
+                    <option value="Pending" {% if r.payment_status == 'Pending' %}selected{% endif %}>Pending</option>
+                    <option value="Paid" {% if r.payment_status == 'Paid' %}selected{% endif %}>Paid</option>
+                    <option value="Rejected" {% if r.payment_status == 'Rejected' %}selected{% endif %}>Rejected</option>
+                  </select>
+                  <button class="btn small primary" style="grid-column:1 / -1">Save ₹ / Status</button>
+                </form>
+              {% endif %}
+            </div>
           </details>
         {% endif %}
       </article>
@@ -487,15 +611,15 @@
             <h3 class="card-title">{{ sec.label }}</h3>
             <p class="card-subtitle">{{ sec.rows|length }} registration{{ '' if sec.rows|length == 1 else 's' }} · {{ sec.paid }} Paid · {{ sec.pending }} Pending</p>
           </div>
-          <a class="btn small" href="{{ url_for('main.export_patan_pdf', q=q, zone=sec.label if group_by == 'zone' else zone_filter, food=sec.label if group_by == 'food' else food_filter) }}" download="UDAAN-Patan-Filtered.pdf">Export {{ sec.label }} PDF</a>
+          <a class="btn small" href="{{ url_for('main.export_patan_pdf', q=q, zone=sec.label if group_by == 'zone' else zone_filter, food=sec.label if group_by == 'food' else food_filter, slab=sec.label if group_by == 'slab' else slab_filter) }}" download="UDAAN-Patan-Filtered.pdf">Export {{ sec.label }} PDF</a>
         </div>
-        {{ render_patan_desktop(sec.rows) }}
+        {{ render_patan_desktop(sec.rows, is_first_group=loop.first) }}
         {{ render_patan_mobile(sec.rows) }}
       </section>
     {% endfor %}
   </div>
 {% else %}
-  {{ render_patan_desktop(rows) }}
+  {{ render_patan_desktop(rows, is_first_group=true) }}
   {{ render_patan_mobile(rows) }}
 {% endif %}
 
