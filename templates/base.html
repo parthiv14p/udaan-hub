@@ -60,9 +60,11 @@
             <button type="button" id="cmdk-open-btn" class="topbar-icon-btn" title="Quick Search & Jump (Ctrl+K)" aria-label="Quick Search and Jump">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             </button>
-            <a class="topbar-icon-btn mobile-hide-xs" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf" title="Export Registrations PDF Report" aria-label="Export Registrations PDF Report">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            </a>
+            {% if current_role != 'visitor' %}
+              <a class="topbar-icon-btn mobile-hide-xs" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf" title="Export Registrations PDF Report" aria-label="Export Registrations PDF Report">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </a>
+            {% endif %}
             {% if current_role == 'admin' %}
               <button type="button" id="admin-notif-btn" class="topbar-icon-btn notif-bell-btn" title="Live Admin Alerts &amp; Notifications" aria-label="Live Admin Alerts &amp; Notifications">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
@@ -152,7 +154,7 @@
             </span>
           </a>
 
-          {% if current_role in ('admin', 'viewer') %}
+          {% if current_role in ('admin', 'viewer', 'visitor') %}
             <a class="sidebar-link {{ 'active' if ep == 'main.hotel_rooms' else '' }}" href="{{ url_for('main.hotel_rooms') }}">
               <span class="sidebar-link-main">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7v11m0-4h18m0 4v-8a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2"/><path d="M7 10V7h4v3"/></svg>
@@ -237,6 +239,8 @@
             <a class="sidebar-promo-btn" href="{{ url_for('main.registration_form') }}">Add Registration +</a>
           {% elif current_role == 'finance' %}
             <a class="sidebar-promo-btn" href="{{ url_for('main.payments') }}">Manage Money &rarr;</a>
+          {% elif current_role == 'visitor' %}
+            <a class="sidebar-promo-btn" href="{{ url_for('main.catering_sheet') }}">Explore Overview &rarr;</a>
           {% else %}
             <a class="sidebar-promo-btn" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">Download PDF &rarr;</a>
           {% endif %}
@@ -333,7 +337,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/></svg>
           Catering Sheet
         </a>
-        {% if current_role in ('admin', 'viewer') %}
+        {% if current_role in ('admin', 'viewer', 'visitor') %}
           <a class="sheet-link" href="{{ url_for('main.hotel_rooms') }}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M3 7v11m0-4h18m0 4v-8a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2"/><path d="M7 10V7h4v3"/></svg>
             Hotel Rooms
@@ -385,14 +389,16 @@
             BoD Access &amp; Backup
           </a>
         {% endif %}
-        <a class="sheet-link" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Registrations PDF
-        </a>
-        <a class="sheet-link" href="{{ url_for('main.export_expenses_pdf') }}" download="UDAAN-Expenses-Report.pdf">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Expenses PDF
-        </a>
+        {% if current_role != 'visitor' %}
+          <a class="sheet-link" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Registrations PDF
+          </a>
+          <a class="sheet-link" href="{{ url_for('main.export_expenses_pdf') }}" download="UDAAN-Expenses-Report.pdf">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Expenses PDF
+          </a>
+        {% endif %}
         <a class="sheet-link" href="{{ url_for('main.logout') }}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
           Sign out
@@ -406,8 +412,10 @@
       <div class="modal-head">
         <h3 id="preview-modal-title" class="card-title">Preview</h3>
         <div class="actions-row">
-          <button type="button" id="preview-modal-share" class="btn small primary" hidden>Share Pass</button>
-          <a id="preview-modal-download" class="btn small" href="#" download>Download</a>
+          {% if current_role != 'visitor' %}
+            <button type="button" id="preview-modal-share" class="btn small primary" hidden>Share Pass</button>
+            <a id="preview-modal-download" class="btn small" href="#" download>Download</a>
+          {% endif %}
           <button type="button" id="preview-modal-close" class="btn small">Close</button>
         </div>
       </div>
@@ -507,7 +515,7 @@
           <a class="cmdk-item" href="{{ url_for('main.expenses') }}"><strong>Expenses</strong><span>Budgets, receipts &amp; category tracking</span></a>
           <a class="cmdk-item" href="{{ url_for('main.sponsorships') }}"><strong>Sponsorships</strong><span>Sponsor deals &amp; collections</span></a>
           <a class="cmdk-item" href="{{ url_for('main.catering_sheet') }}"><strong>Catering Sheet</strong><span>Kitchen plate counts (Zone × Regular/Jain)</span></a>
-          {% if current_role in ('admin', 'viewer') %}
+          {% if current_role in ('admin', 'viewer', 'visitor') %}
             <a class="cmdk-item" href="{{ url_for('main.hotel_rooms') }}"><strong>Hotel Room Allotment</strong><span>Couple &amp; twin rooming at SKK The Fern Jaisal</span></a>
             <a class="cmdk-item" href="{{ url_for('main.travel_manifest') }}"><strong>Travel &amp; Coaches</strong><span>Patan to Jaisalmer coach &amp; boarding roll call</span></a>
           {% endif %}

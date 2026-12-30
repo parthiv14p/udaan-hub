@@ -1215,7 +1215,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(pb_login.status_code, 200)
         self.assertIn("UDAAN : HIGH FIVE Overview", pb_login.get_data(as_text=True))
 
-        # 4. Unlisted user (user10) is blocked and told to contact Parthiv (Creator & Developer of this software)
+        # 4. Unlisted user (user10) logging in with no record is automatically redirected to Create Visitor Account & Password
         outsider = self.app.test_client()
         o_csrf = self._get_csrf(outsider.get("/login").get_data(as_text=True))
         o_res = outsider.post(
@@ -1224,8 +1224,10 @@ class UdaanHubTestCase(unittest.TestCase):
             follow_redirects=True,
         )
         o_html = o_res.get_data(as_text=True)
-        self.assertIn("Access Denied", o_html)
-        self.assertIn("Parthiv (Admin &amp; Creator of this software)", o_html)
+        self.assertEqual(o_res.status_code, 200)
+        self.assertIn("Create Visitor Account", o_html)
+        self.assertIn('value="user10"', o_html)
+        # Still unauthenticated until they finish creating their Visitor account & password
         self.assertEqual(outsider.get("/registrations").status_code, 302)
 
         # 5. Pausing user1 terminates their live session immediately and blocks login
@@ -2014,7 +2016,7 @@ class UdaanHubTestCase(unittest.TestCase):
             # Failed login + registration + Finance money edit
             bad_c = self.app.test_client()
             bad_csrf = self._get_csrf(bad_c.get("/login").get_data(as_text=True))
-            bad_c.post("/login", data={"_csrf": bad_csrf, "username": "unknown_intruder", "password": "wrong"})
+            bad_c.post("/login", data={"_csrf": bad_csrf, "username": "admin", "password": "wrong_password"})
 
             self.client.post(
                 "/registrations/new",
@@ -3899,6 +3901,161 @@ class UdaanHubTestCase(unittest.TestCase):
         with db_mod.db_conn() as con:
             rechecked = con.execute("SELECT slab_id FROM registrations WHERE id = ?", (sid,)).fetchone()
         self.assertEqual(int(rechecked["slab_id"]), slab1_id)
+
+    def test_auto_signup_visitor_explore_and_admin_only_locks(self) -> None:
+        admin_csrf = self._login()
+        # Seed a Paid registration (with proof + email) & a finance BoD user
+        with db_mod.db_conn() as con:
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, payment_file, zone, food, qr_token, created_at)
+                VALUES ('Demo Guest', 'dg@example.com', '9898001122', 2, 6555, 'Paid', 'demo_proof.png', 'Zone 1', 'Regular', 'tok-dg-1', '2026-12-30T10:00:00+05:30')
+                """
+            )
+            dg_id = int(con.execute("SELECT id FROM registrations WHERE phone = '9898001122'").fetchone()["id"])
+        self.client.post(
+            "/account",
+            data={
+                "_csrf": admin_csrf,
+                "form_kind": "team_bulk_create",
+                "roster_text": "fin_mail_chk,FinMail@123,finance",
+            },
+            follow_redirects=True,
+        )
+
+        # 1. Existing username cannot be taken over via /signup
+        guest = self.app.test_client()
+        g_csrf = self._get_csrf(guest.get("/signup").get_data(as_text=True))
+        dup_res = guest.post(
+            "/signup",
+            data={
+                "_csrf": g_csrf,
+                "username": "admin",
+                "password": "Hacked@123",
+                "confirm_password": "Hacked@123",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("already exists", dup_res.get_data(as_text=True))
+        self.assertEqual(guest.get("/").status_code, 302)
+
+        # 2. New visitor typing unknown username into /login is automatically sent to Create Account & Password
+        l_csrf = self._get_csrf(guest.get("/login").get_data(as_text=True))
+        auto_res = guest.post(
+            "/login",
+            data={"_csrf": l_csrf, "username": "newguest99", "password": "TempPass99"},
+            follow_redirects=True,
+        )
+        auto_html = auto_res.get_data(as_text=True)
+        self.assertEqual(auto_res.status_code, 200)
+        self.assertIn("Create Visitor Account", auto_html)
+        self.assertIn('value="newguest99"', auto_html)
+
+        # 3. Complete signup (even forging role='admin') -> strictly assigned 'visitor' role
+        s_csrf = self._get_csrf(auto_html)
+        done_res = guest.post(
+            "/signup",
+            data={
+                "_csrf": s_csrf,
+                "username": "newguest99",
+                "display_name": "New Visitor",
+                "role": "admin",
+                "password": "Visit@1234",
+                "confirm_password": "Visit@1234",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(done_res.status_code, 200)
+        dash_html = done_res.get_data(as_text=True)
+        self.assertIn("Visitor Explore Mode", dash_html)
+        self.assertNotIn("Export Registrations PDF Report", dash_html)
+        self.assertNotIn('href="/account"', dash_html)
+        self.assertNotIn('href="/google-sync"', dash_html)
+        self.assertNotIn('href="/slabs"', dash_html)
+
+        with db_mod.db_conn() as con:
+            u_row = con.execute("SELECT role, display_name FROM users WHERE username = 'newguest99'").fetchone()
+            audit_row = con.execute("SELECT action FROM audit_logs WHERE actor = 'newguest99' ORDER BY id DESC LIMIT 1").fetchone()
+        self.assertEqual(u_row["role"], "visitor")
+        self.assertEqual(u_row["display_name"], "New Visitor")
+        self.assertIn("New Visitor", audit_row["action"])
+
+        # 4. Visitor CAN explore main read views cleanly (without Download PDF / Edit / Admin links)
+        for path in ("/", "/registrations", "/patan", "/payments", "/expenses", "/sponsorships", "/catering-sheet", "/rooms", "/travel", "/clubs", "/profile"):
+            res = guest.get(path)
+            self.assertEqual(res.status_code, 200, f"Expected 200 GET {path} for visitor")
+            html_txt = res.get_data(as_text=True)
+            self.assertNotIn("Download PDF Report", html_txt, f"Unexpected Download PDF on {path}")
+            self.assertNotIn("Download Patan PDF", html_txt, f"Unexpected Patan PDF on {path}")
+            self.assertNotIn("Export Expenses PDF", html_txt, f"Unexpected Expenses PDF on {path}")
+            self.assertNotIn("Export Sponsors PDF", html_txt, f"Unexpected Sponsors PDF on {path}")
+
+        # 5. Visitor gets 403 Forbidden on ALL downloads, proofs, Admin panels & Mail endpoints
+        visitor_blocked_gets = [
+            "/reports.pdf",
+            "/reports.csv",
+            "/patan.pdf",
+            "/patan.csv",
+            "/expenses.pdf",
+            "/expenses.csv",
+            "/sponsorships.pdf",
+            "/sponsorships.csv",
+            "/rooms.pdf",
+            "/rooms.csv",
+            "/travel.pdf",
+            "/financial-report",
+            "/financial-report.pdf",
+            "/invoices",
+            "/invoices/export.pdf",
+            "/invoices/export.csv",
+            "/backup.zip",
+            f"/registrations/{dg_id}/receipt.png",
+            f"/registrations/{dg_id}/upi-qr.png",
+            f"/qr/{dg_id}",
+            "/uploads/demo_proof.png",
+            "/api/registrations",
+            "/account",
+            "/api/pairing-qr",
+            "/google-sync",
+            "/slabs",
+            "/slabs/1/email-preview",
+            "/activity",
+            "/api/admin/notifications",
+            "/registrations/new",
+            "/payments/reconcile",
+            "/desk",
+            "/operations",
+            "/passes",
+            "/announcements",
+        ]
+        for path in visitor_blocked_gets:
+            self.assertEqual(guest.get(path).status_code, 403, f"Expected 403 GET {path} for visitor")
+
+        v_csrf = self._get_csrf(guest.get("/profile").get_data(as_text=True))
+        visitor_blocked_posts = [
+            ("/profile/update", {"_csrf": v_csrf, "display_name": "Tampered"}),
+            ("/payments/send-missing-emails", {"_csrf": v_csrf}),
+            (f"/registrations/{dg_id}/send-confirmation", {"_csrf": v_csrf}),
+            ("/google-sync/run", {"_csrf": v_csrf}),
+            ("/slabs", {"_csrf": v_csrf, "slab_id": "2", "price": "1"}),
+            ("/account", {"_csrf": v_csrf}),
+            ("/registrations/new", {"_csrf": v_csrf, "name": "Bad", "phone": "9000000000", "slab_id": "2"}),
+            ("/payments/unclaimed", {"_csrf": v_csrf, "slab_id": "2", "amount": "500"}),
+            ("/expenses", {"_csrf": v_csrf, "title": "Bad", "amount": "100"}),
+            ("/rooms/assign", {"_csrf": v_csrf, "rid": str(dg_id), "room": "101"}),
+        ]
+        for path, payload in visitor_blocked_posts:
+            self.assertEqual(guest.post(path, data=payload).status_code, 403, f"Expected 403 POST {path} for visitor")
+
+        # 6. Finance is also blocked (403) from Admin-only Mail & Admin panels
+        fin_cli = self.app.test_client()
+        fc = self._get_csrf(fin_cli.get("/login").get_data(as_text=True))
+        fl = fin_cli.post("/login", data={"_csrf": fc, "username": "fin_mail_chk", "password": "FinMail@123"}, follow_redirects=True)
+        fin_csrf = self._get_csrf(fl.get_data(as_text=True))
+        for adm_path in ("/account", "/api/pairing-qr", "/google-sync", "/slabs", "/slabs/1/email-preview", "/invoices", "/activity"):
+            self.assertEqual(fin_cli.get(adm_path).status_code, 403, f"Expected 403 GET {adm_path} for finance")
+        self.assertEqual(fin_cli.post("/payments/send-missing-emails", data={"_csrf": fin_csrf}).status_code, 403)
+        self.assertEqual(fin_cli.post(f"/registrations/{dg_id}/send-confirmation", data={"_csrf": fin_csrf}).status_code, 403)
 
 
 if __name__ == "__main__":

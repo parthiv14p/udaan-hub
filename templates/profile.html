@@ -5,10 +5,12 @@
 {% block header_actions %}
   <div class="actions-row">
     {% if is_own %}
-      <button type="button" class="hero-cta-white" data-profile-edit-open>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-        Edit Profile
-      </button>
+      {% if current_role != 'visitor' %}
+        <button type="button" class="hero-cta-white" data-profile-edit-open>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          Edit Profile
+        </button>
+      {% endif %}
       {% if current_role == 'admin' %}
         <a class="hero-cta-ghost" href="{{ url_for('main.account') }}">BoD Access &amp; Backup</a>
       {% endif %}
@@ -34,7 +36,7 @@
             <span class="ig-avatar-initials">{{ profile.initials }}</span>
           {% endif %}
         </div>
-        {% if is_own %}
+        {% if is_own and current_role != 'visitor' %}
           <button type="button" class="ig-avatar-cam" data-profile-edit-open title="Change Profile Photo" aria-label="Change Profile Photo">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
           </button>
@@ -56,7 +58,9 @@
 
         <div class="ig-action-btns">
           {% if is_own %}
-            <button type="button" class="btn small primary" data-profile-edit-open>Edit Profile</button>
+            {% if current_role != 'visitor' %}
+              <button type="button" class="btn small primary" data-profile-edit-open>Edit Profile</button>
+            {% endif %}
             <button type="button" class="btn small" data-profile-tab-jump="security">Password &amp; Logins</button>
           {% else %}
             {% if profile.wa_phone %}
@@ -103,6 +107,8 @@
         <div class="ig-designation">{{ profile.designation }}</div>
         {% if profile.bio %}
           <p class="ig-bio-text">{{ profile.bio }}</p>
+        {% elif is_own and current_role == 'visitor' %}
+          <p class="ig-bio-text muted">Visitor Explore Mode — You have read-only access to explore UDAAN HUB. Contact <strong>Parthiv (Admin)</strong> for BoD or download access.</p>
         {% elif is_own %}
           <p class="ig-bio-text muted">No bio yet — click <strong>Edit Profile</strong> to add your BoD role, WhatsApp number, and Instagram handle.</p>
         {% endif %}
@@ -297,7 +303,8 @@
     </div>
   </section>
 
-  <!-- Edit Profile Modal (Instagram-style) -->
+<!-- Edit Profile Modal (Instagram-style; BoD/Admin/Finance/Viewer) -->
+{% if is_own and current_role != 'visitor' %}
   <div id="profile-edit-modal" class="modal-backdrop" hidden>
     <div class="modal-panel" style="width:min(540px,100%)" role="dialog" aria-modal="true" aria-labelledby="profile-edit-title">
       <div class="modal-head">
@@ -358,5 +365,6 @@
       </form>
     </div>
   </div>
+{% endif %}
 {% endif %}
 {% endblock %}

@@ -21,7 +21,11 @@ def format_admin_alert(entry: dict[str, Any]) -> dict[str, Any]:
     url = "/activity"
     title = f"Admin Alert · {action}"
 
-    if "signed in" in al:
+    if "new visitor" in al:
+        category = "Team"
+        title = f"New Visitor Joined: @{actor}"
+        url = "/account"
+    elif "signed in" in al:
         category = "Team"
         title = f"BoD Sign-In: @{actor}"
         url = "/activity"

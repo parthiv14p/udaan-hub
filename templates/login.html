@@ -21,14 +21,18 @@
       </div>
     </div>
 
-    <!-- Right Side: BoD Sign-In System -->
+    <!-- Right Side: Sign-In & Auto Visitor Account Creation -->
     <div class="login-form-pane">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
-        <h1 class="page-title" style="font-size:23px;margin:0">UDAAN HUB Sign In</h1>
-        <span class="pill neutral" style="font-size:11px">BoD Only</span>
+        <h1 class="page-title" style="font-size:23px;margin:0">{{ 'Create Visitor Account' if signup_mode else 'UDAAN HUB Sign In' }}</h1>
+        <span class="pill {{ 'paid' if signup_mode else 'neutral' }}" style="font-size:11px">{{ 'Visitor · Explore Only' if signup_mode else 'BoD & Visitor Entry' }}</span>
       </div>
       <p class="card-subtitle" style="margin-bottom:18px">
-        Authorized BoD Members Only · Built &amp; Managed by <strong>Parthiv (Admin)</strong>
+        {% if signup_mode %}
+          New to UDAAN HUB? Create your own username &amp; password for <strong>Visitor Explore Access</strong> (read-only · no edits or PDF downloads).
+        {% else %}
+          Sign in with your account · New visitors are automatically guided to create a password. Built &amp; Managed by <strong>Parthiv (Admin)</strong>.
+        {% endif %}
       </p>
 
       {% with messages = get_flashed_messages(with_categories=true) %}
@@ -37,21 +41,55 @@
         {% endfor %}
       {% endwith %}
 
-      <form method="post" style="display:grid;gap:14px">
-        <input type="hidden" name="_csrf" value="{{ csrf }}">
-        <div class="field">
-          <label for="login-username">Username</label>
-          <input id="login-username" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus placeholder="Enter your BoD username">
-        </div>
-        <div class="field">
-          <label for="login-password">Password</label>
-          <input id="login-password" type="password" name="password" autocomplete="current-password" required placeholder="Enter your password">
-        </div>
-        <button class="btn primary block" style="margin-top:4px;min-height:42px;font-size:14px">Sign in</button>
-      </form>
+      {% if signup_mode %}
+        <form method="post" action="{{ url_for('main.signup') }}" style="display:grid;gap:12px">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <input type="hidden" name="form_mode" value="signup">
+          <input type="hidden" name="next" value="{{ next_url or '' }}">
+          <div class="field">
+            <label for="signup-username">Choose Username *</label>
+            <input id="signup-username" name="username" value="{{ prefill_username or '' }}" autocomplete="username" autocapitalize="none" autocorrect="off" pattern="[a-z0-9_.-]{2,32}" required placeholder="e.g. rahul.patel (letters, numbers, _, ., -)">
+          </div>
+          <div class="field">
+            <label for="signup-display-name">Full Name (Optional)</label>
+            <input id="signup-display-name" name="display_name" value="{{ prefill_display_name or '' }}" maxlength="60" placeholder="Your name for Visitor view">
+          </div>
+          <div class="field">
+            <label for="signup-password">Create Password (min 6 characters) *</label>
+            <input id="signup-password" type="password" name="password" autocomplete="new-password" minlength="6" required {{ 'autofocus' if prefill_username else '' }} placeholder="Enter a new password">
+          </div>
+          <div class="field">
+            <label for="signup-confirm">Confirm Password *</label>
+            <input id="signup-confirm" type="password" name="confirm_password" autocomplete="new-password" minlength="6" required placeholder="Re-enter your password">
+          </div>
+          <button class="btn primary block" style="margin-top:4px;min-height:42px;font-size:14px">Create Visitor Account &amp; Explore</button>
+        </form>
+        <p class="sub-text" style="margin-top:14px;text-align:center;font-size:12.5px">
+          Already have a BoD or Visitor account?
+          <a href="{{ url_for('main.login', next=next_url) if next_url else url_for('main.login') }}" style="font-weight:700;color:var(--blue)">Back to Sign In &rarr;</a>
+        </p>
+      {% else %}
+        <form method="post" action="{{ url_for('main.login', next=next_url) if next_url else url_for('main.login') }}" style="display:grid;gap:14px">
+          <input type="hidden" name="_csrf" value="{{ csrf }}">
+          <input type="hidden" name="next" value="{{ next_url or '' }}">
+          <div class="field">
+            <label for="login-username">Username</label>
+            <input id="login-username" name="username" value="{{ prefill_username or '' }}" autocomplete="username" autocapitalize="none" autocorrect="off" required autofocus placeholder="Enter username (new users auto-create)">
+          </div>
+          <div class="field">
+            <label for="login-password">Password</label>
+            <input id="login-password" type="password" name="password" autocomplete="current-password" required placeholder="Enter password (or set new next)">
+          </div>
+          <button class="btn primary block" style="margin-top:4px;min-height:42px;font-size:14px">Sign in</button>
+        </form>
+        <p class="sub-text" style="margin-top:14px;text-align:center;font-size:12.5px">
+          New visitor to UDAAN HUB?
+          <a href="{{ url_for('main.signup', next=next_url) if next_url else url_for('main.signup') }}" style="font-weight:700;color:var(--blue)">Create New Visitor Account &rarr;</a>
+        </p>
+      {% endif %}
 
-      <p class="sub-text" style="margin-top:18px;text-align:center;font-size:12px">
-        Private Event Software · Need access or password reset? Contact <strong>Parthiv (Admin)</strong>.
+      <p class="sub-text" style="margin-top:12px;text-align:center;font-size:12px">
+        New accounts open with <strong>Visitor (Explore Only)</strong> access · BoD / Admin access? Contact <strong>Parthiv (Admin &amp; Creator of this software)</strong>.
       </p>
       <div class="kaviq-watermark-pill" style="margin-top:10px">
         <span>Parthiv Patel</span> | AI &amp; Software Developer | Founder : <span>@KAVIQ</span>

@@ -19,6 +19,8 @@
     {% elif current_role == 'finance' %}
       <a class="hero-cta-ghost" href="{{ url_for('main.reconcile_payments') }}">Bank CSV Match</a>
       <a class="hero-cta-white" href="{{ url_for('main.payments') }}">Manage Money</a>
+    {% elif current_role == 'visitor' %}
+      <span class="hero-cta-ghost" style="cursor:default">Visitor Mode · Explore Only</span>
     {% else %}
       <a class="hero-cta-ghost" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">Download PDF Report</a>
     {% endif %}
@@ -29,6 +31,14 @@
 {% set safe_total = total if total else 1 %}
 {% set paid_pct = ((paid / safe_total) * 100)|round(1) if total else 0 %}
 {% set due_amt = (expected_revenue - revenue) if expected_revenue > revenue else 0 %}
+
+{% if current_role == 'visitor' %}
+  <div class="notice-banner" style="margin-bottom:14px">
+    <div>
+      <strong>Visitor Explore Mode (@{{ current_user }}):</strong> You can browse live event analytics, schedules, zones, and directories in read-only mode. Editing, PDF/CSV downloads, Mail, Google Sync, Slabs, and Admin BoD panels are restricted to Admin/BoD.
+    </div>
+  </div>
+{% endif %}
 
 {% if current_role == 'admin' and pending_invoices_count %}
   <div class="budget-alert-item" style="margin-bottom:14px;border-color:rgba(79,70,229,.28);background:var(--blue-soft)">
@@ -172,7 +182,9 @@
         <p class="card-subtitle">Divided across Zone 1 / 2 / 3 &amp; Plate Preferences</p>
       </div>
       <div class="actions-row">
-        <button type="button" class="btn small ghost" data-copy-text="{{ catering_copy_text }}" data-copy-toast="Copied WhatsApp catering count report!">Copy Report</button>
+        {% if current_role != 'visitor' %}
+          <button type="button" class="btn small ghost" data-copy-text="{{ catering_copy_text }}" data-copy-toast="Copied WhatsApp catering count report!">Copy Report</button>
+        {% endif %}
         <a class="btn small" href="{{ url_for('main.catering_sheet') }}">View All</a>
       </div>
     </div>

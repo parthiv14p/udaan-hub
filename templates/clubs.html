@@ -5,7 +5,9 @@
 {% block header_actions %}
   <div class="actions-row">
     <a class="hero-cta-ghost" href="{{ url_for('main.registrations') }}">All Registrations</a>
-    <a class="hero-cta-white" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">Download PDF Report</a>
+    {% if current_role != 'visitor' %}
+      <a class="hero-cta-white" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">Download PDF Report</a>
+    {% endif %}
   </div>
 {% endblock %}
 {% block content %}
@@ -74,7 +76,7 @@
             <td>
               <div class="actions-row">
                 <a class="btn small" href="{{ url_for('main.registrations', q='' if c.club == 'Independent / Club TBD' else c.club) }}">View Members</a>
-                {% if c.wa_dues_url %}
+                {% if c.wa_dues_url and current_role != 'visitor' %}
                   <a class="btn small primary" target="_blank" rel="noopener" href="{{ c.wa_dues_url }}">WhatsApp Dues</a>
                   <button type="button" class="btn small ghost" data-copy-text="{{ c.copy_dues_text }}" data-copy-toast="Copied club dues list!">Copy</button>
                 {% endif %}
@@ -105,7 +107,7 @@
       </div>
       <div class="actions-row">
         <a class="btn small" href="{{ url_for('main.registrations', q='' if c.club == 'Independent / Club TBD' else c.club) }}">Members</a>
-        {% if c.wa_dues_url %}
+        {% if c.wa_dues_url and current_role != 'visitor' %}
           <a class="btn small primary" target="_blank" rel="noopener" href="{{ c.wa_dues_url }}">WhatsApp Dues</a>
         {% endif %}
       </div>

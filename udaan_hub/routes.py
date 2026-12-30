@@ -127,7 +127,8 @@ SPONSOR_TIERS = (
 ROLE_LABELS = {
     "admin": "Admin (Full Access)",
     "finance": "Financer (Add / Update Money Only)",
-    "viewer": "Viewer (Read-Only · Cannot Edit)",
+    "viewer": "Viewer (BoD Read-Only)",
+    "visitor": "Visitor (Explore Only · No Edits or Downloads)",
 }
 
 
@@ -868,11 +869,100 @@ def webmanifest():
     return response
 
 
+def _safe_login_next(raw_next: str | None) -> str:
+    nxt = (raw_next or "").strip()
+    if nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt:
+        return nxt
+    return ""
+
+
+def _handle_visitor_signup():
+    if session.get("user_id"):
+        return redirect(url_for("main.dashboard"))
+
+    raw_uname = request.form.get("username", "").strip().lower()
+    username = re.sub(r"\s+", "_", raw_uname)
+    display_name = request.form.get("display_name", "").strip()[:60]
+    password = request.form.get("password", "")
+    confirm_password = request.form.get("confirm_password", "")
+    safe_next = _safe_login_next(request.form.get("next") or request.args.get("next"))
+    ip = _client_ip()
+    ua_label = _device_label_from_ua(request.headers.get("User-Agent", ""))
+
+    if _is_login_rate_limited(ip, username or "signup"):
+        record_audit(username or "unknown", "Rate-limited visitor signup", ip, ua_label)
+        flash("Too many attempts. Please wait 15 minutes or contact Parthiv (Admin).", "error")
+        return render_template("login.html", signup_mode=True, prefill_username=username, prefill_display_name=display_name, next_url=safe_next), 429
+
+    if not username or not re.fullmatch(r"[a-z0-9_.-]{2,32}", username):
+        flash("Choose a username with 2–32 characters (letters, numbers, _, ., -).", "error")
+        return render_template("login.html", signup_mode=True, prefill_username=username, prefill_display_name=display_name, next_url=safe_next), 400
+
+    with db_conn() as con:
+        existing = con.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)).fetchone()
+        if existing:
+            flash(f"Account '@{username}' already exists. Please sign in with your password or contact Parthiv (Admin).", "error")
+            return render_template("login.html", signup_mode=False, prefill_username=username, next_url=safe_next)
+
+    if len(password) < 6:
+        flash("Password must be at least 6 characters.", "error")
+        return render_template("login.html", signup_mode=True, prefill_username=username, prefill_display_name=display_name, next_url=safe_next), 400
+
+    if password != confirm_password:
+        flash("Password and Confirm Password do not match.", "error")
+        return render_template("login.html", signup_mode=True, prefill_username=username, prefill_display_name=display_name, next_url=safe_next), 400
+
+    with db_conn() as con:
+        existing = con.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)).fetchone()
+        if existing:
+            flash(f"Account '@{username}' already exists. Sign in with your password.", "error")
+            return render_template("login.html", signup_mode=False, prefill_username=username, next_url=safe_next)
+        con.execute(
+            """
+            INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version, display_name)
+            VALUES(?, ?, 'visitor', 1, 0, 1, ?)
+            """,
+            (username, generate_password_hash(password), display_name or None),
+        )
+        created = con.execute("SELECT * FROM users WHERE LOWER(username) = LOWER(?)", (username,)).fetchone()
+
+    _clear_login_failures(ip, username)
+    session.clear()
+    session.permanent = True
+    session["user_id"] = created["id"]
+    session["username"] = created["username"]
+    session["role"] = "visitor"
+    session["sv"] = int(created["session_version"] or 1)
+    session["csrf"] = secrets.token_urlsafe(24)
+    record_audit(created["username"], "New Visitor signed up & signed in", ua_label, f"Role: visitor · IP: {ip}")
+    flash(f"Welcome @{created['username']}! Your Visitor account is active (Explore Only · Editing & Downloads disabled).", "success")
+    return redirect(safe_next or url_for("main.dashboard"))
+
+
+@bp.route("/signup", methods=["GET", "POST"])
+def signup():
+    if session.get("user_id"):
+        return redirect(url_for("main.dashboard"))
+    if request.method == "POST":
+        return _handle_visitor_signup()
+    return render_template(
+        "login.html",
+        signup_mode=True,
+        prefill_username=request.args.get("username", "").strip().lower(),
+        auto_signup=request.args.get("auto") == "1",
+        next_url=_safe_login_next(request.args.get("next")),
+    )
+
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if session.get("user_id") and request.method == "GET":
         return redirect(url_for("main.dashboard"))
+    safe_next = _safe_login_next(request.form.get("next") if request.method == "POST" else request.args.get("next"))
     if request.method == "POST":
+        if request.form.get("form_mode", "").strip().lower() == "signup":
+            return _handle_visitor_signup()
+
         username = request.form.get("username", "").strip().lower()
         password = request.form.get("password", "")
         ip = _client_ip()
@@ -881,7 +971,7 @@ def login():
         if _is_login_rate_limited(ip, username):
             record_audit(username or "unknown", "Rate-limited login", ip, ua_label)
             flash("Too many failed attempts. Please wait 15 minutes or contact Parthiv (Admin & Creator of this software).", "error")
-            return render_template("login.html"), 429
+            return render_template("login.html", prefill_username=username, next_url=safe_next), 429
 
         with db_conn() as con:
             user = con.execute(
@@ -890,19 +980,23 @@ def login():
             ).fetchone()
 
         if not user:
-            _record_login_failure(ip, username)
-            record_audit(username or "unknown", "Unauthorized user denied", ip, ua_label)
+            clean_uname = re.sub(r"\s+", "_", username)
+            if not clean_uname or not re.fullmatch(r"[a-z0-9_.-]{2,32}", clean_uname):
+                flash(
+                    "No account found for that username. Enter 2–32 letters/numbers (_, ., -) to create a Visitor account.",
+                    "error",
+                )
+                return redirect(url_for("main.login", mode="signup", next=safe_next))
             flash(
-                f"Access Denied: '{username or 'this username'}' is not on the authorized BoD list. "
-                "Please contact Parthiv (Admin & Creator of this software) for access.",
-                "error",
+                f"No account found for '@{clean_uname}'. Set a password below to create your new Visitor account and explore UDAAN HUB.",
+                "success",
             )
-            return render_template("login.html")
+            return redirect(url_for("main.login", mode="signup", username=clean_uname, auto="1", next=safe_next))
 
         if not int(user["is_active"] if "is_active" in user.keys() and user["is_active"] is not None else 1):
             record_audit(user["username"], "Disabled BoD account blocked", ip, ua_label)
             flash("Access paused for this account. Contact Parthiv (Admin & Creator of this software) for access.", "error")
-            return render_template("login.html")
+            return render_template("login.html", prefill_username=username, next_url=safe_next)
 
         if not check_password_hash(user["password_hash"], password):
             _record_login_failure(ip, username)
@@ -911,7 +1005,7 @@ def login():
                 "Incorrect password. Double-check your password or contact Parthiv (Admin & Creator of this software) to reset it.",
                 "error",
             )
-            return render_template("login.html")
+            return render_template("login.html", prefill_username=username, next_url=safe_next)
 
         _clear_login_failures(ip, username)
         session.clear()
@@ -922,10 +1016,14 @@ def login():
         session["sv"] = int(user["session_version"] if "session_version" in user.keys() and user["session_version"] else 1)
         session["csrf"] = secrets.token_urlsafe(24)
         record_audit(user["username"], "Signed in", ua_label, f"Role: {session['role']} · IP: {ip}")
-        nxt = request.args.get("next", "")
-        safe = nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt
-        return redirect(nxt if safe else url_for("main.dashboard"))
-    return render_template("login.html")
+        return redirect(safe_next or url_for("main.dashboard"))
+    return render_template(
+        "login.html",
+        signup_mode=request.args.get("mode") == "signup",
+        prefill_username=request.args.get("username", "").strip().lower(),
+        auto_signup=request.args.get("auto") == "1",
+        next_url=safe_next,
+    )
 
 
 @bp.get("/logout")
@@ -1748,6 +1846,7 @@ def registration_form(rid: int | None = None):
 
 @bp.get("/registrations/<int:rid>/receipt.png")
 @login_required
+@role_required("admin", "finance", "viewer")
 def registration_receipt_png(rid: int):
     with db_conn() as con:
         row = con.execute(
@@ -1770,6 +1869,7 @@ def registration_receipt_png(rid: int):
 
 @bp.get("/registrations/<int:rid>/upi-qr.png")
 @login_required
+@role_required("admin", "finance", "viewer")
 def registration_upi_qr(rid: int):
     upi = _get_upi_settings()
     if not upi["upi_vpa"]:
@@ -2353,7 +2453,7 @@ def batch_payment_ocr():
 
 @bp.post("/payments/send-missing-emails")
 @login_required
-@role_required("admin", "finance")
+@role_required("admin")
 def send_missing_emails():
     patan_scope = request.form.get("patan") == "1" or "/patan" in (request.referrer or "")
     cond = _PATAN_REG_COND if patan_scope else _MAIN_REG_COND
@@ -2686,6 +2786,7 @@ def delete_expense(eid: int):
 
 @bp.get("/expenses.csv")
 @login_required
+@role_required("admin", "finance", "viewer")
 def expenses_csv():
     with db_conn() as con:
         rows = con.execute("SELECT * FROM expenses ORDER BY expense_date DESC, id DESC").fetchall()
@@ -2892,6 +2993,7 @@ def delete_sponsorship(sid: int):
 
 @bp.get("/sponsorships.csv")
 @login_required
+@role_required("admin", "finance", "viewer")
 def sponsorships_csv():
     with db_conn() as con:
         rows = con.execute("SELECT * FROM sponsorships ORDER BY received_date DESC, id DESC").fetchall()
@@ -3042,7 +3144,7 @@ def payment_action(rid: int, action: str):
 
 @bp.post("/registrations/<int:rid>/send-confirmation")
 @login_required
-@role_required("admin", "finance")
+@role_required("admin")
 def resend_confirmation(rid: int):
     try:
         send_payment_confirmation(rid)
@@ -3062,6 +3164,7 @@ def resend_confirmation(rid: int):
 
 @bp.get("/uploads/<path:filename>")
 @login_required
+@role_required("admin", "finance", "viewer")
 def uploaded_file(filename: str):
     safe_name = secure_filename(filename)
     if not safe_name:
@@ -3314,6 +3417,7 @@ def _make_qr_png(url: str) -> io.BytesIO:
 
 @bp.get("/qr/<int:rid>")
 @login_required
+@role_required("admin", "finance", "viewer")
 def qr_code(rid: int):
     with db_conn() as con:
         row = con.execute("SELECT qr_token, name FROM registrations WHERE id = ?", (rid,)).fetchone()
@@ -3765,6 +3869,7 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
 
 @bp.get("/reports.csv")
 @login_required
+@role_required("admin", "finance", "viewer")
 def reports_csv():
     section = request.args.get("section", "main").strip().lower()
     if section == "patan":
@@ -3774,6 +3879,7 @@ def reports_csv():
 
 @bp.get("/reports.pdf")
 @login_required
+@role_required("admin", "finance", "viewer")
 def export_registrations_pdf():
     section = request.args.get("section", "main").strip().lower()
     if section == "patan":
@@ -3790,12 +3896,14 @@ def export_registrations_pdf():
 
 @bp.get("/patan.csv")
 @login_required
+@role_required("admin", "finance", "viewer")
 def export_patan_csv():
     return _export_registrations_csv_response("patan", "udaan-patan-report.csv", "udaan-patan-filtered.csv")
 
 
 @bp.get("/patan.pdf")
 @login_required
+@role_required("admin", "finance", "viewer")
 def export_patan_pdf():
     return _export_registrations_pdf_response(
         "patan",
@@ -4159,7 +4267,7 @@ def _render_profile_page(target_username: str | None = None):
                     """
                     SELECT target, details, created_at
                     FROM audit_logs
-                    WHERE LOWER(actor) = LOWER(?) AND action = 'Signed in'
+                    WHERE LOWER(actor) = LOWER(?) AND (action = 'Signed in' OR action LIKE 'New Visitor%')
                     ORDER BY id DESC
                     LIMIT 12
                     """,
@@ -4201,6 +4309,7 @@ def member_profile(username: str):
 
 @bp.post("/profile/update")
 @login_required
+@role_required("admin", "finance", "viewer")
 def update_own_profile():
     uid = int(session["user_id"])
     display_name = request.form.get("display_name", "").strip()[:60]
@@ -4438,6 +4547,7 @@ def api_state():
 
 @bp.get("/api/registrations")
 @login_required
+@role_required("admin", "finance", "viewer")
 def api_registrations():
     q = request.args.get("q", "").strip()
     section = request.args.get("section", "main").strip().lower()
@@ -5301,9 +5411,8 @@ def auto_assign_couple_rooms():
 
 @bp.get("/rooms.csv")
 @login_required
+@role_required("admin", "viewer")
 def export_rooms_csv():
-    if str(session.get("role") or "viewer") == "finance":
-        abort(403)
     with db_conn() as con:
         rows = con.execute(
             """
@@ -5467,6 +5576,7 @@ def api_admin_notification_test():
 
 @bp.get("/expenses.pdf")
 @login_required
+@role_required("admin", "finance", "viewer")
 def export_expenses_pdf():
     with db_conn() as con:
         rows = con.execute("SELECT * FROM expenses ORDER BY expense_date DESC, id DESC").fetchall()
@@ -5507,6 +5617,7 @@ def export_expenses_pdf():
 
 @bp.get("/sponsorships.pdf")
 @login_required
+@role_required("admin", "finance", "viewer")
 def export_sponsorships_pdf():
     with db_conn() as con:
         rows = con.execute("SELECT * FROM sponsorships ORDER BY received_date DESC, id DESC").fetchall()
@@ -5591,9 +5702,8 @@ def export_invoices_pdf():
 
 @bp.get("/rooms.pdf")
 @login_required
+@role_required("admin", "viewer")
 def export_rooms_pdf():
-    if str(session.get("role") or "viewer") == "finance":
-        abort(403)
     with db_conn() as con:
         rows = con.execute(
             """
@@ -5901,9 +6011,8 @@ def toggle_boarded():
 
 @bp.get("/travel.pdf")
 @login_required
+@role_required("admin", "viewer")
 def export_travel_pdf():
-    if str(session.get("role") or "viewer") == "finance":
-        abort(403)
     with db_conn() as con:
         rows = con.execute(
             """

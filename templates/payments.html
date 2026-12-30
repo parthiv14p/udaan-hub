@@ -25,7 +25,7 @@
   {% if can_money %}
     <div><strong>Verify funds in your bank/UPI app before approving.</strong> Screenshots and OCR readings are advisory only and never auto-approve payments.</div>
     <div class="actions-row">
-      {% if missing_emails_count > 0 %}
+      {% if current_role == 'admin' and missing_emails_count > 0 %}
         <form method="post" action="{{ url_for('main.send_missing_emails') }}" data-ajax data-confirm="Send confirmation emails to {{ missing_emails_count }} Paid participant(s) who have not received theirs yet?">
           <input type="hidden" name="_csrf" value="{{ csrf }}">
           <button class="btn small primary" style="white-space:nowrap">Send {{ missing_emails_count }} Missing Email{{ '' if missing_emails_count == 1 else 's' }}</button>
@@ -33,7 +33,7 @@
       {% endif %}
     </div>
   {% else %}
-    <div><strong>Read-Only View ({{ current_role|title }}):</strong> You can inspect payment statuses, proofs, and pass cards, but cannot add, approve, or modify money.</div>
+    <div><strong>Read-Only View ({{ current_role|title }}):</strong> {{ 'You can inspect payment statuses and review details in Explore Only mode (downloads & edits disabled).' if current_role == 'visitor' else 'You can inspect payment statuses, proofs, and pass cards, but cannot add, approve, or modify money.' }}</div>
   {% endif %}
 </div>
 
@@ -213,64 +213,65 @@
           </p>
         {% endif %}
 
-        {% if r.payment_file %}
-          <div class="proof-preview-wrap">
-            <div>
-              <strong>Payment Proof</strong>
-              <span class="sub-text">Click thumbnail to inspect full-size proof before approving.</span>
-            </div>
-            {% if r.payment_file.endswith('.pdf') %}
-              <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof PDF" data-preview-kind="pdf">Inspect PDF proof</button>
-            {% else %}
-              <img class="proof-thumb" src="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" alt="Payment proof" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof">
-            {% endif %}
-          </div>
-        {% elif r.payment_file_url %}
-          <div class="proof-preview-wrap">
-            <div style="flex:1;min-width:0">
-              <strong>Google Drive Payment Screenshot</strong>
-              <span class="sub-text">{{ 'Click Run OCR to auto-fetch from Drive, or upload a screenshot copy directly.' if can_money else 'Linked via Google Drive.' }}</span>
-              {% if can_money %}
-                <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
-                  <input type="hidden" name="_csrf" value="{{ csrf }}">
-                  <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:100%">
-                  <button class="btn small">Upload &amp; Run OCR</button>
-                </form>
+        {% if current_role != 'visitor' %}
+          {% if r.payment_file %}
+            <div class="proof-preview-wrap">
+              <div>
+                <strong>Payment Proof</strong>
+                <span class="sub-text">Click thumbnail to inspect full-size proof before approving.</span>
+              </div>
+              {% if r.payment_file.endswith('.pdf') %}
+                <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof PDF" data-preview-kind="pdf">Inspect PDF proof</button>
+              {% else %}
+                <img class="proof-thumb" src="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" alt="Payment proof" data-preview-url="{{ url_for('main.uploaded_file', filename=r.payment_file) }}" data-preview-title="{{ r.name }} — Payment Proof">
               {% endif %}
             </div>
-            <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Open Drive proof ↗</a>
-          </div>
-        {% else %}
-          <div class="proof-preview-wrap">
-            <div style="flex:1;min-width:0">
-              <span class="card-subtitle">No payment screenshot attached yet.</span>
-              {% if can_money %}
-                <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
-                  <input type="hidden" name="_csrf" value="{{ csrf }}">
-                  <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:100%">
-                  <button class="btn small">Upload &amp; Run OCR</button>
-                </form>
-              {% endif %}
+          {% elif r.payment_file_url %}
+            <div class="proof-preview-wrap">
+              <div style="flex:1;min-width:0">
+                <strong>Google Drive Payment Screenshot</strong>
+                <span class="sub-text">{{ 'Click Run OCR to auto-fetch from Drive, or upload a screenshot copy directly.' if can_money else 'Linked via Google Drive.' }}</span>
+                {% if can_money %}
+                  <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:100%">
+                    <button class="btn small">Upload &amp; Run OCR</button>
+                  </form>
+                {% endif %}
+              </div>
+              <a class="btn small" href="{{ r.payment_file_url }}" target="_blank" rel="noopener">Open Drive proof ↗</a>
             </div>
-          </div>
-        {% endif %}
+          {% else %}
+            <div class="proof-preview-wrap">
+              <div style="flex:1;min-width:0">
+                <span class="card-subtitle">No payment screenshot attached yet.</span>
+                {% if can_money %}
+                  <form method="post" action="{{ url_for('main.payment_upload_proof', rid=r.id) }}" enctype="multipart/form-data" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+                    <input type="hidden" name="_csrf" value="{{ csrf }}">
+                    <input type="file" name="payment_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required style="font-size:12px;max-width:100%">
+                    <button class="btn small">Upload &amp; Run OCR</button>
+                  </form>
+                {% endif %}
+              </div>
+            </div>
+          {% endif %}
 
-        <div class="actions-row" style="margin-top:14px">
-          <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image" data-share-text="{{ r.share_text }}">Pass Card</button>
-          {% if r.payment_status == 'Pending' and upi_vpa %}
-            <button type="button" class="btn small" data-preview-url="{{ url_for('main.registration_upi_qr', rid=r.id) }}" data-preview-title="{{ r.name }} — UPI Pay QR ({{ r.effective_amount|inr }})" data-preview-kind="image" data-share-text="{{ r.share_text }}">UPI Pay QR</button>
-          {% endif %}
-          {% if r.wa_url %}
-            <a class="btn small" target="_blank" rel="noopener" href="{{ r.wa_url }}">{{ 'WhatsApp Confirmed' if r.payment_status == 'Paid' else ('WhatsApp UPI Pay' if upi_vpa and r.payment_status == 'Pending' else 'WhatsApp') }}</a>
-          {% endif %}
-          {% if can_money and (r.is_unclaimed or current_role == 'admin') %}
-            <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else ('danger' if r.dup_phone or r.dup_utr else 'ghost') }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else ('Merge Dup' if r.dup_phone or r.dup_utr else 'Merge') }}</button>
-          {% endif %}
-          {% if r.id_file %}
-            <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.id_file) }}" data-preview-title="{{ r.name }} — ID Proof" data-preview-kind="{{ 'pdf' if r.id_file.endswith('.pdf') else 'image' }}">View ID proof</button>
-          {% elif r.id_file_url %}
-            <a class="btn small" href="{{ r.id_file_url }}" target="_blank" rel="noopener">Drive ID proof ↗</a>
-          {% endif %}
+          <div class="actions-row" style="margin-top:14px">
+            <button type="button" class="btn small ghost" data-preview-url="{{ url_for('main.registration_receipt_png', rid=r.id) }}" data-preview-title="{{ r.name }} — Official Pass Card" data-preview-kind="image" data-share-text="{{ r.share_text }}">Pass Card</button>
+            {% if r.payment_status == 'Pending' and upi_vpa %}
+              <button type="button" class="btn small" data-preview-url="{{ url_for('main.registration_upi_qr', rid=r.id) }}" data-preview-title="{{ r.name }} — UPI Pay QR ({{ r.effective_amount|inr }})" data-preview-kind="image" data-share-text="{{ r.share_text }}">UPI Pay QR</button>
+            {% endif %}
+            {% if r.wa_url %}
+              <a class="btn small" target="_blank" rel="noopener" href="{{ r.wa_url }}">{{ 'WhatsApp Confirmed' if r.payment_status == 'Paid' else ('WhatsApp UPI Pay' if upi_vpa and r.payment_status == 'Pending' else 'WhatsApp') }}</a>
+            {% endif %}
+            {% if can_money and (r.is_unclaimed or current_role == 'admin') %}
+              <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else ('danger' if r.dup_phone or r.dup_utr else 'ghost') }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else ('Merge Dup' if r.dup_phone or r.dup_utr else 'Merge') }}</button>
+            {% endif %}
+            {% if r.id_file %}
+              <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=r.id_file) }}" data-preview-title="{{ r.name }} — ID Proof" data-preview-kind="{{ 'pdf' if r.id_file.endswith('.pdf') else 'image' }}">View ID proof</button>
+            {% elif r.id_file_url %}
+              <a class="btn small" href="{{ r.id_file_url }}" target="_blank" rel="noopener">Drive ID proof ↗</a>
+            {% endif %}
           {% if can_money %}
             {% if r.payment_file or r.payment_file_url %}
               <form method="post" action="{{ url_for('main.payment_ocr', rid=r.id) }}" data-ajax data-ocr-url="{{ url_for('main.payment_ocr', rid=r.id) }}">
@@ -302,7 +303,7 @@
                 <button class="btn small">Reset to Pending</button>
               </form>
             {% endif %}
-            {% if r.payment_status == 'Paid' and not r.email_sent_at %}
+            {% if current_role == 'admin' and r.payment_status == 'Paid' and not r.email_sent_at %}
               <form method="post" action="{{ url_for('main.resend_confirmation', rid=r.id) }}" data-ajax>
                 <input type="hidden" name="_csrf" value="{{ csrf }}">
                 <button class="btn small primary">Send confirmation email</button>
@@ -322,7 +323,10 @@
               <button class="btn small danger">Delete entry</button>
             </form>
           {% endif %}
-        </div>
+          </div>
+        {% else %}
+          <p class="sub-text" style="margin-top:10px">Explore Only mode — proof downloads, Pass Card exports, WhatsApp reminders &amp; edits are disabled.</p>
+        {% endif %}
 
         {% if can_money %}
           <form method="post" action="{{ url_for('main.payment_money_update', rid=r.id) }}" class="money-update-grid">

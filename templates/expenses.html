@@ -10,10 +10,12 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
       Sponsorships
     </a>
-    <a class="hero-cta-white" href="{{ url_for('main.export_expenses_pdf') }}" download="UDAAN-Expenses-Report.pdf">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      Export Expenses PDF
-    </a>
+    {% if current_role != 'visitor' %}
+      <a class="hero-cta-white" href="{{ url_for('main.export_expenses_pdf') }}" download="UDAAN-Expenses-Report.pdf">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Export Expenses PDF
+      </a>
+    {% endif %}
   </div>
 {% endblock %}
 
@@ -260,13 +262,13 @@
                 </td>
                 <td>
                   <div class="actions-row">
-                    {% if e.receipt_file %}
+                    {% if e.receipt_file and current_role != 'visitor' %}
                       <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=e.receipt_file) }}" data-preview-title="{{ e.title }} — Receipt" data-preview-kind="{{ 'pdf' if e.receipt_file.endswith('.pdf') else 'image' }}">Receipt</button>
                     {% endif %}
                     {% if can_money %}
                       <a class="btn small" href="{{ url_for('main.expenses', edit=e.id) }}">Edit</a>
-                    {% elif not e.receipt_file %}
-                      <span class="sub-text">Read-only</span>
+                    {% elif current_role == 'visitor' or not e.receipt_file %}
+                      <span class="sub-text">{{ 'Explore only' if current_role == 'visitor' else 'Read-only' }}</span>
                     {% endif %}
                     {% if current_role == 'admin' %}
                       <form method="post" action="{{ url_for('main.delete_expense', eid=e.id) }}" data-ajax data-confirm="Delete expense '{{ e.title }}'?">
@@ -297,7 +299,7 @@
             <div style="display:flex;align-items:center;justify-content:space-between">
               <strong class="tnum" style="font-size:16px">₹{{ "{:,}".format(e.amount) }}</strong>
               <div class="actions-row">
-                {% if e.receipt_file %}
+                {% if e.receipt_file and current_role != 'visitor' %}
                   <button type="button" class="btn small" data-preview-url="{{ url_for('main.uploaded_file', filename=e.receipt_file) }}" data-preview-title="{{ e.title }} — Receipt" data-preview-kind="{{ 'pdf' if e.receipt_file.endswith('.pdf') else 'image' }}">Receipt</button>
                 {% endif %}
                 {% if can_money %}
