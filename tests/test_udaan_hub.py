@@ -3608,21 +3608,24 @@ class UdaanHubTestCase(unittest.TestCase):
             self.assertEqual(sync_res.status_code, 200)
             self.assertIn("2 new imported", sync_res.get_data(as_text=True))
 
-        # Manual + Add Patan Entry (/registrations/new?patan=1)
+        # Manual + Add Patan Entry (/registrations/new?patan=1) defaults to dual (Main + Patan)
         new_get = self.client.get("/registrations/new?patan=1")
         self.assertEqual(new_get.status_code, 200)
         new_html = new_get.get_data(as_text=True)
         self.assertIn('id="f-is-patan"', new_html)
+        self.assertIn('id="f-is-patan-dual"', new_html)
         self.assertIn("checked", new_html)
         with db_mod.db_conn() as con:
             patan_slab = con.execute("SELECT id FROM slabs WHERE name = 'Patan'").fetchone()
             self.assertIsNotNone(patan_slab)
-        add_res = self.client.post(
+        # Entry with Patan + Also keep counted in Main Hub -> counts in BOTH Main & Patan
+        add_dual_res = self.client.post(
             "/registrations/new",
             data={
                 "_csrf": csrf,
                 "is_patan": "on",
-                "name": "Direct Patan Guest",
+                "is_patan_dual": "on",
+                "name": "Direct Patan Dual Guest",
                 "phone": "9898333333",
                 "email": "direct.patan@example.com",
                 "slab_id": str(patan_slab["id"]),
@@ -3634,48 +3637,71 @@ class UdaanHubTestCase(unittest.TestCase):
             },
             follow_redirects=False,
         )
-        self.assertEqual(add_res.status_code, 302)
-        self.assertIn("/patan", add_res.headers.get("Location", ""))
+        self.assertEqual(add_dual_res.status_code, 302)
 
-        # Main Dashboard & live state keep Main totals strictly separated from Patan
+        # Entry explicitly Patan-only (unchecking dual) stays excluded from Main Hub totals
+        add_sep_res = self.client.post(
+            "/registrations/new",
+            data={
+                "_csrf": csrf,
+                "is_patan": "on",
+                "name": "Direct Patan Only Guest",
+                "phone": "9898444444",
+                "email": "only.patan@example.com",
+                "slab_id": str(patan_slab["id"]),
+                "amount": "4000",
+                "payment_status": "Paid",
+                "zone": "Zone 3",
+                "food": "Jain",
+                "guest_count": "1",
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(add_sep_res.status_code, 302)
+        self.assertIn("/patan", add_sep_res.headers.get("Location", ""))
+
+        # Google Sync Patan rows + Dual Guest count in BOTH Main Hub and Patan; Patan-Only stays separate
         state = self.client.get("/api/state").get_json()
-        self.assertEqual(state["total"], 1)
-        self.assertEqual(state["paid"], 1)
-        self.assertEqual(state["revenue"], 6555)
-        self.assertEqual(state["patan_summary"]["total"], 3)
-        self.assertEqual(state["patan_summary"]["headcount"], 4)  # 1 + 2 (Couple) + 1
-        self.assertEqual(state["patan_summary"]["paid_amount"], 6000)
+        self.assertEqual(state["total"], 4)  # 1 Slab1 Main + 2 Patan Google Form + 1 Patan Dual
+        self.assertEqual(state["paid"], 2)   # 6555 + 6000 = 12555
+        self.assertEqual(state["revenue"], 12555)
+        self.assertEqual(state["patan_summary"]["total"], 4)  # 2 Patan Google + 1 Dual + 1 Patan-Only
+        self.assertEqual(state["patan_summary"]["headcount"], 5)  # 1 + 2 (Couple) + 1 + 1
+        self.assertEqual(state["patan_summary"]["paid_amount"], 10000)  # 6000 + 4000
         self.assertEqual(state["patan_summary"]["pending_amount"], 16555)
-        self.assertEqual(state["patan_summary"]["separate_count"], 3)
-        self.assertEqual(state["patan_summary"]["shared_count"], 0)
+        self.assertEqual(state["patan_summary"]["separate_count"], 1)
+        self.assertEqual(state["patan_summary"]["shared_count"], 3)
 
         dash_html = self.client.get("/").get_data(as_text=True)
         self.assertIn("PATAN SEPARATE", dash_html)
         reg_html = self.client.get("/registrations").get_data(as_text=True)
         self.assertIn("Main Hub Patan Club Guest", reg_html)
-        self.assertNotIn("Rajesh Patel", reg_html)
-        self.assertNotIn("Direct Patan Guest", reg_html)
+        self.assertIn("Rajesh Patel", reg_html)
+        self.assertIn("Kiran Desai", reg_html)
+        self.assertIn("Direct Patan Dual Guest", reg_html)
+        self.assertNotIn("Direct Patan Only Guest", reg_html)
 
         pay_html = self.client.get("/payments").get_data(as_text=True)
-        self.assertNotIn("Rajesh Patel", pay_html)
+        self.assertIn("Rajesh Patel", pay_html)
+        self.assertNotIn("Direct Patan Only Guest", pay_html)
         self.assertIn("Review Patan Money", pay_html)
 
-        clubs_html = self.client.get("/clubs").get_data(as_text=True)
-        self.assertNotIn("Rajesh Patel", clubs_html)
         pnl_html = self.client.get("/financial-report").get_data(as_text=True)
         self.assertIn("Patan Separate Ledger Excluded", pnl_html)
-        self.assertIn("₹6,555", pnl_html)
+        self.assertIn("₹12,555", pnl_html)
 
         main_csv = self.client.get("/reports.csv").get_data(as_text=True)
         self.assertIn("Main Hub Patan Club Guest", main_csv)
-        self.assertNotIn("Rajesh Patel", main_csv)
+        self.assertIn("Rajesh Patel", main_csv)
+        self.assertNotIn("Direct Patan Only Guest", main_csv)
 
-        # Patan Section & its exports show Patan entries & separate money
+        # Patan Section & its exports show ONLY Patan entries
         patan_html = self.client.get("/patan").get_data(as_text=True)
         self.assertIn("Rajesh Patel", patan_html)
         self.assertIn("Kiran Desai", patan_html)
         self.assertIn("Meera Desai", patan_html)
-        self.assertIn("Direct Patan Guest", patan_html)
+        self.assertIn("Direct Patan Dual Guest", patan_html)
+        self.assertIn("Direct Patan Only Guest", patan_html)
         self.assertIn("Patan Collection &amp; Slab Mix", patan_html)
         self.assertIn("Patan Plates by Zone &amp; Food", patan_html)
         self.assertIn("patan-progress-fill", patan_html)
@@ -3691,9 +3717,9 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn("Kiran Desai", p_csv)
         self.assertNotIn("Main Hub Patan Club Guest", p_csv)
 
-        # Logistics (Catering, Rooms, Travel, Desk) and Member Bridge include Patan seamlessly
+        # Logistics (Catering, Rooms, Travel, Desk) and Member Bridge include every guest ONCE
         catering_html = self.client.get("/catering-sheet").get_data(as_text=True)
-        self.assertIn("Includes 4 Patan guest", catering_html)
+        self.assertIn("Includes 5 Patan guest", catering_html)
         self.assertIn("Kiran Desai", catering_html)
         rooms_html = self.client.get("/rooms").get_data(as_text=True)
         self.assertIn("Rajesh Patel", rooms_html)
@@ -3713,7 +3739,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(bridge_json["member"]["name"], "Kiran Desai")
         self.assertEqual(bridge_json["member"]["guest_count"], 2)
 
-        # Test Toggle Patan <-> Main and roundtrip backup
+        # Test Toggle Patan <-> Main and dual toggle on existing Main entry
         with db_mod.db_conn() as con:
             rajesh = con.execute("SELECT id FROM registrations WHERE name = 'Rajesh Patel'").fetchone()
             self.assertIsNotNone(rajesh)
@@ -3722,12 +3748,11 @@ class UdaanHubTestCase(unittest.TestCase):
         tog = self.client.post(f"/registrations/{rajesh_id}/toggle-patan", data={"_csrf": csrf}, headers={"Accept": "application/json"})
         self.assertEqual(tog.status_code, 200)
         self.assertEqual(tog.get_json()["is_patan"], 0)
-        self.assertIn("Rajesh Patel", self.client.get("/registrations").get_data(as_text=True))
-        tog_back = self.client.post(f"/registrations/{rajesh_id}/toggle-patan", data={"_csrf": csrf}, headers={"Accept": "application/json"})
+        tog_back = self.client.post(f"/registrations/{rajesh_id}/toggle-patan", data={"_csrf": csrf, "mode": "dual"}, headers={"Accept": "application/json"})
         self.assertEqual(tog_back.status_code, 200)
-        self.assertEqual(tog_back.get_json()["is_patan"], 1)
+        self.assertEqual(tog_back.get_json()["is_patan"], 2)
 
-        # Verify dual mode (is_patan=2): existing Main entry counts in BOTH Main & Patan without double-counting Catering
+        # Verify adding Main Hub entry to Patan via dual mode
         with db_mod.db_conn() as con:
             main_row = con.execute("SELECT id FROM registrations WHERE name = 'Main Hub Patan Club Guest'").fetchone()
             main_id = int(main_row["id"])
@@ -3739,14 +3764,13 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(dual_res.status_code, 200)
         self.assertEqual(dual_res.get_json()["is_patan"], 2)
         state_dual = self.client.get("/api/state").get_json()
-        self.assertEqual(state_dual["total"], 1)  # Still in Main
-        self.assertEqual(state_dual["revenue"], 6555)
-        self.assertEqual(state_dual["patan_summary"]["total"], 4)  # Also counted in Patan (3 + 1)
-        self.assertEqual(state_dual["patan_summary"]["paid_amount"], 12555)  # 6000 + 6555
-        self.assertEqual(state_dual["headcount"], 1)
+        self.assertEqual(state_dual["total"], 4)  # Still in Main
+        self.assertEqual(state_dual["revenue"], 12555)
+        self.assertEqual(state_dual["patan_summary"]["total"], 5)  # Also counted in Patan (4 + 1)
+        self.assertEqual(state_dual["patan_summary"]["paid_amount"], 16555)  # 10000 + 6555
         catering_dual = self.client.get("/catering-sheet").get_data(as_text=True)
-        self.assertIn("Includes 5 Patan guest", catering_dual)
-        # Switch back so role tests below stay unchanged
+        self.assertIn("Includes 6 Patan guest", catering_dual)
+        # Switch back so role tests below stay clean
         self.client.post(f"/registrations/{main_id}/toggle-patan", data={"_csrf": csrf, "mode": "main"}, headers={"Accept": "application/json"})
 
         # Role checks: finance can manage Patan money; viewer is read-only

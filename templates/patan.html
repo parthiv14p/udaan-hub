@@ -31,7 +31,7 @@
 <div class="notice-banner patan-banner">
   <div class="patan-banner-copy">
     <strong>Patan Section Counting:</strong>
-    Patan-only entries (<strong>{{ summary.separate_count }}</strong>) stay excluded from Main Hub money totals; Shared entries (<strong>{{ summary.shared_count }}</strong>) count in both Main &amp; Patan. Meals, Hotel Rooms, Coaches, and Gate Check-In always count each guest once.
+    Dedicated view for all <strong>Patan</strong> delegates &amp; ₹ collections ({{ summary.shared_count }} counted in both Main Hub &amp; Patan{% if summary.separate_count %}, {{ summary.separate_count }} Patan-only{% endif %}). Catering, Hotel Rooms, Coaches, and Gate Check-In always count each guest once.
   </div>
   <div class="actions-row patan-banner-actions">
     <span class="pill {{ 'paid' if patan_sync_connected else 'warning' }}">
@@ -202,7 +202,7 @@
     </summary>
     <form method="post" action="{{ url_for('main.create_unclaimed_payment') }}" style="margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;align-items:end">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <input type="hidden" name="is_patan" value="1">
+      <input type="hidden" name="is_patan" value="2">
       <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
       <div class="field">
         <label for="p-unc-slab">Slab</label>
@@ -428,6 +428,14 @@
                           {% endif %}
                           {% if current_role == 'admin' %}
                             <a class="btn small" href="{{ url_for('main.invoices_desk', rid=r.id, status='Paid' if r.payment_status == 'Paid' else 'Pending') }}">Invoice</a>
+                            {% if r.is_patan == 1 %}
+                              <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="Also count {{ r.name }} in Main Hub totals while keeping it in Patan Section?">
+                                <input type="hidden" name="_csrf" value="{{ csrf }}">
+                                <input type="hidden" name="mode" value="dual">
+                                <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                                <button class="btn small primary">Count in Main Too</button>
+                              </form>
+                            {% endif %}
                             <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Move ' ~ r.name ~ ' out of Patan Section into Main Hub?') }}">
                               <input type="hidden" name="_csrf" value="{{ csrf }}">
                               <input type="hidden" name="mode" value="main">
@@ -564,6 +572,14 @@
                 {% endif %}
                 {% if current_role == 'admin' %}
                   <a class="btn small" href="{{ url_for('main.invoices_desk', rid=r.id, status='Paid' if r.payment_status == 'Paid' else 'Pending') }}">Invoice</a>
+                  {% if r.is_patan == 1 %}
+                    <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="Also count {{ r.name }} in Main Hub totals while keeping it in Patan Section?">
+                      <input type="hidden" name="_csrf" value="{{ csrf }}">
+                      <input type="hidden" name="mode" value="dual">
+                      <input type="hidden" name="next" value="{{ url_for('main.patan_section') }}">
+                      <button class="btn small primary">Count in Main Too</button>
+                    </form>
+                  {% endif %}
                   <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Move ' ~ r.name ~ ' out of Patan Section into Main Hub?') }}">
                     <input type="hidden" name="_csrf" value="{{ csrf }}">
                     <input type="hidden" name="mode" value="main">

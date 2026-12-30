@@ -610,7 +610,7 @@ def sync_one_google_sheet(
                 deleted_skipped += 1
                 continue
 
-            is_patan_flag = 1 if (source_key == "patan" or "patan" in str(slab["name"] or "").lower()) else 0
+            is_patan_flag = 2 if (source_key == "patan" or "patan" in str(slab["name"] or "").lower()) else 0
             con.execute(
                 """
                 INSERT INTO registrations (
@@ -2571,7 +2571,7 @@ def import_registrations_csv(
             partner_name = pick_cell(headers, values, "partner name", "companion name", "guest 2")
             partner_food = pick_cell(headers, values, "partner food", "guest 2 food", "second food")
             guest_count = 2 if "couple" in str(chosen_slab["name"]).lower() else 1
-            is_patan_flag = 1 if "patan" in str(chosen_slab["name"]).lower() else 0
+            is_patan_flag = 2 if "patan" in str(chosen_slab["name"]).lower() else 0
             created_at = pick_cell(headers, values, "timestamp", "created at", "date") or now_ist_iso()
 
             con.execute(

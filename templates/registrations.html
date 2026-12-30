@@ -195,11 +195,11 @@
                     <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
                   {% endif %}
                   {% if current_role == 'admin' %}
-                    <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Move ' ~ r.name ~ ' to the dedicated Patan Section (separate from Main)?') }}">
+                    <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Also count ' ~ r.name ~ ' in Patan Section (keeps it in Main Hub)?') }}">
                       <input type="hidden" name="_csrf" value="{{ csrf }}">
-                      <input type="hidden" name="mode" value="{{ 'main' if r.is_patan == 2 else 'patan' }}">
+                      <input type="hidden" name="mode" value="{{ 'main' if r.is_patan == 2 else 'dual' }}">
                       <input type="hidden" name="next" value="{{ url_for('main.registrations') }}">
-                      <button class="btn small ghost">{{ 'Unlink Patan' if r.is_patan == 2 else 'Move to Patan' }}</button>
+                      <button class="btn small ghost">{{ 'Unlink Patan' if r.is_patan == 2 else '+ Patan' }}</button>
                     </form>
                     <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Delete {{ r.name }}'s registration?">
                       <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -272,11 +272,11 @@
             <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
           {% endif %}
           {% if current_role == 'admin' %}
-            <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Move ' ~ r.name ~ ' to the dedicated Patan Section (separate from Main)?') }}">
+            <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Also count ' ~ r.name ~ ' in Patan Section (keeps it in Main Hub)?') }}">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <input type="hidden" name="mode" value="{{ 'main' if r.is_patan == 2 else 'patan' }}">
+              <input type="hidden" name="mode" value="{{ 'main' if r.is_patan == 2 else 'dual' }}">
               <input type="hidden" name="next" value="{{ url_for('main.registrations') }}">
-              <button class="btn small ghost">{{ 'Unlink Patan' if r.is_patan == 2 else 'Move to Patan' }}</button>
+              <button class="btn small ghost">{{ 'Unlink Patan' if r.is_patan == 2 else '+ Patan' }}</button>
             </form>
             <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Permanently delete {{ r.name }} (UDAAN-{{ '%04d'|format(r.id) }})?">
               <input type="hidden" name="_csrf" value="{{ csrf }}">

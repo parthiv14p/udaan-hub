@@ -158,6 +158,10 @@ def _actor_name() -> str:
 
 _MAIN_REG_COND = "COALESCE(r.is_patan, 0) IN (0, 2)"
 _PATAN_REG_COND = "COALESCE(r.is_patan, 0) IN (1, 2)"
+_MAIN_VISIBLE_SLABS_COND = (
+    "(LOWER(s.name) != 'patan' OR EXISTS ("
+    "SELECT 1 FROM registrations r2 WHERE r2.slab_id = s.id AND COALESCE(r2.is_patan, 0) IN (0, 2)))"
+)
 
 
 def _after_reg_redirect(fallback: str) -> str:
@@ -960,7 +964,7 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
             """
         ).fetchall()
         slabs = con.execute(
-            """
+            f"""
             SELECT
                 s.*,
                 COUNT(r.id) AS count,
@@ -972,7 +976,7 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
                 COALESCE(SUM(CASE WHEN r.payment_status != 'Rejected' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS expected_revenue
             FROM slabs s
             LEFT JOIN registrations r ON r.slab_id = s.id AND COALESCE(r.is_patan, 0) IN (0, 2)
-            WHERE LOWER(s.name) != 'patan'
+            WHERE {_MAIN_VISIBLE_SLABS_COND}
             GROUP BY s.id, s.name, s.price, s.is_open, s.email_badge, s.email_subject, s.email_body
             ORDER BY s.id
             """
@@ -1187,7 +1191,7 @@ def _build_registrations_listing(
     if is_patan:
         slab_rows = con.execute("SELECT * FROM slabs ORDER BY id").fetchall()
     else:
-        slab_rows = con.execute("SELECT * FROM slabs WHERE LOWER(name) != 'patan' ORDER BY id").fetchall()
+        slab_rows = con.execute(f"SELECT * FROM slabs s WHERE {_MAIN_VISIBLE_SLABS_COND} ORDER BY s.id").fetchall()
 
     upi = _get_upi_settings()
     normalized: list[dict[str, Any]] = []
@@ -1555,8 +1559,10 @@ def registration_form(rid: int | None = None):
             abort(400)
         if is_patan_checked and is_patan_dual:
             is_patan_flag = 2
-        elif is_patan_checked or (not row and "patan" in str(slab["name"] or "").lower()):
+        elif is_patan_checked:
             is_patan_flag = 1
+        elif not row and "patan" in str(slab["name"] or "").lower():
+            is_patan_flag = 2
         else:
             is_patan_flag = 0
         if not row and not slab["is_open"] and not allow_closed:
@@ -1718,10 +1724,10 @@ def registration_form(rid: int | None = None):
             "ocr_reference": request.args.get("utr", ""),
             "notes": request.args.get("notes", "Received without participant name yet — update when claimed." if prefill_unclaimed else ""),
             "guest_count": 2 if (req_slab_id and any(int(s["id"]) == req_slab_id and "couple" in str(s["name"]).lower() for s in slabs)) else 1,
-            "is_patan": 1 if prefill_patan else 0,
+            "is_patan": 2 if prefill_patan else 0,
         }
 
-    raw_patan_val = int(row["is_patan"] or 0) if row else (1 if prefill_patan else 0)
+    raw_patan_val = int(row["is_patan"] or 0) if row else (2 if prefill_patan else 0)
     is_patan_state = raw_patan_val in (1, 2)
     is_patan_dual_state = raw_patan_val == 2
     return render_template(
@@ -2166,10 +2172,13 @@ def create_unclaimed_payment():
         slab = con.execute("SELECT * FROM slabs WHERE id = ?", (slab_id,)).fetchone() if slab_id else con.execute("SELECT * FROM slabs ORDER BY id LIMIT 1").fetchone()
     if not slab:
         abort(400)
-    is_patan_flag = 1 if (
-        request.form.get("is_patan") in ("1", "on", "true")
-        or "patan" in str(slab["name"] or "").lower()
-    ) else 0
+    raw_is_patan = request.form.get("is_patan", "").strip().lower()
+    if raw_is_patan == "2" or (not raw_is_patan and "patan" in str(slab["name"] or "").lower()):
+        is_patan_flag = 2
+    elif raw_is_patan in ("1", "on", "true"):
+        is_patan_flag = 1
+    else:
+        is_patan_flag = 0
     resolved_amount = amount if (amount is not None and amount >= 0) else slab["price"]
     if resolved_amount is None:
         msg = "Enter a valid INR amount for this payment."
@@ -2291,7 +2300,7 @@ def payments():
             ORDER BY CASE r.payment_status WHEN 'Pending' THEN 0 WHEN 'Rejected' THEN 1 ELSE 2 END, r.id DESC
             """
         ).fetchall()
-        slabs = con.execute("SELECT id, name, price, is_open FROM slabs WHERE LOWER(name) != 'patan' ORDER BY id").fetchall()
+        slabs = con.execute(f"SELECT s.id, s.name, s.price, s.is_open FROM slabs s WHERE {_MAIN_VISIBLE_SLABS_COND} ORDER BY s.id").fetchall()
         counts = {
             row["payment_status"]: row["n"]
             for row in con.execute(
@@ -5648,7 +5657,7 @@ def _fetch_financial_pnl() -> dict[str, Any]:
             """
         ).fetchone()
         slab_rows = con.execute(
-            """
+            f"""
             SELECT s.name, s.price,
                    COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN 1 ELSE 0 END), 0) AS paid_cnt,
                    COALESCE(SUM(CASE WHEN r.payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pend_cnt,
@@ -5656,7 +5665,7 @@ def _fetch_financial_pnl() -> dict[str, Any]:
                    COALESCE(SUM(CASE WHEN r.payment_status = 'Pending' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS pend_amt
             FROM slabs s
             LEFT JOIN registrations r ON r.slab_id = s.id AND r.payment_status != 'Rejected' AND COALESCE(r.is_patan, 0) IN (0, 2)
-            WHERE LOWER(s.name) != 'patan'
+            WHERE {_MAIN_VISIBLE_SLABS_COND}
             GROUP BY s.id, s.name, s.price
             ORDER BY s.id
             """

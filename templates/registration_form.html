@@ -164,7 +164,10 @@
       slabEl.addEventListener("change", function () {
         const opt = slabEl.options[slabEl.selectedIndex];
         const sName = String(opt?.dataset?.name || opt?.textContent || "").toLowerCase();
-        if (sName.includes("patan")) patanCb.checked = true;
+        if (sName.includes("patan")) {
+          patanCb.checked = true;
+          if (patanDualCb) patanDualCb.checked = true;
+        }
         syncSlabAmountHint();
       });
     }
