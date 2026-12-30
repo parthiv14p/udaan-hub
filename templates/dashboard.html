@@ -155,7 +155,9 @@
 
     <div class="dist-legend-grid">
       {% for s in slabs %}
-        <a class="dist-pill tnum" href="{{ url_for('main.registrations', slab=s.name) }}">
+        {% set is_santa = 'santa' in s.name|lower %}
+        <a class="dist-pill tnum" href="{{ url_for('main.registrations', slab=s.name) }}" style="{{ 'border-color:#fecdd3;background:linear-gradient(135deg,rgba(255,241,242,.75),rgba(254,243,199,.65));' if is_santa else '' }}">
+          {% if is_santa %}<span class="swatch" style="background:#e11d48"></span>{% endif %}
           {{ s.name }}: <strong>{{ s['count'] }}</strong> · ₹{{ "{:,}".format(s.paid_revenue) }}
         </a>
       {% endfor %}

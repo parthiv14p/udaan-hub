@@ -332,6 +332,7 @@
                     <strong>{{ r.name or 'Participant' }}</strong>{% if r.partner_name %} <span style="color:var(--muted)">&amp;</span> <strong>{{ r.partner_name }}</strong>{% endif %}
                     <div class="patan-badges-row">
                       <span class="sub-text mono" style="margin:0">UDAAN-{{ '%04d'|format(r.id) }}</span>
+                      {% if 'santa' in (r.slab_name or '')|lower %}<span class="pill santa" title="Registered during Santa's Special launch slab">{{ r.slab_name }}</span>{% endif %}
                       {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
                       {% if r.is_patan == 2 %}<span class="pill neutral" title="Counted in both Main Hub &amp; Patan Section">Shared · Main + Patan</span>{% endif %}
                       {% if not r.phone %}<span class="pill warning">Unclaimed</span>{% endif %}
@@ -492,6 +493,7 @@
               <strong style="font-size:15px">{{ r.name }}{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}</strong>
               <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.phone or 'Unclaimed' }}</span>
               <div class="patan-badges-row" style="margin-top:4px">
+                {% if 'santa' in (r.slab_name or '')|lower %}<span class="pill santa">{{ r.slab_name }}</span>{% endif %}
                 {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
                 {% if r.is_patan == 2 %}<span class="pill neutral">Shared · Main + Patan</span>{% endif %}
                 {% if not r.phone %}<span class="pill warning">Unclaimed</span>{% endif %}

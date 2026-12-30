@@ -1186,6 +1186,26 @@ button, input, select, textarea {
   color: var(--ink-secondary);
 }
 
+.pill.santa {
+  background: linear-gradient(135deg, #fff1f2 0%, #fef3c7 100%);
+  border: 1px solid #fecdd3;
+  color: #9f1239;
+}
+
+.pill.santa::before {
+  background: #e11d48;
+}
+
+[data-theme="dark"] .pill.santa {
+  background: linear-gradient(135deg, rgba(159, 18, 57, 0.34) 0%, rgba(180, 83, 9, 0.28) 100%);
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fde68a;
+}
+
+[data-theme="dark"] .pill.santa::before {
+  background: #fb7185;
+}
+
 /* ---------- Forms & Inputs ---------- */
 .toolbar {
   display: flex;

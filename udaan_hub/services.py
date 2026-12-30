@@ -1937,11 +1937,14 @@ def render_pass_receipt_png(row: dict[str, Any], pass_url: str = "") -> io.Bytes
     f_amt = _pick_ttf_font(34 * s, bold=True)
     f_foot = _pick_ttf_font(16 * s, bold=False)
 
-    # Gold Pill Badge (auto-sized width)
+    # Gold Pill Badge (auto-sized width; festive crimson-gold for Santa's Special)
     slab_name = str(row.get("slab_name") or "UDAAN PASS")
+    is_santa_slab = "santa" in slab_name.lower()
     badge_txt = f"{slab_name.upper()} · OFFICIAL PASS"
     badge_w = int(draw.textlength(badge_txt, font=f_badge)) + 36 * s
-    draw.rounded_rectangle([(44 * s, 26 * s), (max(240 * s, 44 * s + badge_w), 62 * s)], radius=18 * s, fill="#1d4ed8", outline="#93c5fd", width=1 * s)
+    badge_fill = "#9f1239" if is_santa_slab else "#1d4ed8"
+    badge_outline = "#fda4af" if is_santa_slab else "#93c5fd"
+    draw.rounded_rectangle([(44 * s, 26 * s), (max(240 * s, 44 * s + badge_w), 62 * s)], radius=18 * s, fill=badge_fill, outline=badge_outline, width=1 * s)
     draw.text((62 * s, 34 * s), badge_txt, fill="#fde68a", font=f_badge)
 
     draw.text((44 * s, 76 * s), "UDAAN : HIGH FIVE", fill="#ffffff", font=f_brand)
@@ -2763,10 +2766,10 @@ def get_invoice_settings() -> dict[str, Any]:
         for r in rows:
             p = int(r["price"]) if r["price"] is not None else None
             slab_catalog.append({"id": int(r["id"]), "name": str(r["name"]), "price": p, "is_open": int(r["is_open"] or 0)})
-            low = str(r["name"] or "").lower()
-            if "couple" in low and p:
+            low = str(r["name"] or "").strip().lower()
+            if p and "santa" not in low and "couple" in low:
                 couple_price = p
-            elif p and ("slab 1" in low or "early" in low):
+            elif p and "santa" not in low and ("slab 1" in low or "early" in low):
                 single_price = p
     except Exception:
         pass

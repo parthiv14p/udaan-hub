@@ -2683,11 +2683,11 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="cmdk-open-btn"', home_html)
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn('id="topbar-logout-btn"', home_html)
-        self.assertIn("app.css?v=34", home_html)
+        self.assertIn("app.css?v=35", home_html)
         self.assertIn("app.js?v=31", home_html)
         self.assertIn("invoices.js?v=10", home_html)
 
-        css_res = self.client.get("/static/css/app.css?v=34")
+        css_res = self.client.get("/static/css/app.css?v=35")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn("@view-transition", css_txt)
@@ -3470,7 +3470,7 @@ class UdaanHubTestCase(unittest.TestCase):
         sw_res = self.client.get("/service-worker.js")
         sw_txt = sw_res.get_data(as_text=True)
         sw_res.close()
-        self.assertIn("udaan-hub-static-v40", sw_txt)
+        self.assertIn("udaan-hub-static-v41", sw_txt)
         self.assertIn("/static/js/app.js?v=31", sw_txt)
         self.assertIn("/static/js/invoices.js?v=10", sw_txt)
 
@@ -3487,7 +3487,7 @@ class UdaanHubTestCase(unittest.TestCase):
         inv_js_res.close()
         self.assertIn("window.__udaanOpenPreview", inv_js_txt)
 
-        css_res = self.client.get("/static/css/app.css?v=34")
+        css_res = self.client.get("/static/css/app.css?v=35")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn(".modal-mobile-hint", css_txt)
@@ -3815,6 +3815,90 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(self.client.get("/patan.pdf").status_code, 200)
         self.assertEqual(self.client.post(f"/registrations/{rajesh_id}/payment/pending", data={"_csrf": view_csrf}).status_code, 403)
         self.assertEqual(self.client.post("/payments/unclaimed", data={"_csrf": view_csrf, "slab_id": str(patan_slab["id"]), "amount": "1000", "is_patan": "1"}).status_code, 403)
+
+    def test_santas_special_slab_migration_and_display(self) -> None:
+        self._login()
+        # Simulate pre-existing 6,222 (Slab 1, including a dual Patan entry) and 13,999 (Couple) entries
+        with db_mod.db_conn() as con:
+            slab1 = con.execute("SELECT id FROM slabs WHERE name = 'Slab 1'").fetchone()
+            couple = con.execute("SELECT id FROM slabs WHERE name = 'Couple'").fetchone()
+            self.assertIsNotNone(slab1)
+            self.assertIsNotNone(couple)
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, home_club, zone, food, guest_count, source_key, qr_token, created_at, is_patan)
+                VALUES (?, ?, ?, ?, ?, 'Paid', ?, 'Zone 1', 'Regular', 1, ?, ?, ?, ?)
+                """,
+                ("Santa Single", "ss@example.com", "9800011122", int(slab1["id"]), 6222, "Patan", "google:slab_1:25/12/2026|9800011122", "tok-santa-1", "25/12/2026 15:09:26", 2),
+            )
+            con.execute(
+                """
+                INSERT INTO registrations (name, partner_name, email, phone, slab_id, amount, payment_status, home_club, zone, food, guest_count, source_key, qr_token, created_at, is_patan)
+                VALUES (?, ?, ?, ?, ?, ?, 'Paid', ?, 'Zone 2', 'Jain', 2, ?, ?, ?, 0)
+                """,
+                ("Santa Lead", "Santa Partner", "sc@example.com", "9800033344", int(couple["id"]), 13999, "Midtown", "google:couple:25/12/2026|9800033344", "tok-santa-2", "25/12/2026 23:24:29"),
+            )
+            changed = db_mod.migrate_santa_special_slabs(con)
+            self.assertGreaterEqual(changed, 2)
+
+            rows = con.execute(
+                """
+                SELECT r.name, r.amount, r.guest_count, r.is_patan, s.name AS slab_name
+                FROM registrations r
+                JOIN slabs s ON s.id = r.slab_id
+                WHERE r.amount IN (6222, 13999)
+                ORDER BY r.amount
+                """
+            ).fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["slab_name"], "Santa's Special")
+        self.assertEqual(rows[0]["is_patan"], 2)
+        self.assertEqual(rows[1]["slab_name"], "Santa's Special Couple")
+        self.assertEqual(rows[1]["guest_count"], 2)
+
+        # Visible across Dashboard, Registrations (filter + pills), Payments, Patan Section, P&L, Slabs, PDF & Pass PNG
+        dash_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Santa&#39;s Special", dash_html)
+        self.assertIn("Santa&#39;s Special Couple", dash_html)
+
+        reg_html = self.client.get("/registrations?slab=Santa%27s+Special").get_data(as_text=True)
+        self.assertIn("Santa Single", reg_html)
+        self.assertIn("pill santa", reg_html)
+        self.assertNotIn("Santa Lead", reg_html)
+
+        patan_html = self.client.get("/patan").get_data(as_text=True)
+        self.assertIn("Santa Single", patan_html)
+        self.assertIn("Santa&#39;s Special", patan_html)
+
+        pay_html = self.client.get("/payments").get_data(as_text=True)
+        self.assertIn("Santa&#39;s Special Couple", pay_html)
+
+        pnl_html = self.client.get("/financial-report").get_data(as_text=True)
+        self.assertIn("Santa&#39;s Special", pnl_html)
+        self.assertIn("₹6,222", pnl_html)
+        self.assertIn("₹13,999", pnl_html)
+
+        slabs_html = self.client.get("/slabs").get_data(as_text=True)
+        self.assertIn("Santa&#39;s Special", slabs_html)
+        self.assertIn("Santa&#39;s Special Couple", slabs_html)
+
+        with db_mod.db_conn() as con:
+            sid = int(con.execute("SELECT id FROM registrations WHERE amount = 6222").fetchone()["id"])
+        png_res = self.client.get(f"/registrations/{sid}/receipt.png")
+        self.assertEqual(png_res.status_code, 200)
+        png_res.close()
+        pdf_res = self.client.get("/reports.pdf?slab=Santa%27s+Special")
+        self.assertEqual(pdf_res.status_code, 200)
+        pdf_res.close()
+
+        # Calling init_db() again must preserve any manual slab override once migrated flag is set
+        with db_mod.db_conn() as con:
+            slab1_id = int(con.execute("SELECT id FROM slabs WHERE name = 'Slab 1'").fetchone()["id"])
+            con.execute("UPDATE registrations SET slab_id = ? WHERE id = ?", (slab1_id, sid))
+        db_mod.init_db()
+        with db_mod.db_conn() as con:
+            rechecked = con.execute("SELECT slab_id FROM registrations WHERE id = ?", (sid,)).fetchone()
+        self.assertEqual(int(rechecked["slab_id"]), slab1_id)
 
 
 if __name__ == "__main__":

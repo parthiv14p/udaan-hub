@@ -24,7 +24,7 @@
         <h3 class="card-title" style="font-size:17px;margin-top:3px">{{ r.name }}</h3>
         <div class="sub-text mono" style="margin-bottom:8px">UDAAN-{{ '%04d'|format(r.id) }}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-          <span class="pill paid">{{ r.slab_name }}</span>
+          <span class="pill {{ 'santa' if 'santa' in (r.slab_name or '')|lower else 'paid' }}">{{ r.slab_name }}</span>
           {% if r.food %}<span class="pill neutral">{{ r.food }}</span>{% endif %}
         </div>
         <div class="sub-text">

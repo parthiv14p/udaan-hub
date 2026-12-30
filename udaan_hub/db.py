@@ -778,7 +778,48 @@ DEFAULT_SLAB_EMAILS: dict[str, tuple[str, str, str]] = {
         "UDAAN : HIGH FIVE | Patan Registration Confirmed!",
         "Your Patan contingent payment of {amount} has been verified and your Jaisalmer conference pass for UDAAN : HIGH FIVE is confirmed!",
     ),
+    "Santa's Special": (
+        "SANTA'S SPECIAL · CHRISTMAS OFFER",
+        "UDAAN : HIGH FIVE | Santa's Special Pass Confirmed!",
+        "Ho ho ho! Your Santa's Special offer payment of {amount} has been verified and your Jaisalmer conference pass for UDAAN : HIGH FIVE is locked in!",
+    ),
+    "Santa's Special Couple": (
+        "SANTA'S SPECIAL COUPLE · CHRISTMAS OFFER",
+        "UDAAN : HIGH FIVE | Santa's Special Couple Pass Confirmed!",
+        "Ho ho ho! Both seats under your Santa's Special Couple Pass ({amount}) for UDAAN : HIGH FIVE are officially confirmed for Jaisalmer!",
+    ),
 }
+
+
+def migrate_santa_special_slabs(con: Any) -> int:
+    """Assign existing 6,222 / 13,999 Christmas launch entries to dedicated Santa's Special slabs."""
+    santa_single = con.execute("SELECT id FROM slabs WHERE name = ?", ("Santa's Special",)).fetchone()
+    santa_couple = con.execute("SELECT id FROM slabs WHERE name = ?", ("Santa's Special Couple",)).fetchone()
+    updated = 0
+    if santa_single:
+        res = con.execute(
+            """
+            UPDATE registrations
+            SET slab_id = ?
+            WHERE amount = 6222
+              AND slab_id NOT IN (SELECT id FROM slabs WHERE LOWER(name) LIKE '%santa%')
+            """,
+            (int(santa_single["id"]),),
+        )
+        updated += int(res.rowcount or 0) if getattr(res, "rowcount", None) is not None else 0
+    if santa_couple:
+        res = con.execute(
+            """
+            UPDATE registrations
+            SET slab_id = ?,
+                guest_count = CASE WHEN COALESCE(guest_count, 1) < 2 THEN 2 ELSE guest_count END
+            WHERE amount = 13999
+              AND slab_id NOT IN (SELECT id FROM slabs WHERE LOWER(name) LIKE '%santa%')
+            """,
+            (int(santa_couple["id"]),),
+        )
+        updated += int(res.rowcount or 0) if getattr(res, "rowcount", None) is not None else 0
+    return updated
 
 
 def init_db() -> None:
@@ -812,16 +853,24 @@ def init_db() -> None:
                         (t_user, generate_password_hash(t_pw), t_role, t_max),
                     )
 
-        defaults = [("OG Gang", 6255), ("Slab 1", 6555), ("Slab 2", None), ("Couple", None), ("Patan", None)]
-        for name, price in defaults:
+        defaults = [
+            ("OG Gang", 6255, 1),
+            ("Slab 1", 6555, 1),
+            ("Slab 2", None, 1),
+            ("Couple", None, 1),
+            ("Patan", None, 1),
+            ("Santa's Special", 6222, 0),
+            ("Santa's Special Couple", 13999, 0),
+        ]
+        for name, price, default_open in defaults:
             badge, subj, body = DEFAULT_SLAB_EMAILS[name]
             con.execute(
                 """
                 INSERT INTO slabs(name, price, is_open, email_badge, email_subject, email_body)
-                VALUES(?, ?, 1, ?, ?, ?)
+                VALUES(?, ?, ?, ?, ?, ?)
                 ON CONFLICT(name) DO NOTHING
                 """,
-                (name, price, badge, subj, body),
+                (name, price, default_open, badge, subj, body),
             )
             con.execute(
                 """
@@ -832,6 +881,18 @@ def init_db() -> None:
                 WHERE name = ?
                 """,
                 (badge, subj, body, name),
+            )
+
+        santa_migrated = con.execute(
+            "SELECT value FROM app_settings WHERE key = 'santa_special_slab_migrated_v1'"
+        ).fetchone()
+        if not santa_migrated or str(santa_migrated["value"] or "") != "1":
+            migrate_santa_special_slabs(con)
+            con.execute(
+                """
+                INSERT INTO app_settings(key, value) VALUES('santa_special_slab_migrated_v1', '1')
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """
             )
 
 

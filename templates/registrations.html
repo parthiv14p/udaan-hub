@@ -59,6 +59,14 @@
   </div>
 
   <div class="actions-row chip-scroll" style="gap:6px">
+    {% for s in slabs_summary %}
+      {% if s.total > 0 or slab_filter|lower == s.name|lower %}
+        {% set is_santa = 'santa' in s.name|lower %}
+        <a class="pill {{ 'santa' if is_santa else ('paid' if slab_filter|lower == s.name|lower else 'neutral') }}" style="{{ 'box-shadow:0 0 0 2px #e11d48;' if is_santa and slab_filter|lower == s.name|lower else '' }}" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab='' if slab_filter|lower == s.name|lower else s.name, group=group_by) }}">
+          {{ s.name }}: {{ s.total }}
+        </a>
+      {% endif %}
+    {% endfor %}
     {% for z in zones_summary %}
       <a class="pill {{ 'paid' if zone_filter|lower == z.label|lower else 'neutral' }}" href="{{ url_for('main.registrations', q=q, zone='' if zone_filter|lower == z.label|lower else z.label, food=food_filter, slab=slab_filter, group=group_by) }}">
         {{ z.label }}: {{ z.total }}
@@ -140,6 +148,7 @@
                     <strong>{{ r.name or 'Participant' }}</strong>{% if r.partner_name %} <span style="color:var(--muted)">&amp;</span> <strong>{{ r.partner_name }}</strong>{% endif %}
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:2px">
                       <span class="sub-text mono" style="margin:0">UDAAN-{{ '%04d'|format(r.id) }}</span>
+                      {% if 'santa' in (r.slab_name or '')|lower %}<span class="pill santa" title="Registered during Santa's Special launch slab">{{ r.slab_name }}</span>{% endif %}
                       {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
                       {% if r.is_patan == 2 %}<span class="pill neutral" title="Also counted in Patan Section">Also in Patan</span>{% endif %}
                       {% if not r.phone %}<span class="pill warning" title="No contact info recorded yet">Unclaimed</span>{% endif %}
@@ -230,8 +239,9 @@
             <div style="min-width:0">
               <strong style="font-size:15px">{{ r.name }}{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}</strong>
               <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.phone or 'Unclaimed' }}</span>
-              {% if not r.phone or r.dup_phone or r.dup_utr or r.is_patan == 2 or (r.guest_count and r.guest_count > 1) %}
+              {% if 'santa' in (r.slab_name or '')|lower or not r.phone or r.dup_phone or r.dup_utr or r.is_patan == 2 or (r.guest_count and r.guest_count > 1) %}
                 <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">
+                  {% if 'santa' in (r.slab_name or '')|lower %}<span class="pill santa">{{ r.slab_name }}</span>{% endif %}
                   {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
                   {% if r.is_patan == 2 %}<span class="pill neutral">Also in Patan</span>{% endif %}
                   {% if not r.phone %}<span class="pill warning">Unclaimed</span>{% endif %}

@@ -159,7 +159,7 @@ def _actor_name() -> str:
 _MAIN_REG_COND = "COALESCE(r.is_patan, 0) IN (0, 2)"
 _PATAN_REG_COND = "COALESCE(r.is_patan, 0) IN (1, 2)"
 _MAIN_VISIBLE_SLABS_COND = (
-    "(LOWER(s.name) != 'patan' OR EXISTS ("
+    "((LOWER(s.name) != 'patan' AND (s.is_open = 1 OR LOWER(s.name) NOT LIKE '%santa%')) OR EXISTS ("
     "SELECT 1 FROM registrations r2 WHERE r2.slab_id = s.id AND COALESCE(r2.is_patan, 0) IN (0, 2)))"
 )
 

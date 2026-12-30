@@ -159,6 +159,7 @@
             <h3 class="card-title" style="font-size:18px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
               <span>{{ r.name }}{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}</span>
               <span class="pill {{ r.payment_status|lower }}">{{ r.payment_status }}</span>
+              {% if 'santa' in (r.slab_name or '')|lower %}<span class="pill santa">{{ r.slab_name }}</span>{% endif %}
               {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
               {% if not r.phone %}<span class="pill warning">Unclaimed</span>{% endif %}
               {% if r.dup_phone %}<span class="pill danger" title="Duplicate phone detected across registrations">Dup Phone</span>{% endif %}
