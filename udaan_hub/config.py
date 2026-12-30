@@ -39,6 +39,7 @@ SLAB_SOURCES = [
     ("slab_1", "Slab 1"),
     ("slab_2", "Slab 2"),
     ("couple", "Couple"),
+    ("patan", "Patan"),
 ]
 
 

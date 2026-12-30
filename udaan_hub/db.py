@@ -447,6 +447,7 @@ def init_sqlite_schema(con: sqlite3.Connection) -> None:
         ("kit_issued_at", "TEXT"),
         ("boarded", "INTEGER NOT NULL DEFAULT 0"),
         ("boarded_at", "TEXT"),
+        ("is_patan", "INTEGER NOT NULL DEFAULT 0"),
     ]
     for col, definition in migrations:
         if col not in existing_cols:
@@ -572,7 +573,8 @@ def _init_postgres_schema(con: _PgConn) -> None:
             kit_issued INTEGER NOT NULL DEFAULT 0,
             kit_issued_at TEXT,
             boarded INTEGER NOT NULL DEFAULT 0,
-            boarded_at TEXT
+            boarded_at TEXT,
+            is_patan INTEGER NOT NULL DEFAULT 0
         )
         """,
         """
@@ -711,7 +713,9 @@ def _init_postgres_schema(con: _PgConn) -> None:
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS kit_issued_at TEXT",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS boarded INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS boarded_at TEXT",
+        "ALTER TABLE registrations ADD COLUMN IF NOT EXISTS is_patan INTEGER NOT NULL DEFAULT 0",
         "CREATE INDEX IF NOT EXISTS idx_reg_slab_id ON registrations(slab_id)",
+        "CREATE INDEX IF NOT EXISTS idx_reg_is_patan ON registrations(is_patan)",
         "CREATE INDEX IF NOT EXISTS idx_reg_payment_status ON registrations(payment_status)",
         "CREATE INDEX IF NOT EXISTS idx_reg_checked_in ON registrations(checked_in)",
         "CREATE INDEX IF NOT EXISTS idx_expenses_status ON expenses(payment_status)",
@@ -747,6 +751,11 @@ DEFAULT_SLAB_EMAILS: dict[str, tuple[str, str, str]] = {
         "Both seats under your Couple Pass ({amount}) for UDAAN : HIGH FIVE are officially confirmed! "
         "We look forward to welcoming you both to Jaisalmer.",
     ),
+    "Patan": (
+        "PATAN CONTINGENT · UDAAN PASS",
+        "UDAAN : HIGH FIVE | Patan Registration Confirmed!",
+        "Your Patan contingent payment of {amount} has been verified and your Jaisalmer conference pass for UDAAN : HIGH FIVE is confirmed!",
+    ),
 }
 
 
@@ -781,7 +790,7 @@ def init_db() -> None:
                         (t_user, generate_password_hash(t_pw), t_role, t_max),
                     )
 
-        defaults = [("OG Gang", 6255), ("Slab 1", 6555), ("Slab 2", None), ("Couple", None)]
+        defaults = [("OG Gang", 6255), ("Slab 1", 6555), ("Slab 2", None), ("Couple", None), ("Patan", None)]
         for name, price in defaults:
             badge, subj, body = DEFAULT_SLAB_EMAILS[name]
             con.execute(

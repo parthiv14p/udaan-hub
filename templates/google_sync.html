@@ -30,6 +30,7 @@
         <option value="slab_1">Slab 1</option>
         <option value="slab_2">Slab 2</option>
         <option value="couple">Couple</option>
+        <option value="patan">Patan</option>
       </select>
       <button class="btn primary">Assign connection</button>
     </form>
@@ -40,7 +41,7 @@
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <div class="slab-grid">
     {% for source in sources %}
-      <div class="card" style="display:grid;gap:10px;align-content:start;{{ 'border-color:rgba(79,70,229,.42);box-shadow:var(--shadow-md)' if source.key == 'couple' and not source.connected else '' }}">
+      <div class="card" style="display:grid;gap:10px;align-content:start;{{ 'border-color:rgba(79,70,229,.42);box-shadow:var(--shadow-md)' if source.key in ('couple', 'patan') and not source.connected else '' }}">
         <div class="card-header" style="margin-bottom:0">
           <h3 class="card-title">{{ source.name }}</h3>
           <span class="pill {{ 'paid' if source.connected else 'pending' }}">
@@ -52,7 +53,7 @@
         </div>
         <div class="field">
           <label for="url-{{ source.key }}">Web App URL (/exec)</label>
-          <input id="url-{{ source.key }}" name="url_{{ source.key }}" type="url" value="{{ source.url }}" placeholder="{{ 'Paste Couple Google Sheet /exec URL' if source.key == 'couple' else 'https://script.google.com/macros/s/.../exec' }}">
+          <input id="url-{{ source.key }}" name="url_{{ source.key }}" type="url" value="{{ source.url }}" placeholder="{{ 'Paste Couple Google Sheet /exec URL' if source.key == 'couple' else ('Paste Patan Google Sheet /exec URL' if source.key == 'patan' else 'https://script.google.com/macros/s/.../exec') }}">
         </div>
         <div class="field">
           <label for="tok-{{ source.key }}">Access Token</label>
@@ -108,11 +109,11 @@
   </div>
 
   <div class="card">
-    <h3 class="card-title" style="margin-bottom:8px">How to Connect Couple Form (2 Minutes)</h3>
+    <h3 class="card-title" style="margin-bottom:8px">How to Connect Couple &amp; Patan Forms (2 Minutes)</h3>
     <p class="card-subtitle" style="margin-bottom:10px">
-      1. Open your <strong>Couple Form's Response Google Sheet</strong> &rarr; <strong>Extensions &rarr; Apps Script</strong>.<br>
-      2. Paste <code>google_apps_script.gs</code>, set a new secret <code>ACCESS_TOKEN</code>, set <code>HUB_WEBHOOK_URL</code> to <code class="mono">{{ public_url }}/api/google-webhook</code>, run <code>authorizeServices</code>, and add an <em>On form submit</em> trigger for <code>onFormSubmit</code>.<br>
-      3. <strong>Deploy &rarr; Web App</strong> (Execute as: Me, Access: Anyone) &rarr; paste that new <code>/exec</code> URL + token in the <strong>Couple</strong> card above &rarr; click <strong>Save &amp; Sync Immediately</strong>.
+      1. Open your <strong>Couple or Patan Form's Response Google Sheet</strong> &rarr; <strong>Extensions &rarr; Apps Script</strong> (use a separate script per sheet).<br>
+      2. Paste <code>google_apps_script.gs</code>, set a private <code>ACCESS_TOKEN</code>, set <code>HUB_WEBHOOK_URL</code> to <code class="mono">{{ public_url }}/api/google-webhook</code>, run <code>authorizeServices</code>, and add an <em>On form submit</em> trigger for <code>onFormSubmit</code>.<br>
+      3. <strong>Deploy &rarr; Web App</strong> (Execute as: Me, Access: Anyone) &rarr; paste that new <code>/exec</code> URL + token in the <strong>Couple</strong> or <strong>Patan</strong> card above &rarr; click <strong>Save &amp; Sync Immediately</strong>.
     </p>
     <a class="btn" href="{{ url_for('static', filename='google_apps_script.gs') }}" download="google_apps_script.gs">Download google_apps_script.gs</a>
   </div>

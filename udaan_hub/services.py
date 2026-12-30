@@ -407,8 +407,27 @@ def _parse_google_form_row(
             if val and not any(ex in h_low for ex in _PARTNER_EXCLUDE) and ("food" in h_low or "meal" in h_low):
                 partner_food = val
                 break
+    is_patan_source = "patan" in str(slab_name or "").lower()
+    if is_patan_source and not home_club:
+        home_club = "Patan"
+    is_couple_row = is_couple or bool(partner_name)
     effective_price = slab_price
-    if effective_price is None and is_couple:
+    if effective_price is None or is_patan_source:
+        amt_cell = pick_cell(
+            headers,
+            values,
+            "amount inr",
+            "paid amount",
+            "amount",
+            "registration fee",
+            "ticket price",
+            "fee",
+            "price",
+        )
+        parsed_amt = _parse_amount_cell(amt_cell, None)
+        if parsed_amt is not None:
+            effective_price = parsed_amt
+    if effective_price is None and is_couple_row:
         effective_price = get_invoice_settings()["couple_price"]
     return {
         "name": name,
@@ -424,7 +443,7 @@ def _parse_google_form_row(
         "raw_ts": raw_ts,
         "partner_name": partner_name,
         "partner_food": partner_food,
-        "guest_count": 2 if is_couple else 1,
+        "guest_count": 2 if is_couple_row else 1,
         "amount": effective_price,
     }
 
@@ -438,6 +457,11 @@ def _resolve_slab_row(con: Any, source_key: str, slab_name: str) -> Any:
         if not slab:
             con.execute("INSERT INTO slabs (name, price, is_open) VALUES (?, ?, 1)", ("Couple", None))
             slab = con.execute("SELECT * FROM slabs WHERE name = 'Couple'").fetchone()
+    elif source_key == "patan" or "patan" in str(slab_name or "").lower():
+        slab = con.execute("SELECT * FROM slabs WHERE lower(name) LIKE '%patan%' ORDER BY id LIMIT 1").fetchone()
+        if not slab:
+            con.execute("INSERT INTO slabs (name, price, is_open) VALUES (?, ?, 1)", ("Patan", None))
+            slab = con.execute("SELECT * FROM slabs WHERE name = 'Patan'").fetchone()
     return slab
 
 
@@ -586,14 +610,15 @@ def sync_one_google_sheet(
                 deleted_skipped += 1
                 continue
 
+            is_patan_flag = 1 if (source_key == "patan" or "patan" in str(slab["name"] or "").lower()) else 0
             con.execute(
                 """
                 INSERT INTO registrations (
                     name, email, phone, slab_id, amount, payment_status,
                     payment_file_url, id_file_url, ocr_reference, home_club, zone, food,
                     payment_method, source_key, qr_token, created_at,
-                    guest_count, partner_name, partner_food
-                ) VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    guest_count, partner_name, partner_food, is_patan
+                ) VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     name,
@@ -614,6 +639,7 @@ def sync_one_google_sheet(
                     parsed["guest_count"],
                     parsed["partner_name"] or None,
                     parsed["partner_food"] or None,
+                    is_patan_flag,
                 ),
             )
             imported += 1
@@ -2244,7 +2270,7 @@ _TABLE_COLUMNS: list[tuple[str, list[str]]] = [
             "payment_file_url", "id_file_url", "email_sent_at", "ocr_amount",
             "ocr_reference", "ocr_status", "review_note", "guest_count",
             "partner_name", "partner_food", "kit_issued", "kit_issued_at",
-            "boarded", "boarded_at",
+            "boarded", "boarded_at", "is_patan",
         ],
     ),
     ("announcements", ["id", "title", "body", "created_at"]),
@@ -2543,6 +2569,7 @@ def import_registrations_csv(
             partner_name = pick_cell(headers, values, "partner name", "companion name", "guest 2")
             partner_food = pick_cell(headers, values, "partner food", "guest 2 food", "second food")
             guest_count = 2 if "couple" in str(chosen_slab["name"]).lower() else 1
+            is_patan_flag = 1 if "patan" in str(chosen_slab["name"]).lower() else 0
             created_at = pick_cell(headers, values, "timestamp", "created at", "date") or now_ist_iso()
 
             con.execute(
@@ -2551,8 +2578,8 @@ def import_registrations_csv(
                     name, email, phone, slab_id, amount, payment_status,
                     payment_file_url, id_file_url, home_club, zone, food,
                     payment_method, room, transport, notes, ocr_reference,
-                    source_key, qr_token, created_at, guest_count, partner_name, partner_food
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    source_key, qr_token, created_at, guest_count, partner_name, partner_food, is_patan
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     name,
@@ -2577,6 +2604,7 @@ def import_registrations_csv(
                     guest_count,
                     partner_name or None,
                     partner_food or None,
+                    is_patan_flag,
                 ),
             )
             if norm_phone:

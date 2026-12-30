@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Hotel Catering Sheet — UDAAN HUB{% endblock %}
 {% block heading %}Hotel Catering Sheet{% endblock %}
-{% block subheading %}Plate totals divided by Food Preference &amp; Zone (Couple passes counted as 2 plates){% endblock %}
+{% block subheading %}Plate totals divided by Food Preference &amp; Zone (Couple passes counted as 2 plates{% if patan_heads %} · Includes {{ patan_heads }} Patan guest{{ '' if patan_heads == 1 else 's' }}{% endif %}){% endblock %}
 {% block header_actions %}
   <div class="actions-row no-print">
     <a class="hero-cta-ghost" href="{{ url_for('main.registrations') }}">Back to Directory</a>

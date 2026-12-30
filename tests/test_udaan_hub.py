@@ -3521,6 +3521,250 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(missing_r.status_code, 404)
         missing_r.close()
 
+    def test_dedicated_patan_section_separation_sync_and_roles(self) -> None:
+        csrf = self._login()
+
+        # Seed a Main Hub registration (including an existing Patan home_club entry that must stay in Main)
+        with db_mod.db_conn() as con:
+            slab1 = con.execute("SELECT id, price FROM slabs WHERE name = 'Slab 1'").fetchone()
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, home_club, zone, food, guest_count, qr_token, created_at, is_patan)
+                VALUES (?, ?, ?, ?, ?, 'Paid', ?, 'Zone 1', 'Regular', 1, 'tok-main-1', '2026-12-30T10:00:00+05:30', 0)
+                """,
+                ("Main Hub Patan Club Guest", "mainpatan@example.com", "9898000001", slab1["id"], 6555, "Patan"),
+            )
+
+        # Configure and sync dedicated Patan Google Form
+        patan_sheet_payload = {
+            "ok": True,
+            "headers": [
+                "Timestamp",
+                "Delegate 1 Full Name",
+                "Partner Name",
+                "Mobile Number",
+                "Email",
+                "Zone",
+                "Food Preference",
+                "Partner Food",
+                "Amount INR",
+                "UTR Number",
+            ],
+            "rows": [
+                {
+                    "rowNumber": 2,
+                    "values": [
+                        "2026-12-30 11:00:00",
+                        "Rajesh Patel",
+                        "",
+                        "9898111111",
+                        "rajesh.patan@example.com",
+                        "Zone 2",
+                        "Jain",
+                        "",
+                        "5555",
+                        "UTRPATAN001",
+                    ],
+                },
+                {
+                    "rowNumber": 3,
+                    "values": [
+                        "2026-12-30 11:05:00",
+                        "Kiran Desai",
+                        "Meera Desai",
+                        "9898222222",
+                        "kiran.patan@example.com",
+                        "Zone 1",
+                        "Regular",
+                        "Jain",
+                        "11000",
+                        "UTRPATAN002",
+                    ],
+                },
+            ],
+        }
+
+        class _FakeResp:
+            def __init__(self, data: dict) -> None:
+                self._data = data
+
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self) -> dict:
+                return self._data
+
+        with patch("udaan_hub.services.requests.get", return_value=_FakeResp(patan_sheet_payload)):
+            sync_res = self.client.post(
+                "/google-sync",
+                data={
+                    "_csrf": csrf,
+                    "url_patan": "https://script.google.com/macros/s/patan-form-exec-id/exec",
+                    "token_patan": "patan-secret-123",
+                    "sync_now": "1",
+                },
+                follow_redirects=True,
+            )
+            self.assertEqual(sync_res.status_code, 200)
+            self.assertIn("2 new imported", sync_res.get_data(as_text=True))
+
+        # Manual + Add Patan Entry (/registrations/new?patan=1)
+        new_get = self.client.get("/registrations/new?patan=1")
+        self.assertEqual(new_get.status_code, 200)
+        new_html = new_get.get_data(as_text=True)
+        self.assertIn('id="f-is-patan"', new_html)
+        self.assertIn("checked", new_html)
+        with db_mod.db_conn() as con:
+            patan_slab = con.execute("SELECT id FROM slabs WHERE name = 'Patan'").fetchone()
+            self.assertIsNotNone(patan_slab)
+        add_res = self.client.post(
+            "/registrations/new",
+            data={
+                "_csrf": csrf,
+                "is_patan": "on",
+                "name": "Direct Patan Guest",
+                "phone": "9898333333",
+                "email": "direct.patan@example.com",
+                "slab_id": str(patan_slab["id"]),
+                "amount": "6000",
+                "payment_status": "Paid",
+                "zone": "Zone 3",
+                "food": "Regular",
+                "guest_count": "1",
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(add_res.status_code, 302)
+        self.assertIn("/patan", add_res.headers.get("Location", ""))
+
+        # Main Dashboard & live state keep Main totals strictly separated from Patan
+        state = self.client.get("/api/state").get_json()
+        self.assertEqual(state["total"], 1)
+        self.assertEqual(state["paid"], 1)
+        self.assertEqual(state["revenue"], 6555)
+        self.assertEqual(state["patan_summary"]["total"], 3)
+        self.assertEqual(state["patan_summary"]["headcount"], 4)  # 1 + 2 (Couple) + 1
+        self.assertEqual(state["patan_summary"]["paid_amount"], 6000)
+        self.assertEqual(state["patan_summary"]["pending_amount"], 16555)
+
+        dash_html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("PATAN SEPARATE", dash_html)
+        reg_html = self.client.get("/registrations").get_data(as_text=True)
+        self.assertIn("Main Hub Patan Club Guest", reg_html)
+        self.assertNotIn("Rajesh Patel", reg_html)
+        self.assertNotIn("Direct Patan Guest", reg_html)
+
+        pay_html = self.client.get("/payments").get_data(as_text=True)
+        self.assertNotIn("Rajesh Patel", pay_html)
+        self.assertIn("Review Patan Money", pay_html)
+
+        clubs_html = self.client.get("/clubs").get_data(as_text=True)
+        self.assertNotIn("Rajesh Patel", clubs_html)
+        pnl_html = self.client.get("/financial-report").get_data(as_text=True)
+        self.assertIn("Patan Accounting Excluded", pnl_html)
+        self.assertIn("₹6,555", pnl_html)
+
+        main_csv = self.client.get("/reports.csv").get_data(as_text=True)
+        self.assertIn("Main Hub Patan Club Guest", main_csv)
+        self.assertNotIn("Rajesh Patel", main_csv)
+
+        # Patan Section & its exports show Patan entries & separate money
+        patan_html = self.client.get("/patan").get_data(as_text=True)
+        self.assertIn("Rajesh Patel", patan_html)
+        self.assertIn("Kiran Desai", patan_html)
+        self.assertIn("Meera Desai", patan_html)
+        self.assertIn("Direct Patan Guest", patan_html)
+        self.assertNotIn("Main Hub Patan Club Guest", patan_html)
+
+        p_pdf = self.client.get("/patan.pdf")
+        self.assertEqual(p_pdf.status_code, 200)
+        self.assertTrue(p_pdf.get_data().startswith(b"%PDF"))
+        p_pdf.close()
+
+        p_csv = self.client.get("/patan.csv").get_data(as_text=True)
+        self.assertIn("Rajesh Patel", p_csv)
+        self.assertIn("Kiran Desai", p_csv)
+        self.assertNotIn("Main Hub Patan Club Guest", p_csv)
+
+        # Logistics (Catering, Rooms, Travel, Desk) and Member Bridge include Patan seamlessly
+        catering_html = self.client.get("/catering-sheet").get_data(as_text=True)
+        self.assertIn("Includes 4 Patan guest", catering_html)
+        self.assertIn("Kiran Desai", catering_html)
+        rooms_html = self.client.get("/rooms").get_data(as_text=True)
+        self.assertIn("Rajesh Patel", rooms_html)
+        travel_html = self.client.get("/travel").get_data(as_text=True)
+        self.assertIn("Rajesh Patel", travel_html)
+        desk_html = self.client.get("/desk").get_data(as_text=True)
+        self.assertIn("Rajesh Patel", desk_html)
+
+        svc_mod.set_setting("hub_bridge_token", "bridge-test-tok")
+        bridge_res = self.client.get(
+            "/api/bridge/member-lookup?phone=9898222222",
+            headers={"X-Bridge-Token": "bridge-test-tok"},
+        )
+        self.assertEqual(bridge_res.status_code, 200)
+        bridge_json = bridge_res.get_json()
+        self.assertTrue(bridge_json["found"])
+        self.assertEqual(bridge_json["member"]["name"], "Kiran Desai")
+        self.assertEqual(bridge_json["member"]["guest_count"], 2)
+
+        # Test Toggle Patan <-> Main and roundtrip backup
+        with db_mod.db_conn() as con:
+            rajesh = con.execute("SELECT id FROM registrations WHERE name = 'Rajesh Patel'").fetchone()
+            self.assertIsNotNone(rajesh)
+            rajesh_id = int(rajesh["id"])
+
+        tog = self.client.post(f"/registrations/{rajesh_id}/toggle-patan", data={"_csrf": csrf}, headers={"Accept": "application/json"})
+        self.assertEqual(tog.status_code, 200)
+        self.assertEqual(tog.get_json()["is_patan"], 0)
+        self.assertIn("Rajesh Patel", self.client.get("/registrations").get_data(as_text=True))
+        tog_back = self.client.post(f"/registrations/{rajesh_id}/toggle-patan", data={"_csrf": csrf}, headers={"Accept": "application/json"})
+        self.assertEqual(tog_back.status_code, 200)
+        self.assertEqual(tog_back.get_json()["is_patan"], 1)
+
+        # Role checks: finance can manage Patan money; viewer is read-only
+        from werkzeug.security import generate_password_hash
+
+        with db_mod.db_conn() as con:
+            con.execute(
+                "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, 'finance', 1, 0, 1)",
+                ("finuser", generate_password_hash("Fin@12345")),
+            )
+            con.execute(
+                "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, 'viewer', 1, 0, 1)",
+                ("viewuser", generate_password_hash("View@12345")),
+            )
+
+        self.client.get("/logout")
+        fin_login = self.client.post("/login", data={"_csrf": self._get_csrf(self.client.get("/login").get_data(as_text=True)), "username": "finuser", "password": "Fin@12345"}, follow_redirects=True)
+        fin_csrf = self._get_csrf(fin_login.get_data(as_text=True))
+        self.assertEqual(self.client.get("/patan").status_code, 200)
+        with patch("udaan_hub.routes.send_payment_confirmation"):
+            app_res = self.client.post(
+                f"/registrations/{rajesh_id}/payment/approve",
+                data={"_csrf": fin_csrf},
+                headers={"Accept": "application/json"},
+            )
+        self.assertEqual(app_res.status_code, 200)
+        self.assertEqual(app_res.get_json()["payment_status"], "Paid")
+        unc_res = self.client.post(
+            "/payments/unclaimed",
+            data={"_csrf": fin_csrf, "slab_id": str(patan_slab["id"]), "amount": "5000", "is_patan": "1"},
+            headers={"Accept": "application/json"},
+        )
+        self.assertEqual(unc_res.status_code, 200)
+        self.assertEqual(self.client.post(f"/registrations/{rajesh_id}/toggle-patan", data={"_csrf": fin_csrf}).status_code, 403)
+        self.assertEqual(self.client.post(f"/registrations/{rajesh_id}/delete", data={"_csrf": fin_csrf}).status_code, 403)
+
+        self.client.get("/logout")
+        view_login = self.client.post("/login", data={"_csrf": self._get_csrf(self.client.get("/login").get_data(as_text=True)), "username": "viewuser", "password": "View@12345"}, follow_redirects=True)
+        view_csrf = self._get_csrf(view_login.get_data(as_text=True))
+        view_patan = self.client.get("/patan")
+        self.assertEqual(view_patan.status_code, 200)
+        self.assertEqual(self.client.get("/patan.pdf").status_code, 200)
+        self.assertEqual(self.client.post(f"/registrations/{rajesh_id}/payment/pending", data={"_csrf": view_csrf}).status_code, 403)
+        self.assertEqual(self.client.post("/payments/unclaimed", data={"_csrf": view_csrf, "slab_id": str(patan_slab["id"]), "amount": "1000", "is_patan": "1"}).status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

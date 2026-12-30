@@ -156,6 +156,69 @@ def _actor_name() -> str:
     return str(session.get("username") or "admin")
 
 
+_MAIN_REG_COND = "COALESCE(r.is_patan, 0) = 0"
+_PATAN_REG_COND = "COALESCE(r.is_patan, 0) = 1"
+
+
+def _after_reg_redirect(fallback: str) -> str:
+    explicit = _safe_next_url(request.form.get("next"), "")
+    if explicit:
+        return explicit
+    ref = (request.referrer or "").strip()
+    if "/patan" in ref:
+        return url_for("main.patan_section")
+    return fallback
+
+
+def _fetch_patan_summary(con: Any) -> dict[str, int]:
+    row = con.execute(
+        f"""
+        SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(CASE WHEN r.payment_status != 'Rejected' THEN COALESCE(r.guest_count, 1) ELSE 0 END), 0) AS headcount,
+            COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN 1 ELSE 0 END), 0) AS paid,
+            COALESCE(SUM(CASE WHEN r.payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
+            COALESCE(SUM(CASE WHEN r.payment_status = 'Rejected' THEN 1 ELSE 0 END), 0) AS rejected,
+            COALESCE(SUM(CASE WHEN r.checked_in = 1 THEN 1 ELSE 0 END), 0) AS checked_in,
+            COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS paid_amount,
+            COALESCE(SUM(CASE WHEN r.payment_status = 'Pending' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS pending_amount,
+            COALESCE(SUM(CASE WHEN r.payment_status != 'Rejected' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS expected_amount,
+            COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' AND (r.email_sent_at IS NULL OR r.email_sent_at = '') AND TRIM(COALESCE(r.email, '')) != '' THEN 1 ELSE 0 END), 0) AS missing_emails
+        FROM registrations r
+        LEFT JOIN slabs s ON s.id = r.slab_id
+        WHERE {_PATAN_REG_COND}
+        """
+    ).fetchone()
+    if not row:
+        return {
+            "total": 0,
+            "headcount": 0,
+            "paid": 0,
+            "pending": 0,
+            "rejected": 0,
+            "checked_in": 0,
+            "paid_amount": 0,
+            "pending_amount": 0,
+            "expected_amount": 0,
+            "missing_emails": 0,
+        }
+    return {
+        k: int(row[k] or 0)
+        for k in (
+            "total",
+            "headcount",
+            "paid",
+            "pending",
+            "rejected",
+            "checked_in",
+            "paid_amount",
+            "pending_amount",
+            "expected_amount",
+            "missing_emails",
+        )
+    }
+
+
 def _load_expense_budgets() -> dict[str, int]:
     try:
         raw = json.loads(get_setting("expense_budgets", "{}") or "{}")
@@ -585,7 +648,7 @@ def optimize_http_response(response: Response) -> Response:
 @bp.app_context_processor
 def inject_globals():
     _, port = get_server_host_port()
-    badges = {"pending": 0, "total": 0, "checked_in": 0}
+    badges = {"pending": 0, "total": 0, "checked_in": 0, "patan_total": 0, "patan_pending": 0}
     if session.get("user_id"):
         db_key = _current_db_key()
         cache_key = f"{db_key}|{broker.version}"
@@ -603,9 +666,11 @@ def inject_globals():
                     row = con.execute(
                         """
                         SELECT
-                            COUNT(*) AS total,
-                            COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
-                            COALESCE(SUM(CASE WHEN checked_in = 1 THEN 1 ELSE 0 END), 0) AS checked_in
+                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 0 THEN 1 ELSE 0 END), 0) AS total,
+                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 0 AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
+                            COALESCE(SUM(CASE WHEN checked_in = 1 THEN 1 ELSE 0 END), 0) AS checked_in,
+                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 1 THEN 1 ELSE 0 END), 0) AS patan_total,
+                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 1 AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS patan_pending
                         FROM registrations
                         """
                     ).fetchone()
@@ -614,6 +679,8 @@ def inject_globals():
                             "total": int(row["total"] or 0),
                             "pending": int(row["pending"] or 0),
                             "checked_in": int(row["checked_in"] or 0),
+                            "patan_total": int(row["patan_total"] or 0),
+                            "patan_pending": int(row["patan_pending"] or 0),
                         }
                         if use_cache:
                             with _BADGES_CACHE_LOCK:
@@ -858,7 +925,7 @@ def logout():
 def _fetch_dashboard_payload() -> dict[str, Any]:
     with db_conn() as con:
         counts = con.execute(
-            """
+            f"""
             SELECT
                 COUNT(*) AS total,
                 COALESCE(SUM(CASE WHEN payment_status != 'Rejected' THEN COALESCE(guest_count, 1) ELSE 0 END), 0) AS headcount,
@@ -871,13 +938,15 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
                 COALESCE(SUM(CASE WHEN payment_status = 'Paid' AND (email_sent_at IS NULL OR email_sent_at = '') AND TRIM(COALESCE(email, '')) != '' THEN 1 ELSE 0 END), 0) AS missing_emails
             FROM registrations r
             LEFT JOIN slabs s ON s.id = r.slab_id
+            WHERE {_MAIN_REG_COND}
             """
         ).fetchone()
         recent = con.execute(
-            """
+            f"""
             SELECT r.*, s.name AS slab_name
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
+            WHERE {_MAIN_REG_COND}
             ORDER BY r.id DESC
             LIMIT 8
             """
@@ -894,14 +963,16 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
                 COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS paid_revenue,
                 COALESCE(SUM(CASE WHEN r.payment_status != 'Rejected' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS expected_revenue
             FROM slabs s
-            LEFT JOIN registrations r ON r.slab_id = s.id
+            LEFT JOIN registrations r ON r.slab_id = s.id AND COALESCE(r.is_patan, 0) = 0
+            WHERE LOWER(s.name) != 'patan'
             GROUP BY s.id, s.name, s.price, s.is_open, s.email_badge, s.email_subject, s.email_body
             ORDER BY s.id
             """
         ).fetchall()
         all_for_groups = con.execute(
-            "SELECT zone, food, payment_status, checked_in, guest_count, partner_food FROM registrations"
+            f"SELECT r.zone, r.food, r.payment_status, r.checked_in, r.guest_count, r.partner_food FROM registrations r WHERE {_MAIN_REG_COND}"
         ).fetchall()
+        patan_summary = _fetch_patan_summary(con)
         notices = con.execute(
             "SELECT * FROM announcements ORDER BY id DESC LIMIT 4"
         ).fetchall()
@@ -937,6 +1008,7 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         inv_pend = con.execute(
             "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_amount), 0) AS amt FROM invoices WHERE invoice_status = 'Pending'"
         ).fetchone()
+        patan_summary = _fetch_patan_summary(con)
 
     breakdowns = build_group_breakdowns(all_for_groups)
     slab_list = [
@@ -1032,6 +1104,7 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
         "recent_sponsorships": [dict(sp) for sp in recent_sponsorships],
         "recent": [dict(r) for r in recent],
         "slabs": slab_list,
+        "patan_summary": patan_summary,
         "notices": [dict(n) for n in notices],
         "zone_breakdown": breakdowns["zones"],
         "food_breakdown": breakdowns["foods"],
@@ -1075,36 +1148,38 @@ def dashboard():
     return render_template("dashboard.html", **data)
 
 
-@bp.get("/registrations")
-@login_required
-def registrations():
-    q = request.args.get("q", "").strip()
-    status_filter = request.args.get("status", "").strip()
-    zone_filter = request.args.get("zone", "").strip()
-    food_filter = request.args.get("food", "").strip()
-    slab_filter = request.args.get("slab", "").strip()
-    group_by = request.args.get("group", "").strip()
-    if group_by not in {"", "zone", "food", "slab"}:
-        group_by = ""
-
-    with db_conn() as con:
-        rows = con.execute(
-            """
-            SELECT r.*, s.name AS slab_name, s.price AS slab_price
-            FROM registrations r
-            JOIN slabs s ON s.id = r.slab_id
-            WHERE (
-                LOWER(r.name) LIKE LOWER(?)
-                OR LOWER(COALESCE(r.partner_name, '')) LIKE LOWER(?)
-                OR LOWER(r.email) LIKE LOWER(?)
-                OR LOWER(r.phone) LIKE LOWER(?)
-                OR LOWER(COALESCE(r.home_club, '')) LIKE LOWER(?)
-            )
-            ORDER BY r.id DESC
-            """,
-            (f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"),
-        ).fetchall()
+def _build_registrations_listing(
+    con: Any,
+    *,
+    is_patan: bool,
+    q: str = "",
+    zone_filter: str = "",
+    food_filter: str = "",
+    slab_filter: str = "",
+    group_by: str = "",
+) -> dict[str, Any]:
+    cond = _PATAN_REG_COND if is_patan else _MAIN_REG_COND
+    rows = con.execute(
+        f"""
+        SELECT r.*, s.name AS slab_name, s.price AS slab_price
+        FROM registrations r
+        JOIN slabs s ON s.id = r.slab_id
+        WHERE {cond}
+          AND (
+            LOWER(r.name) LIKE LOWER(?)
+            OR LOWER(COALESCE(r.partner_name, '')) LIKE LOWER(?)
+            OR LOWER(r.email) LIKE LOWER(?)
+            OR LOWER(r.phone) LIKE LOWER(?)
+            OR LOWER(COALESCE(r.home_club, '')) LIKE LOWER(?)
+        )
+        ORDER BY r.id DESC
+        """,
+        (f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"),
+    ).fetchall()
+    if is_patan:
         slab_rows = con.execute("SELECT * FROM slabs ORDER BY id").fetchall()
+    else:
+        slab_rows = con.execute("SELECT * FROM slabs WHERE LOWER(name) != 'patan' ORDER BY id").fetchall()
 
     upi = _get_upi_settings()
     normalized: list[dict[str, Any]] = []
@@ -1169,26 +1244,147 @@ def registrations():
         }
         for s in slab_rows
     ]
+    return {
+        "rows": filtered_rows,
+        "all_rows": normalized,
+        "slabs": slab_rows,
+        "slabs_summary": slabs_summary,
+        "grouped_sections": grouped_sections,
+        "zones_summary": breakdowns["zones"],
+        "foods_summary": breakdowns["foods"],
+        "zone_food_matrix": breakdowns["matrix"],
+        "catering_copy_text": catering_copy_text,
+        "upi_vpa": upi["upi_vpa"],
+        "upi_payee_name": upi["upi_payee_name"],
+        "dup_count": dup_count,
+    }
+
+
+@bp.get("/registrations")
+@login_required
+def registrations():
+    q = request.args.get("q", "").strip()
+    status_filter = request.args.get("status", "").strip()
+    zone_filter = request.args.get("zone", "").strip()
+    food_filter = request.args.get("food", "").strip()
+    slab_filter = request.args.get("slab", "").strip()
+    group_by = request.args.get("group", "").strip()
+    if group_by not in {"", "zone", "food", "slab"}:
+        group_by = ""
+
+    with db_conn() as con:
+        listing = _build_registrations_listing(
+            con,
+            is_patan=False,
+            q=q,
+            zone_filter=zone_filter,
+            food_filter=food_filter,
+            slab_filter=slab_filter,
+            group_by=group_by,
+        )
+        patan_summary = _fetch_patan_summary(con)
 
     return render_template(
         "registrations.html",
-        rows=filtered_rows,
-        slabs=slab_rows,
-        slabs_summary=slabs_summary,
+        rows=listing["rows"],
+        slabs=listing["slabs"],
+        slabs_summary=listing["slabs_summary"],
         q=q,
         status_filter=status_filter,
         zone_filter=zone_filter,
         food_filter=food_filter,
         slab_filter=slab_filter,
         group_by=group_by,
-        grouped_sections=grouped_sections,
-        zones_summary=breakdowns["zones"],
-        foods_summary=breakdowns["foods"],
-        zone_food_matrix=breakdowns["matrix"],
-        catering_copy_text=catering_copy_text,
-        upi_vpa=upi["upi_vpa"],
-        dup_count=dup_count,
+        grouped_sections=listing["grouped_sections"],
+        zones_summary=listing["zones_summary"],
+        foods_summary=listing["foods_summary"],
+        zone_food_matrix=listing["zone_food_matrix"],
+        catering_copy_text=listing["catering_copy_text"],
+        upi_vpa=listing["upi_vpa"],
+        dup_count=listing["dup_count"],
+        patan_summary=patan_summary,
     )
+
+
+@bp.get("/patan")
+@login_required
+def patan_section():
+    q = request.args.get("q", "").strip()
+    status_filter = request.args.get("status", "").strip()
+    zone_filter = request.args.get("zone", "").strip()
+    food_filter = request.args.get("food", "").strip()
+    slab_filter = request.args.get("slab", "").strip()
+    group_by = request.args.get("group", "").strip()
+    if group_by not in {"", "zone", "food", "slab"}:
+        group_by = ""
+
+    with db_conn() as con:
+        listing = _build_registrations_listing(
+            con,
+            is_patan=True,
+            q=q,
+            zone_filter=zone_filter,
+            food_filter=food_filter,
+            slab_filter=slab_filter,
+            group_by=group_by,
+        )
+        summary = _fetch_patan_summary(con)
+
+    all_rows = listing["all_rows"]
+    unscanned_count = sum(
+        1
+        for r in all_rows
+        if r["payment_status"] != "Rejected"
+        and (r.get("payment_file") or r.get("payment_file_url"))
+        and not (r.get("ocr_status") or "").strip()
+    )
+    patan_url, patan_token = source_config("patan")
+    patan_slab = next((s for s in listing["slabs"] if "patan" in str(s["name"]).lower()), None)
+    return render_template(
+        "patan.html",
+        rows=listing["rows"],
+        slabs=listing["slabs"],
+        patan_slab=patan_slab,
+        summary=summary,
+        unscanned_count=unscanned_count,
+        patan_sync_connected=bool(patan_url and patan_token),
+        last_sync_at=get_setting("last_sync_at", ""),
+        last_sync_status=get_setting("last_sync_status", ""),
+        last_sync_message=get_setting("last_sync_message", ""),
+        q=q,
+        status_filter=status_filter,
+        zone_filter=zone_filter,
+        food_filter=food_filter,
+        slab_filter=slab_filter,
+        group_by=group_by,
+        grouped_sections=listing["grouped_sections"],
+        zones_summary=listing["zones_summary"],
+        foods_summary=listing["foods_summary"],
+        zone_food_matrix=listing["zone_food_matrix"],
+        catering_copy_text=listing["catering_copy_text"],
+        upi_vpa=listing["upi_vpa"],
+        dup_count=listing["dup_count"],
+    )
+
+
+@bp.post("/registrations/<int:rid>/toggle-patan")
+@login_required
+@role_required("admin")
+def toggle_patan_section(rid: int):
+    with db_conn() as con:
+        row = con.execute("SELECT id, name, is_patan FROM registrations WHERE id = ?", (rid,)).fetchone()
+        if not row:
+            abort(404)
+        nxt = 0 if int(row["is_patan"] or 0) == 1 else 1
+        con.execute("UPDATE registrations SET is_patan = ? WHERE id = ?", (nxt, rid))
+    dest_label = "Patan Section" if nxt == 1 else "Main Hub"
+    msg = f"{row['name']} (UDAAN-{rid:04d}) moved to {dest_label}."
+    record_audit(_actor_name(), f"Moved to {dest_label}", f"UDAAN-{rid:04d} · {row['name']}")
+    publish_event("registration_updated", msg, scope="all", extra={"id": rid, "is_patan": nxt})
+    if _is_json_request():
+        return jsonify({"ok": True, "id": rid, "is_patan": nxt, "message": msg})
+    flash(msg, "success")
+    return redirect(_after_reg_redirect(url_for("main.patan_section") if nxt == 1 else url_for("main.registrations")))
 
 
 @bp.route("/registrations/import", methods=["GET", "POST"])
@@ -1246,6 +1442,7 @@ def registration_form(rid: int | None = None):
     if request.method == "POST":
         is_unclaimed = request.form.get("is_unclaimed") == "on"
         allow_closed = request.form.get("allow_closed") == "on" or is_unclaimed
+        is_patan_checked = request.form.get("is_patan") == "on"
         name = request.form.get("name", "").strip()
         email = request.form.get("email", "").strip()
         phone = request.form.get("phone", "").strip()
@@ -1293,21 +1490,23 @@ def registration_form(rid: int | None = None):
             "id_file": row["id_file"] if row else None,
             "payment_file_url": row["payment_file_url"] if row else None,
             "id_file_url": row["id_file_url"] if row else None,
+            "is_patan": 1 if is_patan_checked else 0,
         }
 
         if not slab_id or (not is_unclaimed and (not name or not phone)):
             flash("Name, phone, and registration slab are required.", "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row), is_unclaimed=is_unclaimed, allow_closed=allow_closed)
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row), is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=is_patan_checked)
 
         slab = next((s for s in slabs if s["id"] == slab_id), None)
         if not slab:
             abort(400)
+        is_patan_flag = 1 if (is_patan_checked or (not row and "patan" in str(slab["name"] or "").lower())) else 0
         if not row and not slab["is_open"] and not allow_closed:
             flash("This registration slab is currently closed.", "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False, is_unclaimed=is_unclaimed, allow_closed=allow_closed)
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False, is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=bool(is_patan_flag))
         if not row and slab["price"] is None and (override_amount is None or override_amount < 0):
             flash("This slab price is still TBD. Set a price in Slab Management first or enter Amount (INR).", "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False, is_unclaimed=is_unclaimed, allow_closed=allow_closed)
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False, is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=bool(is_patan_flag))
 
         guest_count = raw_gc if (raw_gc and raw_gc >= 1) else (2 if "couple" in str(slab["name"]).lower() else 1)
         resolved_amount = (
@@ -1321,7 +1520,7 @@ def registration_form(rid: int | None = None):
             id_file = save_upload(request.files.get("id_file"))
         except ValueError as exc:
             flash(str(exc), "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row), is_unclaimed=is_unclaimed, allow_closed=allow_closed)
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row), is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=bool(is_patan_flag))
 
         target_rid = rid
         audit_entry: tuple[str, str, str] | None = None
@@ -1339,6 +1538,7 @@ def registration_form(rid: int | None = None):
                         payment_method = ?, room = ?, transport = ?, notes = ?,
                         ocr_reference = ?, ocr_status = ?,
                         guest_count = ?, partner_name = ?, partner_food = ?,
+                        is_patan = ?,
                         payment_file = COALESCE(?, payment_file),
                         id_file = COALESCE(?, id_file)
                     WHERE id = ?
@@ -1362,6 +1562,7 @@ def registration_form(rid: int | None = None):
                         guest_count,
                         partner_name or None,
                         partner_food or None,
+                        is_patan_flag,
                         payment_file,
                         id_file,
                         rid,
@@ -1379,8 +1580,8 @@ def registration_form(rid: int | None = None):
                         name, email, phone, slab_id, amount, payment_status,
                         home_club, zone, food, payment_method, room, transport,
                         notes, ocr_reference, ocr_status, guest_count, partner_name,
-                        partner_food, payment_file, id_file, qr_token, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        partner_food, payment_file, id_file, is_patan, qr_token, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     RETURNING id
                     """,
                     (
@@ -1404,6 +1605,7 @@ def registration_form(rid: int | None = None):
                         partner_food or None,
                         payment_file,
                         id_file,
+                        is_patan_flag,
                         secrets.token_urlsafe(20),
                         now_ist_iso(),
                     ),
@@ -1430,27 +1632,38 @@ def registration_form(rid: int | None = None):
             except Exception:
                 pass
 
-        return redirect(url_for("main.registrations"))
+        return redirect(
+            _safe_next_url(
+                request.form.get("next"),
+                url_for("main.patan_section") if is_patan_flag else url_for("main.registrations"),
+            )
+        )
 
     prefill_unclaimed = request.args.get("unclaimed") == "1"
+    prefill_patan = request.args.get("patan") == "1"
     preset_row = dict(row) if row else None
-    if not preset_row and (prefill_unclaimed or request.args.get("slab_id") or request.args.get("amount") or request.args.get("utr")):
+    if not preset_row and (prefill_unclaimed or prefill_patan or request.args.get("slab_id") or request.args.get("amount") or request.args.get("utr")):
         og_slab = next((s for s in slabs if "og" in str(s["name"]).lower()), slabs[0] if slabs else None)
-        req_slab_id = request.args.get("slab_id", type=int) or (int(og_slab["id"]) if prefill_unclaimed and og_slab else None)
+        patan_slab = next((s for s in slabs if "patan" in str(s["name"]).lower()), slabs[0] if slabs else None)
+        default_pick = patan_slab if prefill_patan else og_slab
+        req_slab_id = request.args.get("slab_id", type=int) or (int(default_pick["id"]) if (prefill_unclaimed or prefill_patan) and default_pick else None)
         preset_amt = request.args.get("amount", type=int)
         preset_row = {
             "name": "Unclaimed Payment" if prefill_unclaimed else "",
             "phone": "",
             "email": "",
             "slab_id": req_slab_id,
-            "amount": preset_amt if preset_amt is not None else (og_slab["price"] if prefill_unclaimed and og_slab else None),
+            "home_club": "Patan" if prefill_patan else "",
+            "amount": preset_amt if preset_amt is not None else (default_pick["price"] if prefill_unclaimed and default_pick else None),
             "payment_status": "Paid" if prefill_unclaimed else "Pending",
             "payment_method": request.args.get("method", "UPI" if prefill_unclaimed else ""),
             "ocr_reference": request.args.get("utr", ""),
             "notes": request.args.get("notes", "Received without participant name yet — update when claimed." if prefill_unclaimed else ""),
             "guest_count": 2 if (req_slab_id and any(int(s["id"]) == req_slab_id and "couple" in str(s["name"]).lower() for s in slabs)) else 1,
+            "is_patan": 1 if prefill_patan else 0,
         }
 
+    is_patan_state = bool(row["is_patan"]) if row else prefill_patan
     return render_template(
         "registration_form.html",
         row=preset_row,
@@ -1458,6 +1671,11 @@ def registration_form(rid: int | None = None):
         is_edit=bool(row),
         is_unclaimed=prefill_unclaimed,
         allow_closed=prefill_unclaimed,
+        is_patan=is_patan_state,
+        next_url=_safe_next_url(
+            request.args.get("next"),
+            url_for("main.patan_section") if is_patan_state else url_for("main.registrations"),
+        ),
     )
 
 
@@ -1738,6 +1956,11 @@ def catering_sheet():
     paid_passes = sum(1 for r in rows if r["payment_status"] == "Paid")
     pending_passes = sum(1 for r in rows if r["payment_status"] == "Pending")
     active_passes = paid_passes + pending_passes
+    patan_heads = sum(
+        max(1, int(r["guest_count"] or 1))
+        for r in rows
+        if int(r["is_patan"] or 0) == 1 and r["payment_status"] != "Rejected"
+    )
     catering_copy_text = format_catering_report(breakdowns, total_heads, active_passes, paid_passes, pending_passes)
     couple_notes = [
         {
@@ -1760,6 +1983,7 @@ def catering_sheet():
         total_heads=total_heads,
         paid_heads=paid_heads,
         pending_heads=pending_heads,
+        patan_heads=patan_heads,
         total_passes=active_passes,
         paid_passes=paid_passes,
         pending_passes=pending_passes,
@@ -1827,7 +2051,7 @@ def delete_registration(rid: int):
     if _is_json_request():
         return jsonify({"ok": True, "id": rid, "message": msg})
     flash(msg, "success")
-    return redirect(_safe_next_url(request.form.get("next"), url_for("main.registrations")))
+    return redirect(_after_reg_redirect(url_for("main.registrations")))
 
 
 @bp.post("/registrations/bulk-delete")
@@ -1864,7 +2088,7 @@ def bulk_delete_registrations():
     if _is_json_request():
         return jsonify({"ok": True, "deleted": count, "message": msg})
     flash(msg, "success")
-    return redirect(url_for("main.registrations"))
+    return redirect(_after_reg_redirect(url_for("main.registrations")))
 
 
 @bp.post("/payments/unclaimed")
@@ -1881,13 +2105,17 @@ def create_unclaimed_payment():
         slab = con.execute("SELECT * FROM slabs WHERE id = ?", (slab_id,)).fetchone() if slab_id else con.execute("SELECT * FROM slabs ORDER BY id LIMIT 1").fetchone()
     if not slab:
         abort(400)
+    is_patan_flag = 1 if (
+        request.form.get("is_patan") in ("1", "on", "true")
+        or "patan" in str(slab["name"] or "").lower()
+    ) else 0
     resolved_amount = amount if (amount is not None and amount >= 0) else slab["price"]
     if resolved_amount is None:
         msg = "Enter a valid INR amount for this payment."
         if _is_json_request():
             return jsonify({"ok": False, "error": msg}), 400
         flash(msg, "error")
-        return redirect(url_for("main.payments"))
+        return redirect(_after_reg_redirect(url_for("main.patan_section") if is_patan_flag else url_for("main.payments")))
 
     with db_conn() as con:
         inserted = con.execute(
@@ -1895,8 +2123,8 @@ def create_unclaimed_payment():
             INSERT INTO registrations (
                 name, email, phone, slab_id, amount, payment_status,
                 payment_method, ocr_reference, ocr_status, notes,
-                guest_count, qr_token, created_at
-            ) VALUES (?, '', '', ?, ?, 'Paid', ?, ?, ?, ?, ?, ?, ?)
+                guest_count, is_patan, qr_token, created_at
+            ) VALUES (?, '', '', ?, ?, 'Paid', ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING id
             """,
             (
@@ -1908,6 +2136,7 @@ def create_unclaimed_payment():
                 "Manual UTR recorded" if ocr_reference else None,
                 notes,
                 2 if "couple" in str(slab["name"]).lower() else 1,
+                is_patan_flag,
                 secrets.token_urlsafe(20),
                 now_ist_iso(),
             ),
@@ -1920,7 +2149,7 @@ def create_unclaimed_payment():
     if _is_json_request():
         return jsonify({"ok": True, "id": new_id, "message": msg})
     flash(msg, "success")
-    return redirect(url_for("main.payments", selected=new_id))
+    return redirect(_after_reg_redirect(url_for("main.patan_section") if is_patan_flag else url_for("main.payments", selected=new_id)))
 
 
 @bp.post("/registrations/<int:rid>/payment/update")
@@ -1965,20 +2194,23 @@ def payment_money_update(rid: int):
     if _is_json_request():
         return jsonify({"ok": True, "id": rid, "message": msg})
     flash(msg, "success")
-    return redirect(url_for("main.payments", selected=rid))
+    return redirect(_after_reg_redirect(url_for("main.payments", selected=rid)))
 
 
 @bp.get("/api/merge-targets")
 @login_required
 @role_required("admin", "finance")
 def api_merge_targets():
+    patan_scope = request.args.get("patan") == "1" or "/patan" in (request.referrer or "")
+    cond = _PATAN_REG_COND if patan_scope else _MAIN_REG_COND
     with db_conn() as con:
         rows = con.execute(
-            """
+            f"""
             SELECT r.id, r.name, r.phone, r.slab_id, r.amount, r.payment_status, r.ocr_reference,
                    s.name AS slab_name, s.price AS slab_price
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
+            WHERE {cond}
             ORDER BY r.id DESC
             """
         ).fetchall()
@@ -1990,20 +2222,22 @@ def api_merge_targets():
 def payments():
     with db_conn() as con:
         raw_rows = con.execute(
-            """
+            f"""
             SELECT r.*, s.name AS slab_name, s.price AS slab_price
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
+            WHERE {_MAIN_REG_COND}
             ORDER BY CASE r.payment_status WHEN 'Pending' THEN 0 WHEN 'Rejected' THEN 1 ELSE 2 END, r.id DESC
             """
         ).fetchall()
-        slabs = con.execute("SELECT id, name, price, is_open FROM slabs ORDER BY id").fetchall()
+        slabs = con.execute("SELECT id, name, price, is_open FROM slabs WHERE LOWER(name) != 'patan' ORDER BY id").fetchall()
         counts = {
             row["payment_status"]: row["n"]
             for row in con.execute(
-                "SELECT payment_status, COUNT(*) AS n FROM registrations GROUP BY payment_status"
+                f"SELECT r.payment_status, COUNT(*) AS n FROM registrations r WHERE {_MAIN_REG_COND} GROUP BY r.payment_status"
             ).fetchall()
         }
+        patan_summary = _fetch_patan_summary(con)
     upi = _get_upi_settings()
     rows = _attach_duplicate_flags([dict(r) for r in raw_rows])
     _attach_action_metadata(rows, upi)
@@ -2032,6 +2266,7 @@ def payments():
         upi_vpa=upi["upi_vpa"],
         upi_payee_name=upi["upi_payee_name"],
         dup_count=dup_count,
+        patan_summary=patan_summary,
     )
 
 
@@ -2049,14 +2284,17 @@ def batch_payment_ocr():
 @login_required
 @role_required("admin", "finance")
 def send_missing_emails():
+    patan_scope = request.form.get("patan") == "1" or "/patan" in (request.referrer or "")
+    cond = _PATAN_REG_COND if patan_scope else _MAIN_REG_COND
     with db_conn() as con:
         targets = con.execute(
-            """
-            SELECT id, name FROM registrations
-            WHERE payment_status = 'Paid'
-              AND TRIM(COALESCE(email, '')) != ''
-              AND (email_sent_at IS NULL OR email_sent_at = '')
-            ORDER BY id
+            f"""
+            SELECT r.id, r.name FROM registrations r
+            WHERE {cond}
+              AND r.payment_status = 'Paid'
+              AND TRIM(COALESCE(r.email, '')) != ''
+              AND (r.email_sent_at IS NULL OR r.email_sent_at = '')
+            ORDER BY r.id
             LIMIT 50
             """
         ).fetchall()
@@ -2081,7 +2319,7 @@ def send_missing_emails():
     if _is_json_request():
         return jsonify({"ok": failed == 0 or sent > 0, "sent": sent, "failed": failed, "message": msg})
     flash(msg, "error" if failed and not sent else "success")
-    return redirect(url_for("main.payments"))
+    return redirect(_after_reg_redirect(url_for("main.patan_section") if patan_scope else url_for("main.payments")))
 
 
 @bp.route("/payments/reconcile", methods=["GET", "POST"])
@@ -2171,7 +2409,7 @@ def bulk_approve_registrations():
     if _is_json_request():
         return jsonify({"ok": True, "approved": approved_count, "emailed": emailed_count, "message": msg})
     flash(msg, "success")
-    return redirect(url_for("main.registrations"))
+    return redirect(_after_reg_redirect(url_for("main.registrations")))
 
 
 @bp.route("/expenses", methods=["GET", "POST"])
@@ -2254,7 +2492,7 @@ def expenses():
     with db_conn() as con:
         rows = con.execute("SELECT * FROM expenses ORDER BY expense_date DESC, id DESC").fetchall()
         rev_row = con.execute(
-            "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS rev FROM registrations r LEFT JOIN slabs s ON s.id = r.slab_id"
+            f"SELECT COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS rev FROM registrations r LEFT JOIN slabs s ON s.id = r.slab_id WHERE {_MAIN_REG_COND}"
         ).fetchone()
         spon_row = con.execute(
             "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Received' THEN COALESCE(amount, 0) ELSE 0 END), 0) AS rev FROM sponsorships"
@@ -2497,7 +2735,7 @@ def sponsorships():
     with db_conn() as con:
         rows = con.execute("SELECT * FROM sponsorships ORDER BY CASE payment_status WHEN 'Pledged' THEN 0 ELSE 1 END, received_date DESC, id DESC").fetchall()
         reg_row = con.execute(
-            "SELECT COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS rev FROM registrations r LEFT JOIN slabs s ON s.id = r.slab_id"
+            f"SELECT COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS rev FROM registrations r LEFT JOIN slabs s ON s.id = r.slab_id WHERE {_MAIN_REG_COND}"
         ).fetchone()
         exp_row = con.execute("SELECT COALESCE(SUM(amount), 0) AS exp FROM expenses").fetchone()
         if edit_id:
@@ -2624,7 +2862,7 @@ def payment_ocr(rid: int):
     if _is_json_request():
         return jsonify(result)
     flash(result["message"], "error" if result.get("category") == "error" else "success")
-    return redirect(url_for("main.payments", selected=rid))
+    return redirect(_after_reg_redirect(url_for("main.payments", selected=rid)))
 
 
 @bp.post("/registrations/<int:rid>/upload-proof")
@@ -2642,14 +2880,14 @@ def payment_upload_proof(rid: int):
         if _is_json_request():
             return jsonify({"ok": False, "error": str(exc)}), 400
         flash(str(exc), "error")
-        return redirect(url_for("main.payments", selected=rid))
+        return redirect(_after_reg_redirect(url_for("main.payments", selected=rid)))
 
     if not saved:
         msg = "Choose an image or PDF proof file to upload."
         if _is_json_request():
             return jsonify({"ok": False, "error": msg}), 400
         flash(msg, "error")
-        return redirect(url_for("main.payments", selected=rid))
+        return redirect(_after_reg_redirect(url_for("main.payments", selected=rid)))
 
     with db_conn() as con:
         con.execute("UPDATE registrations SET payment_file = ? WHERE id = ?", (saved, rid))
@@ -2659,7 +2897,7 @@ def payment_upload_proof(rid: int):
     if _is_json_request():
         return jsonify(result)
     flash(result["message"], "error" if result.get("category") == "error" else "success")
-    return redirect(url_for("main.payments", selected=rid))
+    return redirect(_after_reg_redirect(url_for("main.payments", selected=rid)))
 
 
 @bp.post("/registrations/<int:rid>/review-note")
@@ -2673,7 +2911,7 @@ def payment_review_note(rid: int):
     if _is_json_request():
         return jsonify({"ok": True, "message": "Internal review note saved.", "review_note": note})
     flash("Internal review note saved.", "success")
-    return redirect(url_for("main.payments", selected=rid))
+    return redirect(_after_reg_redirect(url_for("main.payments", selected=rid)))
 
 
 @bp.post("/registrations/<int:rid>/payment/<action>")
@@ -2728,7 +2966,7 @@ def payment_action(rid: int, action: str):
             }
         )
     flash(msg, category)
-    return redirect(url_for("main.payments", selected=rid))
+    return redirect(_after_reg_redirect(url_for("main.payments", selected=rid)))
 
 
 @bp.post("/registrations/<int:rid>/send-confirmation")
@@ -2748,7 +2986,7 @@ def resend_confirmation(rid: int):
         if _is_json_request():
             return jsonify({"ok": False, "error": f"Confirmation email was not sent: {exc}"}), 400
         flash(f"Confirmation email was not sent: {exc}", "error")
-    return redirect(url_for("main.payments", selected=rid))
+    return redirect(_after_reg_redirect(url_for("main.payments", selected=rid)))
 
 
 @bp.get("/uploads/<path:filename>")
@@ -3296,22 +3534,30 @@ def google_webhook():
     return jsonify({"ok": True, "imported": total_imported, "skipped": total_skipped})
 
 
-def _query_filtered_registrations_export() -> tuple[list[Any], bool]:
+def _query_filtered_registrations_export(section: str | None = None) -> tuple[list[Any], bool]:
     q = request.args.get("q", "").strip().lower()
     status_filter = request.args.get("status", "").strip().lower()
     zone_filter = request.args.get("zone", "").strip().lower()
     food_filter = request.args.get("food", "").strip().lower()
     slab_filter = request.args.get("slab", "").strip().lower()
+    eff_section = (section or request.args.get("section", "main")).strip().lower()
+    if eff_section == "patan":
+        cond = _PATAN_REG_COND
+    elif eff_section == "all":
+        cond = "1=1"
+    else:
+        cond = _MAIN_REG_COND
 
     with db_conn() as con:
         rows = con.execute(
-            """
+            f"""
             SELECT r.id, r.name, r.email, r.phone, s.name AS slab, r.amount,
                    r.payment_status, r.home_club, r.zone, r.food, r.guest_count,
                    r.partner_name, r.partner_food, r.ocr_reference,
                    r.room, r.transport, r.checked_in, r.checked_in_at, r.kit_issued, r.boarded, r.created_at
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
+            WHERE {cond}
             ORDER BY r.id
             """
         ).fetchall()
@@ -3341,10 +3587,8 @@ def _query_filtered_registrations_export() -> tuple[list[Any], bool]:
     return filtered, has_filters
 
 
-@bp.get("/reports.csv")
-@login_required
-def reports_csv():
-    filtered, has_filters = _query_filtered_registrations_export()
+def _export_registrations_csv_response(section: str, base_name: str, filtered_name: str):
+    filtered, has_filters = _query_filtered_registrations_export(section=section)
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -3395,14 +3639,12 @@ def reports_csv():
         ]
         writer.writerow(_csv_safe(vals))
     mem = io.BytesIO(output.getvalue().encode("utf-8-sig"))
-    fname = "udaan-hub-filtered.csv" if has_filters else "udaan-hub-report.csv"
+    fname = filtered_name if has_filters else base_name
     return _send_no_cache_file(mem, mimetype="text/csv", download_name=fname)
 
 
-@bp.get("/reports.pdf")
-@login_required
-def export_registrations_pdf():
-    filtered, has_filters = _query_filtered_registrations_export()
+def _export_registrations_pdf_response(section: str, *, title: str, subtitle_default: str, subtitle_filtered: str, base_name: str, filtered_name: str):
+    filtered, has_filters = _query_filtered_registrations_export(section=section)
     paid_rows = [r for r in filtered if r["payment_status"] == "Paid"]
     pend_rows = [r for r in filtered if r["payment_status"] == "Pending"]
     total_guests = sum(max(1, int(r["guest_count"] or 1)) for r in filtered if r["payment_status"] != "Rejected")
@@ -3432,8 +3674,8 @@ def export_registrations_pdf():
         ])
 
     pdf_buf = render_colorful_report_pdf(
-        title="Registrations & Delegate Report",
-        subtitle="Filtered View · Complete Zone, Food, Payment & Logistics Roster" if has_filters else "Complete Delegate Roster · Zones, Catering, Payments & Logistics",
+        title=title,
+        subtitle=subtitle_filtered if has_filters else subtitle_default,
         kpi_cards=[
             ("Visible Passes", f"{len(filtered)} ({total_guests} Guests)", "#4f46e5"),
             ("Paid Revenue", f"₹{paid_amt:,} ({len(paid_rows)})", "#10b981"),
@@ -3446,8 +3688,52 @@ def export_registrations_pdf():
         col_weights=[0.90, 2.10, 1.02, 1.42, 1.08, 0.84, 1.04, 0.92, 0.88, 1.25, 0.90],
         pill_cols={5, 6, 8, 10},
     )
-    fname = "UDAAN-Registrations-Filtered.pdf" if has_filters else "UDAAN-Registrations-Report.pdf"
+    fname = filtered_name if has_filters else base_name
     return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name=fname)
+
+
+@bp.get("/reports.csv")
+@login_required
+def reports_csv():
+    section = request.args.get("section", "main").strip().lower()
+    if section == "patan":
+        return _export_registrations_csv_response("patan", "udaan-patan-report.csv", "udaan-patan-filtered.csv")
+    return _export_registrations_csv_response("main", "udaan-hub-report.csv", "udaan-hub-filtered.csv")
+
+
+@bp.get("/reports.pdf")
+@login_required
+def export_registrations_pdf():
+    section = request.args.get("section", "main").strip().lower()
+    if section == "patan":
+        return export_patan_pdf()
+    return _export_registrations_pdf_response(
+        "main",
+        title="Registrations & Delegate Report",
+        subtitle_default="Complete Delegate Roster · Zones, Catering, Payments & Logistics",
+        subtitle_filtered="Filtered View · Complete Zone, Food, Payment & Logistics Roster",
+        base_name="UDAAN-Registrations-Report.pdf",
+        filtered_name="UDAAN-Registrations-Filtered.pdf",
+    )
+
+
+@bp.get("/patan.csv")
+@login_required
+def export_patan_csv():
+    return _export_registrations_csv_response("patan", "udaan-patan-report.csv", "udaan-patan-filtered.csv")
+
+
+@bp.get("/patan.pdf")
+@login_required
+def export_patan_pdf():
+    return _export_registrations_pdf_response(
+        "patan",
+        title="Patan Contingent — Revenue & Delegate Report",
+        subtitle_default="Dedicated Patan Section · Separate Accounting Summary & Delegate Roster",
+        subtitle_filtered="Patan Section (Filtered) · Separate Accounting & Logistics Roster",
+        base_name="UDAAN-Patan-Report.pdf",
+        filtered_name="UDAAN-Patan-Filtered.pdf",
+    )
 
 
 @bp.get("/backup.zip")
@@ -4036,8 +4322,10 @@ def api_state():
             row = con.execute(
                 """
                 SELECT
-                    COUNT(*) AS total,
-                    COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending
+                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 0 THEN 1 ELSE 0 END), 0) AS total,
+                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 0 AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
+                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 1 THEN 1 ELSE 0 END), 0) AS patan_total,
+                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 1 AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS patan_pending
                 FROM registrations
                 """
             ).fetchone()
@@ -4052,6 +4340,8 @@ def api_state():
                 "latest_audit_id": audit_max_id,
                 "total": int(row["total"] or 0) if row else 0,
                 "pending": int(row["pending"] or 0) if row else 0,
+                "patan_total": int(row["patan_total"] or 0) if row else 0,
+                "patan_pending": int(row["patan_pending"] or 0) if row else 0,
                 "last_sync_at": get_setting("last_sync_at", "") if is_admin else "",
                 "last_sync_status": get_setting("last_sync_status", "") if is_admin else "",
                 "last_sync_message": get_setting("last_sync_message", "") if is_admin else "",
@@ -4079,13 +4369,16 @@ def api_state():
 @login_required
 def api_registrations():
     q = request.args.get("q", "").strip()
+    section = request.args.get("section", "main").strip().lower()
+    cond = _PATAN_REG_COND if section == "patan" else ("1=1" if section == "all" else _MAIN_REG_COND)
     with db_conn() as con:
         rows = con.execute(
-            """
+            f"""
             SELECT r.*, s.name AS slab_name
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
-            WHERE (
+            WHERE {cond}
+              AND (
                 LOWER(r.name) LIKE LOWER(?)
                 OR LOWER(COALESCE(r.partner_name, '')) LIKE LOWER(?)
                 OR LOWER(r.email) LIKE LOWER(?)
@@ -4191,13 +4484,13 @@ def invoices_desk():
     with db_conn() as con:
         inv_rows = [dict(r) for r in con.execute("SELECT * FROM invoices ORDER BY id DESC LIMIT 300").fetchall()]
         reg_rows = con.execute(
-            """
+            f"""
             SELECT r.id, r.name, r.email, r.phone, r.amount, r.payment_status, r.payment_method,
                    r.ocr_reference, r.guest_count, r.partner_name, r.home_club,
                    s.name AS slab_name, s.price AS slab_price
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
-            WHERE r.payment_status != 'Rejected'
+            WHERE r.payment_status != 'Rejected' AND {_MAIN_REG_COND}
             ORDER BY CASE r.payment_status WHEN 'Pending' THEN 0 ELSE 1 END, r.id DESC
             """
         ).fetchall()
@@ -4984,11 +5277,11 @@ def export_rooms_csv():
 def clubs_leaderboard():
     with db_conn() as con:
         rows = con.execute(
-            """
+            f"""
             SELECT r.id, r.name, r.phone, r.home_club, r.amount, r.payment_status, r.guest_count, s.price AS slab_price
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
-            WHERE r.payment_status != 'Rejected'
+            WHERE r.payment_status != 'Rejected' AND {_MAIN_REG_COND}
             ORDER BY r.id DESC
             """
         ).fetchall()
@@ -5279,7 +5572,7 @@ def export_rooms_pdf():
 def _fetch_financial_pnl() -> dict[str, Any]:
     with db_conn() as con:
         reg_tot = con.execute(
-            """
+            f"""
             SELECT
                 COUNT(*) AS active_passes,
                 COALESCE(SUM(CASE WHEN payment_status = 'Paid' THEN 1 ELSE 0 END), 0) AS paid_passes,
@@ -5289,7 +5582,7 @@ def _fetch_financial_pnl() -> dict[str, Any]:
                 COALESCE(SUM(CASE WHEN payment_status = 'Pending' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS reg_pending
             FROM registrations r
             LEFT JOIN slabs s ON s.id = r.slab_id
-            WHERE payment_status != 'Rejected'
+            WHERE r.payment_status != 'Rejected' AND {_MAIN_REG_COND}
             """
         ).fetchone()
         slab_rows = con.execute(
@@ -5300,7 +5593,8 @@ def _fetch_financial_pnl() -> dict[str, Any]:
                    COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS paid_amt,
                    COALESCE(SUM(CASE WHEN r.payment_status = 'Pending' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS pend_amt
             FROM slabs s
-            LEFT JOIN registrations r ON r.slab_id = s.id AND r.payment_status != 'Rejected'
+            LEFT JOIN registrations r ON r.slab_id = s.id AND r.payment_status != 'Rejected' AND COALESCE(r.is_patan, 0) = 0
+            WHERE LOWER(s.name) != 'patan'
             GROUP BY s.id, s.name, s.price
             ORDER BY s.id
             """
@@ -5321,6 +5615,7 @@ def _fetch_financial_pnl() -> dict[str, Any]:
         inv_pend = con.execute(
             "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_amount), 0) AS amt FROM invoices WHERE invoice_status = 'Pending'"
         ).fetchone()
+        patan_summary = _fetch_patan_summary(con)
 
     budgets = _load_expense_budgets()
     exp_list = []
@@ -5364,6 +5659,7 @@ def _fetch_financial_pnl() -> dict[str, Any]:
         "projected_net": projected_net,
         "pending_invoices_count": int(inv_pend["cnt"] or 0) if inv_pend else 0,
         "pending_invoices_amount": int(inv_pend["amt"] or 0) if inv_pend else 0,
+        "patan_summary": patan_summary,
     }
 
 

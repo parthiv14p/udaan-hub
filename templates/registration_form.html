@@ -18,8 +18,13 @@
 <div class="card" style="max-width:900px">
   <form id="reg-entry-form" method="post" enctype="multipart/form-data">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="next" value="{{ next_url or '' }}">
 
     <div style="display:flex;gap:16px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);margin-bottom:16px">
+      <label class="check-row" style="font-size:13px">
+        <input id="f-is-patan" type="checkbox" name="is_patan" {% if is_patan %}checked{% endif %}>
+        Count in Dedicated Patan Section (separate from Main money &amp; names)
+      </label>
       <label class="check-row" style="font-size:13px">
         <input id="f-unclaimed" type="checkbox" name="is_unclaimed" {% if is_unclaimed %}checked{% endif %}>
         Unclaimed / Anonymous payment (no name or phone yet)
@@ -135,8 +140,20 @@
 
     <div class="actions-row" style="margin-top:20px">
       <button class="btn primary">Save registration</button>
-      <a class="btn" href="{{ url_for('main.registrations') }}">Cancel</a>
+      <a class="btn" href="{{ next_url or url_for('main.registrations') }}">Cancel</a>
     </div>
   </form>
 </div>
+<script>
+  (function () {
+    const slabEl = document.getElementById("f-slab");
+    const patanCb = document.getElementById("f-is-patan");
+    if (!slabEl || !patanCb) return;
+    slabEl.addEventListener("change", function () {
+      const opt = slabEl.options[slabEl.selectedIndex];
+      const sName = String(opt?.dataset?.name || opt?.textContent || "").toLowerCase();
+      if (sName.includes("patan")) patanCb.checked = true;
+    });
+  })();
+</script>
 {% endblock %}

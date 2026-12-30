@@ -15,6 +15,15 @@
   <p>Generated: {{ generated_at }} · Parthiv Patel | AI &amp; Software Developer | Founder : @KAVIQ</p>
 </div>
 
+{% if patan_summary and patan_summary.total > 0 %}
+  <div class="notice-banner no-print" style="justify-content:space-between">
+    <div>
+      <strong>Patan Accounting Excluded:</strong> {{ patan_summary.total }} Patan pass{{ '' if patan_summary.total == 1 else 'es' }} ({{ patan_summary.paid_amount|inr }} Paid · {{ patan_summary.pending_amount|inr }} Pending) are kept separate from this Main P&amp;L Balance Sheet.
+    </div>
+    <a class="btn small primary" href="{{ url_for('main.patan_section') }}">View Patan Section &rarr;</a>
+  </div>
+{% endif %}
+
 <section class="kpi-grid-5" style="margin-bottom:18px">
   <article class="kpi-card">
     <div class="kpi-circle-icon emerald">

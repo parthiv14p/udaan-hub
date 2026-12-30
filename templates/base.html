@@ -115,6 +115,16 @@
             </span>
           </a>
 
+          <a class="sidebar-link {{ 'active' if ep == 'main.patan_section' else '' }}" href="{{ url_for('main.patan_section') }}">
+            <span class="sidebar-link-main">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+              Patan Section
+            </span>
+            {% if badges.patan_total %}
+              <span class="nav-count">{{ badges.patan_total }}</span>
+            {% endif %}
+          </a>
+
           <a class="sidebar-link {{ 'active' if ep == 'main.payments' else '' }}" href="{{ url_for('main.payments') }}">
             <span class="sidebar-link-main">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
@@ -283,7 +293,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
       Expenses
     </a>
-    <button type="button" id="open-more-sheet" class="tab-item {{ 'active' if ep in ('main.invoices_desk', 'main.slabs', 'main.google_sync', 'main.account', 'main.sponsorships', 'main.activity', 'main.reconcile_payments', 'main.hotel_rooms', 'main.travel_manifest', 'main.financial_report', 'main.clubs_leaderboard', 'main.desk', 'main.catering_sheet', 'main.profile', 'main.member_profile') else '' }}">
+    <button type="button" id="open-more-sheet" class="tab-item {{ 'active' if ep in ('main.patan_section', 'main.invoices_desk', 'main.slabs', 'main.google_sync', 'main.account', 'main.sponsorships', 'main.activity', 'main.reconcile_payments', 'main.hotel_rooms', 'main.travel_manifest', 'main.financial_report', 'main.clubs_leaderboard', 'main.desk', 'main.catering_sheet', 'main.profile', 'main.member_profile') else '' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
       More
     </button>
@@ -312,6 +322,10 @@
         <a class="sheet-link" href="{{ url_for('main.profile') }}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           My Profile
+        </a>
+        <a class="sheet-link" href="{{ url_for('main.patan_section') }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          Patan Section
         </a>
         <a class="sheet-link" href="{{ url_for('main.sponsorships') }}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
@@ -490,6 +504,7 @@
         <div id="cmdk-list" class="cmdk-list">
           <a class="cmdk-item" href="{{ url_for('main.dashboard') }}"><strong>Dashboard</strong><span>Live revenue, slab charts &amp; zone overview</span></a>
           <a class="cmdk-item" href="{{ url_for('main.registrations') }}"><strong>Registrations</strong><span>Delegates, Pass IDs, zones &amp; food</span></a>
+          <a class="cmdk-item" href="{{ url_for('main.patan_section') }}"><strong>Patan Section</strong><span>Separate Patan ledger, Google Form &amp; money totals</span></a>
           <a class="cmdk-item" href="{{ url_for('main.payments') }}"><strong>Payments Review</strong><span>Verify UTRs, screenshots &amp; UPI QR</span></a>
           <a class="cmdk-item" href="{{ url_for('main.expenses') }}"><strong>Expenses</strong><span>Budgets, receipts &amp; category tracking</span></a>
           <a class="cmdk-item" href="{{ url_for('main.sponsorships') }}"><strong>Sponsorships</strong><span>Sponsor deals &amp; collections</span></a>
