@@ -141,6 +141,7 @@
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:2px">
                       <span class="sub-text mono" style="margin:0">UDAAN-{{ '%04d'|format(r.id) }}</span>
                       {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
+                      {% if r.is_patan == 2 %}<span class="pill neutral" title="Also counted in Patan Section">Also in Patan</span>{% endif %}
                       {% if not r.phone %}<span class="pill warning" title="No contact info recorded yet">Unclaimed</span>{% endif %}
                       {% if r.dup_invoice %}<span class="pill warning" title="Matches an Invoice Desk direct entry — safe to Merge">Invoice Match</span>{% endif %}
                       {% if r.dup_phone %}<span class="pill danger" title="Another registration uses this phone number">Dup Phone</span>{% endif %}
@@ -194,6 +195,12 @@
                     <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
                   {% endif %}
                   {% if current_role == 'admin' %}
+                    <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Move ' ~ r.name ~ ' to the dedicated Patan Section (separate from Main)?') }}">
+                      <input type="hidden" name="_csrf" value="{{ csrf }}">
+                      <input type="hidden" name="mode" value="{{ 'main' if r.is_patan == 2 else 'patan' }}">
+                      <input type="hidden" name="next" value="{{ url_for('main.registrations') }}">
+                      <button class="btn small ghost">{{ 'Unlink Patan' if r.is_patan == 2 else 'Move to Patan' }}</button>
+                    </form>
                     <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Delete {{ r.name }}'s registration?">
                       <input type="hidden" name="_csrf" value="{{ csrf }}">
                       <button class="btn small danger">Delete</button>
@@ -223,9 +230,10 @@
             <div style="min-width:0">
               <strong style="font-size:15px">{{ r.name }}{% if r.partner_name %} &amp; {{ r.partner_name }}{% endif %}</strong>
               <span class="sub-text mono">UDAAN-{{ '%04d'|format(r.id) }} · {{ r.phone or 'Unclaimed' }}</span>
-              {% if not r.phone or r.dup_phone or r.dup_utr or (r.guest_count and r.guest_count > 1) %}
+              {% if not r.phone or r.dup_phone or r.dup_utr or r.is_patan == 2 or (r.guest_count and r.guest_count > 1) %}
                 <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">
                   {% if r.guest_count and r.guest_count > 1 %}<span class="pill neutral">{{ r.guest_count }} Guests</span>{% endif %}
+                  {% if r.is_patan == 2 %}<span class="pill neutral">Also in Patan</span>{% endif %}
                   {% if not r.phone %}<span class="pill warning">Unclaimed</span>{% endif %}
                   {% if r.dup_phone %}<span class="pill danger">Dup Phone</span>{% endif %}
                   {% if r.dup_utr %}<span class="pill danger">Dup UTR</span>{% endif %}
@@ -264,6 +272,12 @@
             <button type="button" class="btn small {{ 'primary' if r.is_unclaimed else 'danger' }}" data-merge-open data-drop-id="{{ r.id }}" data-drop-name="{{ r.name }}" data-drop-meta="{{ r.slab_name }} · {{ r.effective_amount|inr }}{% if r.phone %} · {{ r.phone }}{% endif %}" data-is-unclaimed="{{ '1' if r.is_unclaimed else '0' }}">{{ 'Claim to Person' if r.is_unclaimed else 'Merge Dup' }}</button>
           {% endif %}
           {% if current_role == 'admin' %}
+            <form method="post" action="{{ url_for('main.toggle_patan_section', rid=r.id) }}" data-ajax data-confirm="{{ 'Remove ' ~ r.name ~ ' from Patan counting (keeps it in Main Hub)?' if r.is_patan == 2 else ('Move ' ~ r.name ~ ' to the dedicated Patan Section (separate from Main)?') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <input type="hidden" name="mode" value="{{ 'main' if r.is_patan == 2 else 'patan' }}">
+              <input type="hidden" name="next" value="{{ url_for('main.registrations') }}">
+              <button class="btn small ghost">{{ 'Unlink Patan' if r.is_patan == 2 else 'Move to Patan' }}</button>
+            </form>
             <form method="post" action="{{ url_for('main.delete_registration', rid=r.id) }}" data-ajax data-confirm="Permanently delete {{ r.name }} (UDAAN-{{ '%04d'|format(r.id) }})?">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
               <button class="btn small danger">Delete</button>

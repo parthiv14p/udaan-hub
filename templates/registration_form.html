@@ -23,7 +23,11 @@
     <div style="display:flex;gap:16px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border);margin-bottom:16px">
       <label class="check-row" style="font-size:13px">
         <input id="f-is-patan" type="checkbox" name="is_patan" {% if is_patan %}checked{% endif %}>
-        Count in Dedicated Patan Section (separate from Main money &amp; names)
+        Count in Dedicated Patan Section
+      </label>
+      <label class="check-row" style="font-size:13px">
+        <input id="f-is-patan-dual" type="checkbox" name="is_patan_dual" {% if is_patan_dual %}checked{% endif %}>
+        Also keep counted in Main Hub (Dual count)
       </label>
       <label class="check-row" style="font-size:13px">
         <input id="f-unclaimed" type="checkbox" name="is_unclaimed" {% if is_unclaimed %}checked{% endif %}>
@@ -148,12 +152,19 @@
   (function () {
     const slabEl = document.getElementById("f-slab");
     const patanCb = document.getElementById("f-is-patan");
-    if (!slabEl || !patanCb) return;
-    slabEl.addEventListener("change", function () {
-      const opt = slabEl.options[slabEl.selectedIndex];
-      const sName = String(opt?.dataset?.name || opt?.textContent || "").toLowerCase();
-      if (sName.includes("patan")) patanCb.checked = true;
-    });
+    const patanDualCb = document.getElementById("f-is-patan-dual");
+    if (slabEl && patanCb) {
+      slabEl.addEventListener("change", function () {
+        const opt = slabEl.options[slabEl.selectedIndex];
+        const sName = String(opt?.dataset?.name || opt?.textContent || "").toLowerCase();
+        if (sName.includes("patan")) patanCb.checked = true;
+      });
+    }
+    if (patanDualCb && patanCb) {
+      patanDualCb.addEventListener("change", function () {
+        if (patanDualCb.checked) patanCb.checked = true;
+      });
+    }
   })();
 </script>
 {% endblock %}

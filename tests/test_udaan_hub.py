@@ -3722,6 +3722,28 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(tog_back.status_code, 200)
         self.assertEqual(tog_back.get_json()["is_patan"], 1)
 
+        # Verify dual mode (is_patan=2): existing Main entry counts in BOTH Main & Patan without double-counting Catering
+        with db_mod.db_conn() as con:
+            main_row = con.execute("SELECT id FROM registrations WHERE name = 'Main Hub Patan Club Guest'").fetchone()
+            main_id = int(main_row["id"])
+        dual_res = self.client.post(
+            f"/registrations/{main_id}/toggle-patan",
+            data={"_csrf": csrf, "mode": "dual"},
+            headers={"Accept": "application/json"},
+        )
+        self.assertEqual(dual_res.status_code, 200)
+        self.assertEqual(dual_res.get_json()["is_patan"], 2)
+        state_dual = self.client.get("/api/state").get_json()
+        self.assertEqual(state_dual["total"], 1)  # Still in Main
+        self.assertEqual(state_dual["revenue"], 6555)
+        self.assertEqual(state_dual["patan_summary"]["total"], 4)  # Also counted in Patan (3 + 1)
+        self.assertEqual(state_dual["patan_summary"]["paid_amount"], 12555)  # 6000 + 6555
+        self.assertEqual(state_dual["headcount"], 1)
+        catering_dual = self.client.get("/catering-sheet").get_data(as_text=True)
+        self.assertIn("Includes 5 Patan guest", catering_dual)
+        # Switch back so role tests below stay unchanged
+        self.client.post(f"/registrations/{main_id}/toggle-patan", data={"_csrf": csrf, "mode": "main"}, headers={"Accept": "application/json"})
+
         # Role checks: finance can manage Patan money; viewer is read-only
         from werkzeug.security import generate_password_hash
 

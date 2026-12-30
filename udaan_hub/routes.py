@@ -156,8 +156,8 @@ def _actor_name() -> str:
     return str(session.get("username") or "admin")
 
 
-_MAIN_REG_COND = "COALESCE(r.is_patan, 0) = 0"
-_PATAN_REG_COND = "COALESCE(r.is_patan, 0) = 1"
+_MAIN_REG_COND = "COALESCE(r.is_patan, 0) IN (0, 2)"
+_PATAN_REG_COND = "COALESCE(r.is_patan, 0) IN (1, 2)"
 
 
 def _after_reg_redirect(fallback: str) -> str:
@@ -666,11 +666,11 @@ def inject_globals():
                     row = con.execute(
                         """
                         SELECT
-                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 0 THEN 1 ELSE 0 END), 0) AS total,
-                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 0 AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
+                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) IN (0, 2) THEN 1 ELSE 0 END), 0) AS total,
+                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) IN (0, 2) AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
                             COALESCE(SUM(CASE WHEN checked_in = 1 THEN 1 ELSE 0 END), 0) AS checked_in,
-                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 1 THEN 1 ELSE 0 END), 0) AS patan_total,
-                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 1 AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS patan_pending
+                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) IN (1, 2) THEN 1 ELSE 0 END), 0) AS patan_total,
+                            COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) IN (1, 2) AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS patan_pending
                         FROM registrations
                         """
                     ).fetchone()
@@ -963,7 +963,7 @@ def _fetch_dashboard_payload() -> dict[str, Any]:
                 COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS paid_revenue,
                 COALESCE(SUM(CASE WHEN r.payment_status != 'Rejected' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS expected_revenue
             FROM slabs s
-            LEFT JOIN registrations r ON r.slab_id = s.id AND COALESCE(r.is_patan, 0) = 0
+            LEFT JOIN registrations r ON r.slab_id = s.id AND COALESCE(r.is_patan, 0) IN (0, 2)
             WHERE LOWER(s.name) != 'patan'
             GROUP BY s.id, s.name, s.price, s.is_open, s.email_badge, s.email_subject, s.email_body
             ORDER BY s.id
@@ -1371,20 +1371,33 @@ def patan_section():
 @login_required
 @role_required("admin")
 def toggle_patan_section(rid: int):
+    mode = (request.form.get("mode") or request.args.get("mode") or "").strip().lower()
     with db_conn() as con:
         row = con.execute("SELECT id, name, is_patan FROM registrations WHERE id = ?", (rid,)).fetchone()
         if not row:
             abort(404)
-        nxt = 0 if int(row["is_patan"] or 0) == 1 else 1
+        cur = int(row["is_patan"] or 0)
+        if mode == "main":
+            nxt = 0
+        elif mode == "patan":
+            nxt = 1
+        elif mode == "dual":
+            nxt = 2
+        else:
+            nxt = 0 if cur in (1, 2) else 1
         con.execute("UPDATE registrations SET is_patan = ? WHERE id = ?", (nxt, rid))
-    dest_label = "Patan Section" if nxt == 1 else "Main Hub"
-    msg = f"{row['name']} (UDAAN-{rid:04d}) moved to {dest_label}."
-    record_audit(_actor_name(), f"Moved to {dest_label}", f"UDAAN-{rid:04d} · {row['name']}")
+    dest_label = (
+        "Both Main Hub & Patan Section"
+        if nxt == 2
+        else ("Patan Section" if nxt == 1 else "Main Hub")
+    )
+    msg = f"{row['name']} (UDAAN-{rid:04d}) updated to {dest_label}."
+    record_audit(_actor_name(), f"Updated section: {dest_label}", f"UDAAN-{rid:04d} · {row['name']}")
     publish_event("registration_updated", msg, scope="all", extra={"id": rid, "is_patan": nxt})
     if _is_json_request():
         return jsonify({"ok": True, "id": rid, "is_patan": nxt, "message": msg})
     flash(msg, "success")
-    return redirect(_after_reg_redirect(url_for("main.patan_section") if nxt == 1 else url_for("main.registrations")))
+    return redirect(_after_reg_redirect(url_for("main.patan_section") if nxt in (1, 2) else url_for("main.registrations")))
 
 
 @bp.route("/registrations/import", methods=["GET", "POST"])
@@ -1443,6 +1456,7 @@ def registration_form(rid: int | None = None):
         is_unclaimed = request.form.get("is_unclaimed") == "on"
         allow_closed = request.form.get("allow_closed") == "on" or is_unclaimed
         is_patan_checked = request.form.get("is_patan") == "on"
+        is_patan_dual = request.form.get("is_patan_dual") == "on"
         name = request.form.get("name", "").strip()
         email = request.form.get("email", "").strip()
         phone = request.form.get("phone", "").strip()
@@ -1490,23 +1504,28 @@ def registration_form(rid: int | None = None):
             "id_file": row["id_file"] if row else None,
             "payment_file_url": row["payment_file_url"] if row else None,
             "id_file_url": row["id_file_url"] if row else None,
-            "is_patan": 1 if is_patan_checked else 0,
+            "is_patan": 2 if (is_patan_checked and is_patan_dual) else (1 if is_patan_checked else 0),
         }
 
         if not slab_id or (not is_unclaimed and (not name or not phone)):
             flash("Name, phone, and registration slab are required.", "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row), is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=is_patan_checked)
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row), is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=is_patan_checked, is_patan_dual=is_patan_dual)
 
         slab = next((s for s in slabs if s["id"] == slab_id), None)
         if not slab:
             abort(400)
-        is_patan_flag = 1 if (is_patan_checked or (not row and "patan" in str(slab["name"] or "").lower())) else 0
+        if is_patan_checked and is_patan_dual:
+            is_patan_flag = 2
+        elif is_patan_checked or (not row and "patan" in str(slab["name"] or "").lower()):
+            is_patan_flag = 1
+        else:
+            is_patan_flag = 0
         if not row and not slab["is_open"] and not allow_closed:
             flash("This registration slab is currently closed.", "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False, is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=bool(is_patan_flag))
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False, is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=bool(is_patan_flag), is_patan_dual=(is_patan_flag == 2))
         if not row and slab["price"] is None and (override_amount is None or override_amount < 0):
             flash("This slab price is still TBD. Set a price in Slab Management first or enter Amount (INR).", "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False, is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=bool(is_patan_flag))
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=False, is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=bool(is_patan_flag), is_patan_dual=(is_patan_flag == 2))
 
         guest_count = raw_gc if (raw_gc and raw_gc >= 1) else (2 if "couple" in str(slab["name"]).lower() else 1)
         resolved_amount = (
@@ -1520,7 +1539,7 @@ def registration_form(rid: int | None = None):
             id_file = save_upload(request.files.get("id_file"))
         except ValueError as exc:
             flash(str(exc), "error")
-            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row), is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=bool(is_patan_flag))
+            return render_template("registration_form.html", row=draft, slabs=slabs, is_edit=bool(row), is_unclaimed=is_unclaimed, allow_closed=allow_closed, is_patan=bool(is_patan_flag), is_patan_dual=(is_patan_flag == 2))
 
         target_rid = rid
         audit_entry: tuple[str, str, str] | None = None
@@ -1635,7 +1654,7 @@ def registration_form(rid: int | None = None):
         return redirect(
             _safe_next_url(
                 request.form.get("next"),
-                url_for("main.patan_section") if is_patan_flag else url_for("main.registrations"),
+                url_for("main.patan_section") if is_patan_flag == 1 else url_for("main.registrations"),
             )
         )
 
@@ -1663,7 +1682,9 @@ def registration_form(rid: int | None = None):
             "is_patan": 1 if prefill_patan else 0,
         }
 
-    is_patan_state = bool(row["is_patan"]) if row else prefill_patan
+    raw_patan_val = int(row["is_patan"] or 0) if row else (1 if prefill_patan else 0)
+    is_patan_state = raw_patan_val in (1, 2)
+    is_patan_dual_state = raw_patan_val == 2
     return render_template(
         "registration_form.html",
         row=preset_row,
@@ -1672,9 +1693,10 @@ def registration_form(rid: int | None = None):
         is_unclaimed=prefill_unclaimed,
         allow_closed=prefill_unclaimed,
         is_patan=is_patan_state,
+        is_patan_dual=is_patan_dual_state,
         next_url=_safe_next_url(
             request.args.get("next"),
-            url_for("main.patan_section") if is_patan_state else url_for("main.registrations"),
+            url_for("main.patan_section") if raw_patan_val == 1 else url_for("main.registrations"),
         ),
     )
 
@@ -1959,7 +1981,7 @@ def catering_sheet():
     patan_heads = sum(
         max(1, int(r["guest_count"] or 1))
         for r in rows
-        if int(r["is_patan"] or 0) == 1 and r["payment_status"] != "Rejected"
+        if int(r["is_patan"] or 0) in (1, 2) and r["payment_status"] != "Rejected"
     )
     catering_copy_text = format_catering_report(breakdowns, total_heads, active_passes, paid_passes, pending_passes)
     couple_notes = [
@@ -4322,10 +4344,10 @@ def api_state():
             row = con.execute(
                 """
                 SELECT
-                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 0 THEN 1 ELSE 0 END), 0) AS total,
-                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 0 AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
-                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 1 THEN 1 ELSE 0 END), 0) AS patan_total,
-                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) = 1 AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS patan_pending
+                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) IN (0, 2) THEN 1 ELSE 0 END), 0) AS total,
+                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) IN (0, 2) AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS pending,
+                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) IN (1, 2) THEN 1 ELSE 0 END), 0) AS patan_total,
+                    COALESCE(SUM(CASE WHEN COALESCE(is_patan, 0) IN (1, 2) AND payment_status = 'Pending' THEN 1 ELSE 0 END), 0) AS patan_pending
                 FROM registrations
                 """
             ).fetchone()
@@ -5593,7 +5615,7 @@ def _fetch_financial_pnl() -> dict[str, Any]:
                    COALESCE(SUM(CASE WHEN r.payment_status = 'Paid' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS paid_amt,
                    COALESCE(SUM(CASE WHEN r.payment_status = 'Pending' THEN COALESCE(r.amount, s.price, 0) ELSE 0 END), 0) AS pend_amt
             FROM slabs s
-            LEFT JOIN registrations r ON r.slab_id = s.id AND r.payment_status != 'Rejected' AND COALESCE(r.is_patan, 0) = 0
+            LEFT JOIN registrations r ON r.slab_id = s.id AND r.payment_status != 'Rejected' AND COALESCE(r.is_patan, 0) IN (0, 2)
             WHERE LOWER(s.name) != 'patan'
             GROUP BY s.id, s.name, s.price
             ORDER BY s.id
