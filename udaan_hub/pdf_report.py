@@ -454,6 +454,258 @@ def _assemble_pdf(pages: list[_VectorPage]) -> io.BytesIO:
     return buf
 
 
+_LINE_H = 10.0
+_TD_FS = 7.4
+_TH_FS = 7.6
+_PILL_FS = 6.8
+_TH_H = 24.0
+_CELL_PAD_X = 5.5
+
+
+def _prepare_table(
+    headers: list[str],
+    rows: list[list[Any]],
+    *,
+    inner_w: float,
+    totals_row: list[Any] | None = None,
+    col_weights: list[float] | None = None,
+    pill_cols: set[int] | None = None,
+) -> dict[str, Any]:
+    """Compute column widths, wrapped cell lines, pill styles, and totals layout for a table."""
+    n_cols = max(1, len(headers))
+    weights = list(col_weights) if col_weights and len(col_weights) == n_cols else [1.0] * n_cols
+    tot_w = sum(weights) or float(n_cols)
+    col_widths = [(cw / tot_w) * inner_w for cw in weights]
+    col_widths[-1] += inner_w - sum(col_widths)
+
+    pill_set = set(pill_cols or set())
+    num_cols = {
+        c_i for c_i, hdr in enumerate(headers)
+        if _is_numeric_col(hdr, rows, c_i, c_i in pill_set)
+    }
+
+    prepared_rows: list[tuple[float, list[tuple[bool, list[str], tuple[str, str, str] | None]]]] = []
+    for r in rows:
+        cells: list[tuple[bool, list[str], tuple[str, str, str] | None]] = []
+        max_lines = 1
+        for c_i in range(n_cols):
+            cw = col_widths[c_i]
+            raw_val = r[c_i] if c_i < len(r) else ""
+            txt_val = _normalize_text(raw_val)
+            p_style = _pill_colors(txt_val) if c_i in pill_set else None
+            if p_style:
+                p_txt = _fit_ellipsis(txt_val, _PILL_FS, max(10.0, cw - 12.0), bold=True)
+                cells.append((True, [p_txt], p_style))
+            else:
+                is_bold = c_i == 0
+                avail_w = max(12.0, cw - _CELL_PAD_X * 2.0)
+                wrapped = _wrap_text(txt_val, _TD_FS, avail_w, bold=is_bold, max_lines=3)
+                max_lines = max(max_lines, len(wrapped))
+                cells.append((False, wrapped, None))
+        r_h = max(21.0, 9.0 + max_lines * _LINE_H)
+        prepared_rows.append((r_h, cells))
+
+    totals_prepared: tuple[float, list[list[str]]] | None = None
+    if totals_row:
+        t_cells: list[list[str]] = []
+        t_max_lines = 1
+        for c_i in range(n_cols):
+            cw = col_widths[c_i]
+            val = _normalize_text(totals_row[c_i] if c_i < len(totals_row) else "")
+            wrapped = _wrap_text(val, _TH_FS, max(12.0, cw - _CELL_PAD_X * 2.0), bold=True, max_lines=2)
+            t_max_lines = max(t_max_lines, len(wrapped))
+            t_cells.append(wrapped)
+        t_h = max(24.0, 10.0 + t_max_lines * 10.2)
+        totals_prepared = (t_h, t_cells)
+
+    return {
+        "headers": headers,
+        "n_cols": n_cols,
+        "col_widths": col_widths,
+        "pill_set": pill_set,
+        "num_cols": num_cols,
+        "prepared_rows": prepared_rows,
+        "totals_prepared": totals_prepared,
+    }
+
+
+def _draw_page_chrome(
+    vp: _VectorPage,
+    *,
+    w: float,
+    h: float,
+    margin: float,
+    inner_w: float,
+    title: str,
+    subtitle: str,
+    gen_str: str,
+    right_meta: str,
+    is_first: bool,
+    kpis: list[tuple[str, str, str]] | None = None,
+) -> float:
+    """Render page background, executive banner, optional KPI cards, and return next Y coordinate."""
+    vp.rect(0, 0, w, h, fill="#f8fafc")
+    hdr_h = 68.0 if is_first else 44.0
+    vp.rect(0, 0, w, hdr_h, fill="#0f172a")
+    vp.rect(0, hdr_h - 3.5, w * 0.56, 3.5, fill="#4f46e5")
+    vp.rect(w * 0.56, hdr_h - 3.5, w * 0.44, 3.5, fill="#f59e0b")
+
+    tag_txt = "UDAAN : HIGH FIVE  ·  JAISALMER"
+    tag_fs = 7.2
+    tag_w = _text_width(tag_txt, tag_fs, bold=True) + 16.0
+    tag_y = 9.5 if is_first else 12.5
+    vp.rounded_rect(margin, tag_y, tag_w, 15.0, 7.5, fill="#312e81", stroke="#818cf8", lw=0.6)
+    vp.text(margin + 8.0, tag_y + 10.1, tag_txt, size=tag_fs, bold=True, color="#fde68a")
+
+    if is_first:
+        fit_title = _fit_ellipsis(title, 16.5, inner_w * 0.58, bold=True)
+        vp.text(margin, 49.0, fit_title, size=16.5, bold=True, color="#ffffff")
+        fit_sub = _fit_ellipsis(subtitle, 8.2, inner_w * 0.46, bold=False)
+        vp.text(w - margin, 22.0, fit_sub, size=8.2, bold=False, color="#cbd5e1", align="right")
+        vp.text(w - margin, 38.0, right_meta, size=8.2, bold=True, color="#93c5fd", align="right")
+        y = hdr_h + 11.0
+        if kpis:
+            gap = 9.0
+            card_w = (inner_w - gap * (len(kpis) - 1)) / len(kpis)
+            card_h = 46.0
+            for k_i, (k_lbl, k_val, k_hex) in enumerate(kpis):
+                cx1 = margin + k_i * (card_w + gap)
+                vp.rounded_rect(cx1, y, card_w, card_h, 6.0, fill="#ffffff", stroke="#e2e8f0", lw=0.7)
+                vp.rounded_rect(cx1, y, 4.5, card_h, 2.2, fill=k_hex)
+                lbl_fit = _fit_ellipsis(k_lbl, 7.2, card_w - 18.0, bold=True)
+                val_fit = _fit_ellipsis(k_val, 13.0, card_w - 18.0, bold=True)
+                vp.text(cx1 + 11.0, y + 17.0, lbl_fit, size=7.2, bold=True, color="#64748b")
+                vp.text(cx1 + 11.0, y + 36.0, val_fit, size=13.0, bold=True, color="#0f172a")
+            y += card_h + 11.0
+        return y
+
+    cont_lbl = _fit_ellipsis(f"{title} (Continued)", 10.5, inner_w - tag_w - 140.0, bold=True)
+    vp.text(margin + tag_w + 10.0, 23.5, cont_lbl, size=10.5, bold=True, color="#ffffff")
+    vp.text(w - margin, 23.0, gen_str, size=8.0, bold=False, color="#cbd5e1", align="right")
+    return hdr_h + 10.0
+
+
+def _draw_section_banner(
+    vp: _VectorPage,
+    *,
+    margin: float,
+    y: float,
+    inner_w: float,
+    heading: str,
+    subheading: str = "",
+    accent: str = "#4f46e5",
+) -> float:
+    """Draw a sleek section header strip above a table in multi-section reports."""
+    banner_h = 25.0
+    vp.rounded_rect(margin, y, inner_w, banner_h, 5.5, fill="#eef2ff", stroke="#c7d2fe", lw=0.65)
+    vp.rounded_rect(margin, y, 4.5, banner_h, 2.2, fill=accent)
+    sub_w = min(inner_w * 0.45, _text_width(subheading, 7.4, bold=True) + 14.0) if subheading else 0.0
+    fit_h = _fit_ellipsis(heading, 9.6, max(80.0, inner_w - sub_w - 22.0), bold=True)
+    vp.text(margin + 11.0, y + 16.0, fit_h, size=9.6, bold=True, color="#0f172a")
+    if subheading:
+        fit_sub = _fit_ellipsis(subheading, 7.4, max(60.0, inner_w * 0.45), bold=True)
+        vp.text(margin + inner_w - 10.0, y + 15.8, fit_sub, size=7.4, bold=True, color=accent, align="right")
+    return y + banner_h + 5.0
+
+
+def _draw_table_header(vp: _VectorPage, spec: dict[str, Any], margin: float, y: float, inner_w: float, header_bg: str = "#1e293b") -> float:
+    vp.rounded_rect(margin, y, inner_w, _TH_H, 5.0, fill=header_bg)
+    vp.rect(margin, y + _TH_H - 6.0, inner_w, 6.0, fill=header_bg)
+    cx = margin
+    col_widths = spec["col_widths"]
+    pill_set = spec["pill_set"]
+    num_cols = spec["num_cols"]
+    for c_i, h_txt in enumerate(spec["headers"]):
+        cw = col_widths[c_i]
+        txt = _fit_ellipsis(h_txt, _TH_FS, cw - _CELL_PAD_X * 2.0, bold=True)
+        if c_i in pill_set:
+            vp.text(cx + cw / 2.0, y + 14.8, txt, size=_TH_FS, bold=True, color="#ffffff", align="center")
+        elif c_i in num_cols:
+            vp.text(cx + cw - _CELL_PAD_X, y + 14.8, txt, size=_TH_FS, bold=True, color="#ffffff", align="right")
+        else:
+            vp.text(cx + _CELL_PAD_X, y + 14.8, txt, size=_TH_FS, bold=True, color="#ffffff", align="left")
+        cx += cw
+    return y + _TH_H
+
+
+def _draw_data_row(vp: _VectorPage, spec: dict[str, Any], row_tuple: tuple[float, list[Any]], margin: float, y: float, inner_w: float, stripe: int) -> float:
+    row_h, cells = row_tuple
+    bg = "#ffffff" if (stripe % 2 == 0) else "#f8fafc"
+    vp.rect(margin, y, inner_w, row_h, fill=bg)
+    vp.line(margin, y + row_h, margin + inner_w, y + row_h, color="#e2e8f0", lw=0.5)
+
+    cx = margin
+    col_widths = spec["col_widths"]
+    num_cols = spec["num_cols"]
+    for c_i in range(spec["n_cols"]):
+        cw = col_widths[c_i]
+        if c_i > 0:
+            vp.line(cx, y, cx, y + row_h, color="#f1f5f9", lw=0.4)
+        is_pill, lines, p_style = cells[c_i]
+        if is_pill and p_style:
+            p_bg, p_fg, p_bd = p_style
+            p_txt = lines[0]
+            tw = _text_width(p_txt, _PILL_FS, bold=True)
+            pw = min(cw - 6.0, tw + 12.0)
+            ph = 14.5
+            px = cx + (cw - pw) / 2.0
+            py = y + (row_h - ph) / 2.0
+            vp.rounded_rect(px, py, pw, ph, 7.0, fill=p_bg, stroke=p_bd, lw=0.55)
+            vp.text(cx + cw / 2.0, py + 9.6, p_txt, size=_PILL_FS, bold=True, color=p_fg, align="center")
+        else:
+            is_bold = c_i == 0
+            t_col = "#0f172a" if is_bold else "#334155"
+            n_lines = len(lines)
+            block_h = n_lines * _LINE_H
+            first_base = y + (row_h - block_h) / 2.0 + 7.5
+            for l_i, line_str in enumerate(lines):
+                ly = first_base + l_i * _LINE_H
+                if c_i in num_cols:
+                    vp.text(cx + cw - _CELL_PAD_X, ly, line_str, size=_TD_FS, bold=is_bold, color=t_col, align="right")
+                else:
+                    vp.text(cx + _CELL_PAD_X, ly, line_str, size=_TD_FS, bold=is_bold, color=t_col, align="left")
+        cx += cw
+    return y + row_h
+
+
+def _draw_totals_band(vp: _VectorPage, spec: dict[str, Any], margin: float, y: float, inner_w: float, accent: str = "#4f46e5") -> float:
+    t_h, t_cells = spec["totals_prepared"]
+    y += 3.5
+    vp.rounded_rect(margin, y, inner_w, t_h, 5.0, fill="#eef2ff", stroke=accent, lw=1.1)
+    cx = margin
+    col_widths = spec["col_widths"]
+    pill_set = spec["pill_set"]
+    num_cols = spec["num_cols"]
+    for c_i in range(spec["n_cols"]):
+        cw = col_widths[c_i]
+        lines = t_cells[c_i]
+        n_lines = len(lines)
+        block_h = n_lines * 10.2
+        first_base = y + (t_h - block_h) / 2.0 + 7.8
+        for l_i, line_str in enumerate(lines):
+            if not line_str:
+                continue
+            ly = first_base + l_i * 10.2
+            if c_i in pill_set:
+                vp.text(cx + cw / 2.0, ly, line_str, size=_TH_FS, bold=True, color="#312e81", align="center")
+            elif c_i in num_cols:
+                vp.text(cx + cw - _CELL_PAD_X, ly, line_str, size=_TH_FS, bold=True, color="#312e81", align="right")
+            else:
+                vp.text(cx + _CELL_PAD_X, ly, line_str, size=_TH_FS, bold=True, color="#312e81", align="left")
+        cx += cw
+    return y + t_h
+
+
+def _apply_footers(pages: list[_VectorPage], margin: float, w: float, footer_y: float) -> None:
+    total_pages = len(pages)
+    wm_txt = _normalize_text(DEVELOPER_WATERMARK)
+    for p_i, p in enumerate(pages, start=1):
+        p.line(margin, footer_y, w - margin, footer_y, color="#cbd5e1", lw=0.6)
+        p.text(margin, footer_y + 13.0, "UDAAN : HIGH FIVE  ·  Official PDF Report", size=7.2, bold=False, color="#64748b", align="left")
+        p.text(w / 2.0, footer_y + 13.0, wm_txt, size=7.4, bold=True, color="#4f46e5", align="center")
+        p.text(w - margin, footer_y + 13.0, f"Page {p_i} of {total_pages}", size=7.2, bold=True, color="#475569", align="right")
+
+
 def render_vector_report_pdf(
     title: str,
     subtitle: str,
@@ -470,139 +722,46 @@ def render_vector_report_pdf(
     w, h = (841.89, 595.28) if landscape else (595.28, 841.89)
     margin = 24.0
     inner_w = w - margin * 2.0
-    n_cols = max(1, len(headers))
-
-    weights = list(col_weights) if col_weights and len(col_weights) == n_cols else [1.0] * n_cols
-    tot_w = sum(weights) or float(n_cols)
-    col_widths = [(cw / tot_w) * inner_w for cw in weights]
-    col_widths[-1] += inner_w - sum(col_widths)
-
-    pill_set = set(pill_cols or set())
-    num_cols = {
-        c_i for c_i, hdr in enumerate(headers)
-        if _is_numeric_col(hdr, rows, c_i, c_i in pill_set)
-    }
-
     gen_str = format_ist_display(now_ist_iso())
     kpis = (kpi_cards or [])[:5]
     footer_y = h - 30.0
-    th_h = 24.0
-    line_h = 10.0
-    td_fs = 7.4
-    th_fs = 7.6
-    pill_fs = 6.8
-    cell_pad_x = 5.5
+    limit_y = footer_y - 10.0
 
-    # Pre-compute wrapped lines & exact height for every data row so rows wrap cleanly and never clip
-    prepared_rows: list[tuple[float, list[tuple[bool, list[str], tuple[str, str, str] | None]]]] = []
-    for r in rows:
-        cells: list[tuple[bool, list[str], tuple[str, str, str] | None]] = []
-        max_lines = 1
-        for c_i in range(n_cols):
-            cw = col_widths[c_i]
-            raw_val = r[c_i] if c_i < len(r) else ""
-            txt_val = _normalize_text(raw_val)
-            p_style = _pill_colors(txt_val) if c_i in pill_set else None
-            if p_style:
-                p_txt = _fit_ellipsis(txt_val, pill_fs, max(10.0, cw - 12.0), bold=True)
-                cells.append((True, [p_txt], p_style))
-            else:
-                is_bold = c_i == 0
-                avail_w = max(12.0, cw - cell_pad_x * 2.0)
-                wrapped = _wrap_text(txt_val, td_fs, avail_w, bold=is_bold, max_lines=3)
-                max_lines = max(max_lines, len(wrapped))
-                cells.append((False, wrapped, None))
-        r_h = max(21.0, 9.0 + max_lines * line_h)
-        prepared_rows.append((r_h, cells))
-
-    # Pre-compute totals row height (if present)
-    totals_prepared: tuple[float, list[list[str]]] | None = None
-    if totals_row:
-        t_cells: list[list[str]] = []
-        t_max_lines = 1
-        for c_i in range(n_cols):
-            cw = col_widths[c_i]
-            val = _normalize_text(totals_row[c_i] if c_i < len(totals_row) else "")
-            wrapped = _wrap_text(val, th_fs, max(12.0, cw - cell_pad_x * 2.0), bold=True, max_lines=2)
-            t_max_lines = max(t_max_lines, len(wrapped))
-            t_cells.append(wrapped)
-        t_h = max(24.0, 10.0 + t_max_lines * 10.2)
-        totals_prepared = (t_h, t_cells)
+    spec = _prepare_table(
+        headers,
+        rows,
+        inner_w=inner_w,
+        totals_row=totals_row,
+        col_weights=col_weights,
+        pill_cols=pill_cols,
+    )
+    prepared_rows = spec["prepared_rows"]
+    totals_prepared = spec["totals_prepared"]
+    total_rows = len(prepared_rows)
+    tot_reserve = (totals_prepared[0] + 6.0) if totals_prepared else 0.0
 
     pages: list[_VectorPage] = []
     idx = 0
-    total_rows = len(prepared_rows)
 
     while True:
         is_first = len(pages) == 0
         vp = _VectorPage(w, h)
-        vp.rect(0, 0, w, h, fill="#f8fafc")
+        y = _draw_page_chrome(
+            vp,
+            w=w,
+            h=h,
+            margin=margin,
+            inner_w=inner_w,
+            title=title,
+            subtitle=subtitle,
+            gen_str=gen_str,
+            right_meta=f"Generated: {gen_str}   |   Records: {total_rows}",
+            is_first=is_first,
+            kpis=kpis if is_first else None,
+        )
 
-        # Executive Header Banner
-        hdr_h = 68.0 if is_first else 44.0
-        vp.rect(0, 0, w, hdr_h, fill="#0f172a")
-        vp.rect(0, hdr_h - 3.5, w * 0.56, 3.5, fill="#4f46e5")
-        vp.rect(w * 0.56, hdr_h - 3.5, w * 0.44, 3.5, fill="#f59e0b")
-
-        tag_txt = "UDAAN : HIGH FIVE  ·  JAISALMER"
-        tag_fs = 7.2
-        tag_w = _text_width(tag_txt, tag_fs, bold=True) + 16.0
-        tag_y = 9.5 if is_first else 12.5
-        vp.rounded_rect(margin, tag_y, tag_w, 15.0, 7.5, fill="#312e81", stroke="#818cf8", lw=0.6)
-        vp.text(margin + 8.0, tag_y + 10.1, tag_txt, size=tag_fs, bold=True, color="#fde68a")
-
-        if is_first:
-            title_max_w = inner_w * 0.58
-            fit_title = _fit_ellipsis(title, 16.5, title_max_w, bold=True)
-            vp.text(margin, 49.0, fit_title, size=16.5, bold=True, color="#ffffff")
-
-            sub_max_w = inner_w * 0.46
-            fit_sub = _fit_ellipsis(subtitle, 8.2, sub_max_w, bold=False)
-            vp.text(w - margin, 22.0, fit_sub, size=8.2, bold=False, color="#cbd5e1", align="right")
-            gen_lbl = f"Generated: {gen_str}   |   Records: {total_rows}"
-            vp.text(w - margin, 38.0, gen_lbl, size=8.2, bold=True, color="#93c5fd", align="right")
-            y = hdr_h + 11.0
-        else:
-            cont_lbl = _fit_ellipsis(f"{title} (Continued)", 10.5, inner_w - tag_w - 140.0, bold=True)
-            vp.text(margin + tag_w + 10.0, 23.5, cont_lbl, size=10.5, bold=True, color="#ffffff")
-            vp.text(w - margin, 23.0, gen_str, size=8.0, bold=False, color="#cbd5e1", align="right")
-            y = hdr_h + 10.0
-
-        # Colorful KPI Summary Cards (Page 1 only)
-        if is_first and kpis:
-            gap = 9.0
-            card_w = (inner_w - gap * (len(kpis) - 1)) / len(kpis)
-            card_h = 46.0
-            for k_i, (k_lbl, k_val, k_hex) in enumerate(kpis):
-                cx1 = margin + k_i * (card_w + gap)
-                vp.rounded_rect(cx1, y, card_w, card_h, 6.0, fill="#ffffff", stroke="#e2e8f0", lw=0.7)
-                vp.rounded_rect(cx1, y, 4.5, card_h, 2.2, fill=k_hex)
-                lbl_fit = _fit_ellipsis(k_lbl, 7.2, card_w - 18.0, bold=True)
-                val_fit = _fit_ellipsis(k_val, 13.0, card_w - 18.0, bold=True)
-                vp.text(cx1 + 11.0, y + 17.0, lbl_fit, size=7.2, bold=True, color="#64748b")
-                vp.text(cx1 + 11.0, y + 36.0, val_fit, size=13.0, bold=True, color="#0f172a")
-            y += card_h + 11.0
-
-        # Table Header Row
         table_top = y
-        vp.rounded_rect(margin, y, inner_w, th_h, 5.0, fill="#1e293b")
-        vp.rect(margin, y + th_h - 6.0, inner_w, 6.0, fill="#1e293b")
-        cx = margin
-        for c_i, h_txt in enumerate(headers):
-            cw = col_widths[c_i]
-            txt = _fit_ellipsis(h_txt, th_fs, cw - cell_pad_x * 2.0, bold=True)
-            if c_i in pill_set:
-                vp.text(cx + cw / 2.0, y + 14.8, txt, size=th_fs, bold=True, color="#ffffff", align="center")
-            elif c_i in num_cols:
-                vp.text(cx + cw - cell_pad_x, y + 14.8, txt, size=th_fs, bold=True, color="#ffffff", align="right")
-            else:
-                vp.text(cx + cell_pad_x, y + 14.8, txt, size=th_fs, bold=True, color="#ffffff", align="left")
-            cx += cw
-        y += th_h
-
-        # Render Rows onto Current Page
-        tot_reserve = (totals_prepared[0] + 6.0) if totals_prepared else 0.0
-        limit_y = footer_y - 10.0
+        y = _draw_table_header(vp, spec, margin, y, inner_w)
 
         if total_rows == 0 and is_first:
             vp.rect(margin, y, inner_w, 34.0, fill="#ffffff")
@@ -612,95 +771,161 @@ def render_vector_report_pdf(
         else:
             row_start = idx
             while idx < total_rows:
-                row_h, cells = prepared_rows[idx]
+                row_h = prepared_rows[idx][0]
                 is_last_row = idx == total_rows - 1
                 needed = row_h + (tot_reserve if is_last_row else 0.0)
                 if (y + needed) > limit_y and idx > row_start:
                     break
                 if (y + row_h) > limit_y and idx > row_start:
                     break
-
-                bg = "#ffffff" if ((idx - row_start) % 2 == 0) else "#f8fafc"
-                vp.rect(margin, y, inner_w, row_h, fill=bg)
-                vp.line(margin, y + row_h, margin + inner_w, y + row_h, color="#e2e8f0", lw=0.5)
-
-                cx = margin
-                for c_i in range(n_cols):
-                    cw = col_widths[c_i]
-                    if c_i > 0:
-                        vp.line(cx, y, cx, y + row_h, color="#f1f5f9", lw=0.4)
-                    is_pill, lines, p_style = cells[c_i]
-                    if is_pill and p_style:
-                        p_bg, p_fg, p_bd = p_style
-                        p_txt = lines[0]
-                        tw = _text_width(p_txt, pill_fs, bold=True)
-                        pw = min(cw - 6.0, tw + 12.0)
-                        ph = 14.5
-                        px = cx + (cw - pw) / 2.0
-                        py = y + (row_h - ph) / 2.0
-                        vp.rounded_rect(px, py, pw, ph, 7.0, fill=p_bg, stroke=p_bd, lw=0.55)
-                        vp.text(cx + cw / 2.0, py + 9.6, p_txt, size=pill_fs, bold=True, color=p_fg, align="center")
-                    else:
-                        is_bold = c_i == 0
-                        t_col = "#0f172a" if is_bold else "#334155"
-                        n_lines = len(lines)
-                        block_h = n_lines * line_h
-                        first_base = y + (row_h - block_h) / 2.0 + 7.5
-                        for l_i, line_str in enumerate(lines):
-                            ly = first_base + l_i * line_h
-                            if c_i in num_cols:
-                                vp.text(cx + cw - cell_pad_x, ly, line_str, size=td_fs, bold=is_bold, color=t_col, align="right")
-                            else:
-                                vp.text(cx + cell_pad_x, ly, line_str, size=td_fs, bold=is_bold, color=t_col, align="left")
-                    cx += cw
-
-                y += row_h
+                y = _draw_data_row(vp, spec, prepared_rows[idx], margin, y, inner_w, idx - row_start)
                 idx += 1
 
-        # Draw Totals Row cleanly once all data rows are drawn
         draw_totals_here = idx >= total_rows and totals_prepared is not None and (y + totals_prepared[0] + 4.0) <= limit_y
+        vp.line(margin, table_top + _TH_H, margin, y, color="#cbd5e1", lw=0.7)
+        vp.line(margin + inner_w, table_top + _TH_H, margin + inner_w, y, color="#cbd5e1", lw=0.7)
         if not draw_totals_here:
-            # Close table side & bottom borders cleanly before footer
-            vp.line(margin, table_top + th_h, margin, y, color="#cbd5e1", lw=0.7)
-            vp.line(margin + inner_w, table_top + th_h, margin + inner_w, y, color="#cbd5e1", lw=0.7)
             vp.line(margin, y, margin + inner_w, y, color="#cbd5e1", lw=0.7)
         else:
-            vp.line(margin, table_top + th_h, margin, y, color="#cbd5e1", lw=0.7)
-            vp.line(margin + inner_w, table_top + th_h, margin + inner_w, y, color="#cbd5e1", lw=0.7)
-            t_h, t_cells = totals_prepared  # type: ignore[misc]
-            y += 3.5
-            vp.rounded_rect(margin, y, inner_w, t_h, 5.0, fill="#eef2ff", stroke="#4f46e5", lw=1.1)
-            cx = margin
-            for c_i in range(n_cols):
-                cw = col_widths[c_i]
-                lines = t_cells[c_i]
-                n_lines = len(lines)
-                block_h = n_lines * 10.2
-                first_base = y + (t_h - block_h) / 2.0 + 7.8
-                for l_i, line_str in enumerate(lines):
-                    if not line_str:
-                        continue
-                    ly = first_base + l_i * 10.2
-                    if c_i in pill_set:
-                        vp.text(cx + cw / 2.0, ly, line_str, size=th_fs, bold=True, color="#312e81", align="center")
-                    elif c_i in num_cols:
-                        vp.text(cx + cw - cell_pad_x, ly, line_str, size=th_fs, bold=True, color="#312e81", align="right")
-                    else:
-                        vp.text(cx + cell_pad_x, ly, line_str, size=th_fs, bold=True, color="#312e81", align="left")
-                cx += cw
-            y += t_h
+            y = _draw_totals_band(vp, spec, margin, y, inner_w)
 
         pages.append(vp)
         if idx >= total_rows and (totals_prepared is None or draw_totals_here):
             break
 
-    # Consistent Footer & @KAVIQ Watermark on Every Page
-    total_pages = len(pages)
-    wm_txt = _normalize_text(DEVELOPER_WATERMARK)
-    for p_i, p in enumerate(pages, start=1):
-        p.line(margin, footer_y, w - margin, footer_y, color="#cbd5e1", lw=0.6)
-        p.text(margin, footer_y + 13.0, "UDAAN : HIGH FIVE  ·  Official PDF Report", size=7.2, bold=False, color="#64748b", align="left")
-        p.text(w / 2.0, footer_y + 13.0, wm_txt, size=7.4, bold=True, color="#4f46e5", align="center")
-        p.text(w - margin, footer_y + 13.0, f"Page {p_i} of {total_pages}", size=7.2, bold=True, color="#475569", align="right")
+    _apply_footers(pages, margin, w, footer_y)
+    return _assemble_pdf(pages)
 
+
+def render_multi_section_vector_pdf(
+    title: str,
+    subtitle: str,
+    sections: list[dict[str, Any]],
+    *,
+    kpi_cards: list[tuple[str, str, str]] | None = None,
+    records_label: str | None = None,
+    landscape: bool = True,
+) -> io.BytesIO:
+    """Render a structured multi-section vector PDF (each section has a header bar, table & totals)."""
+    w, h = (841.89, 595.28) if landscape else (595.28, 841.89)
+    margin = 24.0
+    inner_w = w - margin * 2.0
+    gen_str = format_ist_display(now_ist_iso())
+    kpis = (kpi_cards or [])[:5]
+    footer_y = h - 30.0
+    limit_y = footer_y - 10.0
+
+    prepared_sections: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for sec in sections:
+        spec = _prepare_table(
+            sec["headers"],
+            sec["rows"],
+            inner_w=inner_w,
+            totals_row=sec.get("totals_row"),
+            col_weights=sec.get("col_weights"),
+            pill_cols=sec.get("pill_cols"),
+        )
+        prepared_sections.append((sec, spec))
+
+    pages: list[_VectorPage] = []
+
+    def _new_page(is_first: bool = False) -> tuple[_VectorPage, float]:
+        vp_new = _VectorPage(w, h)
+        meta_r = records_label or f"Generated: {gen_str}"
+        y_new = _draw_page_chrome(
+            vp_new,
+            w=w,
+            h=h,
+            margin=margin,
+            inner_w=inner_w,
+            title=title,
+            subtitle=subtitle,
+            gen_str=gen_str,
+            right_meta=meta_r,
+            is_first=is_first,
+            kpis=kpis if is_first else None,
+        )
+        pages.append(vp_new)
+        return vp_new, y_new
+
+    vp, y = _new_page(is_first=True)
+    page_has_body = False
+
+    if not prepared_sections:
+        y = _draw_section_banner(vp, margin=margin, y=y, inner_w=inner_w, heading="No Records Found", subheading="", accent="#4f46e5")
+        vp.rect(margin, y, inner_w, 36.0, fill="#ffffff")
+        vp.line(margin, y + 36.0, margin + inner_w, y + 36.0, color="#cbd5e1", lw=0.6)
+        vp.text(margin + 12.0, y + 21.0, "No matching records available for this report.", size=8.5, bold=False, color="#64748b")
+    else:
+        for sec, spec in prepared_sections:
+            heading = str(sec.get("heading") or "Section")
+            subheading = str(sec.get("subheading") or "")
+            accent = str(sec.get("accent") or "#4f46e5")
+            header_bg = str(sec.get("header_bg") or "#1e293b")
+            prepared_rows = spec["prepared_rows"]
+            totals_prepared = spec["totals_prepared"]
+            total_rows = len(prepared_rows)
+            first_row_h = prepared_rows[0][0] if prepared_rows else 34.0
+            min_needed = 30.0 + _TH_H + min(first_row_h, 45.0)
+            if total_rows == 0 and totals_prepared:
+                min_needed += totals_prepared[0] + 6.0
+
+            if page_has_body and (sec.get("start_new_page") or (y + min_needed) > limit_y):
+                vp, y = _new_page(is_first=False)
+                page_has_body = False
+            elif page_has_body:
+                y += 12.0
+
+            y = _draw_section_banner(vp, margin=margin, y=y, inner_w=inner_w, heading=heading, subheading=subheading, accent=accent)
+            idx = 0
+            cont = False
+            while True:
+                if cont:
+                    vp, y = _new_page(is_first=False)
+                    y = _draw_section_banner(
+                        vp,
+                        margin=margin,
+                        y=y,
+                        inner_w=inner_w,
+                        heading=f"{heading} (contd.)",
+                        subheading=subheading,
+                        accent=accent,
+                    )
+                table_top = y
+                y = _draw_table_header(vp, spec, margin, y, inner_w, header_bg=header_bg)
+                page_has_body = True
+
+                if total_rows == 0 and not cont:
+                    empty_txt = str(sec.get("empty_msg") or "No records in this section.")
+                    vp.rect(margin, y, inner_w, 30.0, fill="#ffffff")
+                    vp.line(margin, y + 30.0, margin + inner_w, y + 30.0, color="#cbd5e1", lw=0.6)
+                    vp.text(margin + 12.0, y + 18.0, empty_txt, size=8.2, bold=False, color="#64748b")
+                    y += 30.0
+                else:
+                    row_start = idx
+                    tot_reserve = (totals_prepared[0] + 6.0) if totals_prepared else 0.0
+                    while idx < total_rows:
+                        row_h = prepared_rows[idx][0]
+                        is_last_row = idx == total_rows - 1
+                        needed = row_h + (tot_reserve if is_last_row else 0.0)
+                        if (y + needed) > limit_y and idx > row_start:
+                            break
+                        if (y + row_h) > limit_y and idx > row_start:
+                            break
+                        y = _draw_data_row(vp, spec, prepared_rows[idx], margin, y, inner_w, idx - row_start)
+                        idx += 1
+
+                draw_totals_here = idx >= total_rows and totals_prepared is not None and (y + totals_prepared[0] + 4.0) <= limit_y
+                vp.line(margin, table_top + _TH_H, margin, y, color="#cbd5e1", lw=0.7)
+                vp.line(margin + inner_w, table_top + _TH_H, margin + inner_w, y, color="#cbd5e1", lw=0.7)
+                if not draw_totals_here:
+                    vp.line(margin, y, margin + inner_w, y, color="#cbd5e1", lw=0.7)
+                else:
+                    y = _draw_totals_band(vp, spec, margin, y, inner_w, accent=accent)
+
+                if idx >= total_rows and (totals_prepared is None or draw_totals_here):
+                    break
+                cont = True
+
+    _apply_footers(pages, margin, w, footer_y)
     return _assemble_pdf(pages)

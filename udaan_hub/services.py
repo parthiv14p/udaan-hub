@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import shutil
+import smtplib
 import socket
 import sqlite3
 import subprocess
@@ -19,6 +20,8 @@ import time
 import uuid
 import zipfile
 from datetime import datetime
+from email.message import EmailMessage
+from email.utils import formataddr
 from pathlib import Path
 from typing import Any
 
@@ -1129,12 +1132,15 @@ def send_payment_confirmation(registration_id: int) -> bool:
         raise ValueError("Participant email is missing. Add an email address before sending confirmation.")
 
     mail_parts = build_confirmation_email(row)
+    sender_email = get_invoice_settings()["sender_email"]
     response = requests.post(
         script_url,
         json={
             "token": token,
             "action": "send_confirmation",
             "to": row["email"].strip(),
+            "replyTo": sender_email,
+            "senderEmail": sender_email,
             "participantName": row["name"],
             "slab": row["slab_name"],
             "amount": row["amount"],
@@ -1910,6 +1916,28 @@ def render_colorful_report_pdf(
         totals_row=totals_row,
         col_weights=col_weights,
         pill_cols=pill_cols,
+        landscape=landscape,
+    )
+
+
+def render_multi_section_pdf(
+    title: str,
+    subtitle: str,
+    sections: list[dict[str, Any]],
+    *,
+    kpi_cards: list[tuple[str, str, str]] | None = None,
+    records_label: str | None = None,
+    landscape: bool = True,
+) -> io.BytesIO:
+    """Render a multi-section vector A4 PDF report (Slab sections, Summary & Zone breakdown)."""
+    from .pdf_report import render_multi_section_vector_pdf
+
+    return render_multi_section_vector_pdf(
+        title=title,
+        subtitle=subtitle,
+        sections=sections,
+        kpi_cards=kpi_cards,
+        records_label=records_label,
         landscape=landscape,
     )
 
@@ -2755,6 +2783,9 @@ def save_avatar_upload(file: Any) -> str | None:
         raise ValueError("Could not read image file for profile photo.") from exc
 
 
+DEFAULT_INVOICE_SENDER_EMAIL = "kaviqstudio17@gmail.com"
+
+
 def get_invoice_settings() -> dict[str, Any]:
     """Return UDAAN Invoice Desk configuration with synced Hub defaults."""
     single_price = 6555
@@ -2780,6 +2811,22 @@ def get_invoice_settings() -> dict[str, Any]:
 
     hub_vpa = get_setting("upi_vpa", "").strip()
     hub_payee = get_setting("upi_payee_name", "").strip()
+    sender_email = (
+        get_setting("invoice_sender_email", "").strip()
+        or os.environ.get("UDAAN_INVOICE_SENDER_EMAIL", "").strip()
+        or DEFAULT_INVOICE_SENDER_EMAIL
+    )
+    smtp_pw_set = bool(
+        get_setting("invoice_smtp_app_password", "").strip()
+        or os.environ.get("UDAAN_SMTP_APP_PASSWORD", "").strip()
+    )
+    inv_script_url = get_setting("invoice_apps_script_url", "").strip()
+    inv_script_token = get_setting("invoice_apps_script_token", "").strip()
+    delivery_mode = (
+        f"Gmail SMTP ({sender_email})"
+        if smtp_pw_set
+        else ("Dedicated Gmail Apps Script" if (inv_script_url and inv_script_token) else f"Apps Script (Reply-To {sender_email})")
+    )
     return {
         "single_label": get_setting("invoice_single_label", "").strip() or "Not Early Slab",
         "single_price": _int_setting("invoice_single_price", single_price),
@@ -2792,6 +2839,11 @@ def get_invoice_settings() -> dict[str, Any]:
         "venue": get_setting("invoice_venue", "").strip() or "SKK The Fern Jaisal, Jaisalmer, Rajasthan, India",
         "logo_file": get_setting("invoice_logo_file", "").strip(),
         "qr_file": get_setting("invoice_qr_file", "").strip(),
+        "sender_email": sender_email,
+        "smtp_password_set": smtp_pw_set,
+        "invoice_script_url": inv_script_url,
+        "invoice_script_token_set": bool(inv_script_token),
+        "delivery_mode": delivery_mode,
         "slab_catalog": slab_catalog,
     }
 
@@ -2852,6 +2904,8 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
     venue = cfg["venue"]
     upi_vpa = cfg["upi_vpa"]
     upi_payee = cfg["upi_payee"]
+    sender_email = str(cfg.get("sender_email") or DEFAULT_INVOICE_SENDER_EMAIL).strip()
+    e_sender = html.escape(sender_email)
 
     if is_paid:
         subject = f"UDAAN : HIGH FIVE | Paid Invoice & Receipt ({inv_no})"
@@ -2892,6 +2946,7 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
         + (f"UTR / Reference: {utr}\n" if utr else "")
         + f"Reference ID: {pass_id}\n\n"
         f"Organizer: {organizer}\n"
+        f"Official Billing Email: {sender_email}\n"
         f"\n{DEVELOPER_WATERMARK}\n"
     )
 
@@ -2989,7 +3044,8 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
           <tr>
             <td style="padding-top:14px">
               <div style="padding:12px 14px;border-radius:10px;background:#ecfdf5;border-left:4px solid #047857;font-size:12.5px;line-height:1.55;color:#064e3b">
-                {html.escape(foot_note)}
+                {html.escape(foot_note)}<br>
+                <span style="color:#047857">Official Desk: <strong>{e_sender}</strong></span>
               </div>
             </td>
           </tr>
@@ -2998,7 +3054,7 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
     </tr>
     <tr>
       <td style="padding:10px 22px 16px;text-align:center;font-size:11px;color:#d8cdea">
-        {html.escape(DEVELOPER_WATERMARK)}
+        {html.escape(DEVELOPER_WATERMARK)} &middot; Billing: {e_sender}
       </td>
     </tr>
   </table>
@@ -3051,20 +3107,52 @@ def build_invoice_email(inv: Any, settings: dict[str, Any] | None = None, reg: A
           <div style="font-weight:800;color:#312e81;margin-bottom:6px">Quick UPI Payment Details</div>
           <div>UPI ID: <strong style="font-family:monospace">{e_vpa}</strong></div>
           <div>Payee: <strong>{e_payee}</strong> &middot; Reference: <strong>{e_pass}</strong></div>
-          <div style="margin-top:6px;color:#475569;font-size:12px">Please pay exact <strong>{e_amt}</strong> using the QR in the attached invoice PDF and share your payment screenshot with the organising team.</div>
+          <div style="margin-top:6px;color:#475569;font-size:12px">Please pay exact <strong>{e_amt}</strong> using the QR in the attached invoice PDF and share your payment screenshot with <strong>{e_sender}</strong> or the organising team.</div>
         </div>
       </td>
     </tr>
     <tr>
       <td style="padding:12px 26px 18px;border-top:1px solid #f1f5f9;text-align:center;font-size:11px;color:#64748b">
-        {html.escape(DEVELOPER_WATERMARK)}
+        {html.escape(DEVELOPER_WATERMARK)} &middot; Issued by {e_sender}
       </td>
     </tr>
   </table>
 </body>
 </html>"""
 
-    return {"subject": subject, "textBody": text_body, "htmlBody": html_body}
+    return {"subject": subject, "textBody": text_body, "htmlBody": html_body, "sender_email": sender_email}
+
+
+def _send_via_gmail_smtp(
+    *,
+    sender_email: str,
+    app_password: str,
+    to_email: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+    pdf_bytes: bytes | None = None,
+    pdf_filename: str | None = None,
+) -> None:
+    """Send multipart HTML/text email (plus optional PDF) via Gmail SMTP SSL."""
+    msg = EmailMessage()
+    msg["From"] = formataddr(("Team UDAAN : HIGH FIVE", sender_email))
+    msg["To"] = to_email
+    msg["Reply-To"] = sender_email
+    msg["Subject"] = subject
+    msg.set_content(text_body)
+    msg.add_alternative(html_body, subtype="html")
+    if pdf_bytes and pdf_filename:
+        msg.add_attachment(
+            pdf_bytes,
+            maintype="application",
+            subtype="pdf",
+            filename=pdf_filename,
+        )
+    clean_pw = "".join(app_password.split())
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=25) as srv:
+        srv.login(sender_email, clean_pw)
+        srv.send_message(msg)
 
 
 def send_invoice_email(
@@ -3073,7 +3161,7 @@ def send_invoice_email(
     pdf_base64: str | None = None,
     pdf_filename: str | None = None,
 ) -> dict[str, Any]:
-    """Send Paid or Pending invoice email via configured Google Apps Script bridge."""
+    """Send Paid or Pending invoice email via kaviqstudio17@gmail.com (Gmail SMTP or Apps Script)."""
     with db_conn() as con:
         inv = con.execute("SELECT * FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
         if not inv:
@@ -3088,40 +3176,82 @@ def send_invoice_email(
     if not target_email or "@" not in target_email:
         raise ValueError("Delegate email address is missing or invalid.")
 
-    available = configured_sources()
-    if available:
-        _, _, script_url, token = available[0]
-    else:
-        script_url = get_setting("google_script_url").strip()
-        token = get_setting("google_script_token").strip()
-    if not script_url or not token:
-        raise ValueError("Connect at least one Google Apps Script Web App in Google Sync before mailing invoices.")
-
     cfg = get_invoice_settings()
+    sender_email = str(cfg.get("sender_email") or DEFAULT_INVOICE_SENDER_EMAIL).strip()
     mail_parts = build_invoice_email(inv, settings=cfg, reg=reg)
-    payload_body: dict[str, Any] = {
-        "token": token,
-        "action": "send_confirmation",
-        "to": target_email,
-        "participantName": inv["delegate_name"],
-        "slab": inv["slab_label"],
-        "amount": inv["total_amount"],
-        "registrationId": inv["registration_id"] or inv["invoice_no"],
-        "subject": mail_parts["subject"],
-        "textBody": mail_parts["textBody"],
-        "htmlBody": mail_parts["htmlBody"],
-    }
+
+    clean_b64 = ""
+    att_name = ""
+    att_bytes: bytes | None = None
     if pdf_base64:
         clean_b64 = str(pdf_base64).split(",", 1)[-1].strip()
-        if len(clean_b64) <= 6_500_000:
-            payload_body["attachmentBase64"] = clean_b64
-            payload_body["attachmentName"] = secure_filename(pdf_filename or f"{inv['invoice_no']}-Udaan.pdf") or f"{inv['invoice_no']}.pdf"
+        if clean_b64 and len(clean_b64) <= 6_500_000:
+            att_name = secure_filename(pdf_filename or f"{inv['invoice_no']}-Udaan.pdf") or f"{inv['invoice_no']}.pdf"
+            try:
+                att_bytes = base64.b64decode(clean_b64, validate=False)
+            except Exception:
+                att_bytes = None
 
-    response = requests.post(script_url, json=payload_body, timeout=35)
-    response.raise_for_status()
-    res_json = response.json()
-    if not res_json.get("ok"):
-        raise ValueError(res_json.get("error", "Email service returned an error."))
+    smtp_pw = (
+        get_setting("invoice_smtp_app_password", "").strip()
+        or os.environ.get("UDAAN_SMTP_APP_PASSWORD", "").strip()
+    )
+    inv_script_url = get_setting("invoice_apps_script_url", "").strip()
+    inv_script_token = get_setting("invoice_apps_script_token", "").strip()
+
+    if smtp_pw:
+        _send_via_gmail_smtp(
+            sender_email=sender_email,
+            app_password=smtp_pw,
+            to_email=target_email,
+            subject=mail_parts["subject"],
+            text_body=mail_parts["textBody"],
+            html_body=mail_parts["htmlBody"],
+            pdf_bytes=att_bytes,
+            pdf_filename=att_name or None,
+        )
+        transport_used = f"Gmail SMTP ({sender_email})"
+    else:
+        if inv_script_url and inv_script_token:
+            script_url, token = inv_script_url, inv_script_token
+            transport_used = "Dedicated Gmail Apps Script"
+        else:
+            available = configured_sources()
+            if available:
+                _, _, script_url, token = available[0]
+            else:
+                script_url = get_setting("google_script_url").strip()
+                token = get_setting("google_script_token").strip()
+            transport_used = f"Google Apps Script (Reply-To {sender_email})"
+
+        if not script_url or not token:
+            raise ValueError(
+                f"Add a Gmail App Password for {sender_email} in Invoice Settings or connect a Google Apps Script Web App before mailing invoices."
+            )
+
+        payload_body: dict[str, Any] = {
+            "token": token,
+            "action": "send_confirmation",
+            "to": target_email,
+            "replyTo": sender_email,
+            "senderEmail": sender_email,
+            "participantName": inv["delegate_name"],
+            "slab": inv["slab_label"],
+            "amount": inv["total_amount"],
+            "registrationId": inv["registration_id"] or inv["invoice_no"],
+            "subject": mail_parts["subject"],
+            "textBody": mail_parts["textBody"],
+            "htmlBody": mail_parts["htmlBody"],
+        }
+        if clean_b64 and att_name:
+            payload_body["attachmentBase64"] = clean_b64
+            payload_body["attachmentName"] = att_name
+
+        response = requests.post(script_url, json=payload_body, timeout=35)
+        response.raise_for_status()
+        res_json = response.json()
+        if not res_json.get("ok"):
+            raise ValueError(res_json.get("error", "Email service returned an error."))
 
     sent_at = now_ist_iso()
     with db_conn() as con:
@@ -3129,7 +3259,13 @@ def send_invoice_email(
             "UPDATE invoices SET emailed_at = ?, emailed_to = ?, email = CASE WHEN COALESCE(email, '') = '' THEN ? ELSE email END WHERE id = ?",
             (sent_at, target_email, target_email, invoice_id),
         )
-    return {"emailed_at": sent_at, "emailed_to": target_email, "subject": mail_parts["subject"]}
+    return {
+        "emailed_at": sent_at,
+        "emailed_to": target_email,
+        "emailed_from": sender_email,
+        "transport": transport_used,
+        "subject": mail_parts["subject"],
+    }
 
 
 def resolve_invoice_slab_id(con: Any, slab_key: str, slab_label: str, unit_price: int | None = None) -> int:

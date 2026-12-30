@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Email Preview — UDAAN HUB{% endblock %}
+{% block heading %}Official Invoice Email Preview{% endblock %}
+{% block subheading %}Recipient inbox view for {{ preview.sender_email }} ({{ preview.delivery_mode }}){% endblock %}
+{% block header_actions %}
+  <div class="actions-row">
+    <a class="hero-cta-ghost" href="{{ url_for('main.invoices_desk') }}">&larr; Back to Invoice Desk</a>
+    {% if selected_inv %}
+      <button type="button" class="hero-cta-white" id="mail-preview-send-btn" data-iid="{{ selected_inv.id }}" data-to="{{ preview.to_email }}">Send This Email Now</button>
+    {% endif %}
+  </div>
+{% endblock %}
+{% block content %}
+<div class="card" style="margin-bottom:14px;display:grid;gap:12px">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <div class="actions-row" style="gap:8px">
+      <a class="chip" href="{{ url_for('main.invoice_email_preview', status='Pending', id=selected_inv.id if selected_inv and selected_inv.invoice_status == 'Pending' else None) }}" aria-pressed="{{ 'true' if preview.status == 'Pending' else 'false' }}">Pending Bill View</a>
+      <a class="chip" href="{{ url_for('main.invoice_email_preview', status='Paid', id=selected_inv.id if selected_inv and selected_inv.invoice_status == 'Paid' else None) }}" aria-pressed="{{ 'true' if preview.status == 'Paid' else 'false' }}">Paid Royal VIP Receipt View</a>
+    </div>
+    <span class="pill {{ 'paid' if preview.smtp_password_set else 'pending' }}">
+      {{ 'Live Gmail SMTP Ready (' ~ preview.sender_email ~ ')' if preview.smtp_password_set else ('Delivery: ' ~ preview.delivery_mode) }}
+    </span>
+  </div>
+
+  {% if all_invoices %}
+    <form method="get" action="{{ url_for('main.invoice_email_preview') }}" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <label for="preview-inv-select" style="font-size:12.5px;font-weight:700;color:var(--muted)">Preview Real Invoice:</label>
+      <select id="preview-inv-select" name="id" style="max-width:420px;flex:1" onchange="this.form.submit()">
+        {% for inv in all_invoices %}
+          <option value="{{ inv.id }}" {% if selected_inv and selected_inv.id == inv.id %}selected{% endif %}>
+            {{ inv.invoice_no }} · {{ inv.delegate_name }} ({{ inv.invoice_status }} · {{ inv.total_amount|inr }})
+          </option>
+        {% endfor %}
+      </select>
+    </form>
+  {% endif %}
+
+  {% if not preview.smtp_password_set %}
+    <div class="notice-banner" style="margin:0">
+      <div>
+        <strong>Sender Identity Setup ({{ preview.sender_email }}):</strong> Replies &amp; billing contact point to <strong>{{ preview.sender_email }}</strong>. To make the inbox <strong>From:</strong> header strictly display <code>{{ preview.sender_email }}</code> instead of the Google Sheet owner, add a 16-character Gmail App Password for <strong>{{ preview.sender_email }}</strong> under <em>Invoice Desk &rarr; Logo, Static QR &amp; Pricing &rarr; Mail Sender</em>.
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- Authentic Inbox Envelope Card -->
+  <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:14px;padding:14px 16px;display:grid;gap:6px;font-size:13.5px">
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><strong style="min-width:74px;color:var(--muted)">From:</strong><span>Team UDAAN : HIGH FIVE &lt;<strong class="mono">{{ preview.sender_email }}</strong>&gt;</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><strong style="min-width:74px;color:var(--muted)">Reply-To:</strong><span class="mono">{{ preview.sender_email }}</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><strong style="min-width:74px;color:var(--muted)">To:</strong><span class="mono">{{ preview.to_email }}</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><strong style="min-width:74px;color:var(--muted)">Subject:</strong><strong>{{ preview.subject }}</strong></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><strong style="min-width:74px;color:var(--muted)">Attached:</strong><span class="pill neutral mono">{{ preview.attachment_name }} (PDF Invoice)</span></div>
+  </div>
+</div>
+
+<div class="card" style="padding:12px">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding:0 4px">
+    <strong style="font-size:13.5px">Recipient Email Body (Exact HTML as Opened in Gmail / Apple Mail)</strong>
+    <span class="sub-text" style="margin:0">{{ 'Royal Emerald VIP Template' if preview.status == 'Paid' else 'Clean Minimal Payment Template' }}</span>
+  </div>
+  <iframe
+    title="Invoice Email Recipient View"
+    sandbox=""
+    style="width:100%;height:720px;border:1px solid var(--border);border-radius:12px;background:#f1f5f9"
+    srcdoc="{{ preview.htmlBody }}"
+  ></iframe>
+</div>
+
+{% if selected_inv %}
+<script>
+document.getElementById("mail-preview-send-btn")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const iid = btn.dataset.iid;
+  let to = btn.dataset.to || "";
+  if (!to || to === "delegate@example.com") {
+    to = window.prompt("Enter recipient email address:", "") || "";
+  }
+  if (!to.includes("@")) return;
+  btn.disabled = true;
+  btn.textContent = "Sending…";
+  try {
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+    const res = await fetch(`/invoices/${iid}/email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", Accept: "application/json" },
+      body: JSON.stringify({ email: to }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      if (window.UDAAN?.toast) window.UDAAN.toast(data.message || "Sent!", "success");
+      else alert(data.message || "Sent!");
+    } else {
+      if (window.UDAAN?.toast) window.UDAAN.toast(data.error || "Send failed.", "error");
+      else alert(data.error || "Send failed.");
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Send This Email Now";
+  }
+});
+</script>
+{% endif %}
+{% endblock %}

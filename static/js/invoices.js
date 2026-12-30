@@ -519,6 +519,10 @@
       pill.textContent = isPaid ? "Paid VIP" : "Pending Bill";
       pill.className = `pill ${isPaid ? "paid" : "pending"}`;
     }
+    const mailPrev = document.getElementById("inv-act-mail-preview");
+    if (mailPrev) {
+      mailPrev.href = inv.id ? `/invoices/email-preview?id=${encodeURIComponent(inv.id)}` : `/invoices/email-preview?status=${encodeURIComponent(inv.invoice_status || "Pending")}`;
+    }
     stage.innerHTML = buildBoardingPassHtml(inv, cfg, assets);
     if (emptyEl) emptyEl.hidden = true;
     card.hidden = false;

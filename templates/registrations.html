@@ -52,10 +52,10 @@
 <div class="card filter-panel" style="padding:12px 14px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
   <div class="actions-row chip-scroll" style="gap:6px">
     <span style="font-size:12px;font-weight:650;color:var(--muted);margin-right:2px;flex-shrink:0">Group:</span>
-    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}" aria-pressed="{{ 'true' if not group_by else 'false' }}">All ({{ rows|length }})</a>
-    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='slab') }}" aria-pressed="{{ 'true' if group_by == 'slab' else 'false' }}">Slabs</a>
-    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='zone') }}" aria-pressed="{{ 'true' if group_by == 'zone' else 'false' }}">Zones ({{ zones_summary|length }})</a>
-    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='food') }}" aria-pressed="{{ 'true' if group_by == 'food' else 'false' }}">Food ({{ foods_summary|length }})</a>
+    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='slab') }}" aria-pressed="{{ 'true' if group_by == 'slab' else 'false' }}">By Slab</a>
+    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='zone') }}" aria-pressed="{{ 'true' if group_by == 'zone' else 'false' }}">By Zone ({{ zones_summary|length }})</a>
+    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='food') }}" aria-pressed="{{ 'true' if group_by == 'food' else 'false' }}">By Food ({{ foods_summary|length }})</a>
+    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='flat') }}" aria-pressed="{{ 'true' if not group_by else 'false' }}">All Mixed ({{ rows|length }})</a>
   </div>
 
   <div class="actions-row chip-scroll" style="gap:6px">
@@ -118,14 +118,31 @@
   </form>
 {% endif %}
 
-{% macro render_desktop_table(items) %}
+{% if slabs_summary %}
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:14px">
+    {% for s in slabs_summary %}
+      {% set active_s = slab_filter|lower == s.name|lower %}
+      {% set is_santa = 'santa' in s.name|lower %}
+      <a class="card" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab='' if active_s else s.name, group=group_by) }}" style="padding:11px 13px;text-decoration:none;color:inherit;display:grid;gap:4px;border:{{ '2px solid #e11d48' if is_santa and active_s else ('2px solid var(--accent)' if active_s else '1px solid var(--border)') }}">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+          <strong style="font-size:13px">{{ s.name }}</strong>
+          <span class="pill {{ 'santa' if is_santa else 'neutral' }}" style="font-size:11px">{{ s.price|inr if s.price is not none else 'Custom' }}</span>
+        </div>
+        <div class="tnum" style="font-size:16px;font-weight:800">{{ s.total }} Reg · {{ s.total_amount|inr }}</div>
+        <div class="sub-text tnum" style="margin:0;font-size:11.5px">{{ s.heads }} guest(s) · {{ s.paid }} paid · {{ s.pending }} pend</div>
+      </a>
+    {% endfor %}
+  </div>
+{% endif %}
+
+{% macro render_desktop_table(items, section_idx=1) %}
   <div class="card table-card desktop-table-wrap">
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
             {% if current_role in ('admin', 'finance') %}
-              <th style="width:36px"><input type="checkbox" id="bulk-select-all" aria-label="Select all visible registrations"></th>
+              <th style="width:36px"><input type="checkbox" {% if section_idx == 1 %}id="bulk-select-all"{% endif %} class="bulk-select-all" aria-label="Select all visible registrations"></th>
             {% endif %}
             <th>Participant</th>
             <th>Contact</th>
@@ -316,22 +333,25 @@
 {% endmacro %}
 
 {% if group_by and grouped_sections %}
-  <div style="display:grid;gap:18px">
+  <div style="display:grid;gap:20px">
     {% for sec in grouped_sections %}
       <section>
-        <div class="card-header" style="margin-bottom:10px">
-          <div>
+        <div class="card-header" style="margin-bottom:10px;padding:11px 14px;border-radius:14px;background:var(--surface-2);border:1px solid var(--border)">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <h3 class="card-title" style="font-size:17px">{{ sec.label }}</h3>
-            <p class="card-subtitle tnum">{{ sec.rows|length }} participant(s) · {{ sec.paid }} paid · {{ sec.pending }} pending</p>
+            {% if sec.price is not none %}
+              <span class="pill {{ 'santa' if 'santa' in sec.label|lower else 'paid' }} tnum">{{ sec.price|inr }} / pass</span>
+            {% endif %}
           </div>
+          <p class="card-subtitle tnum" style="margin:0">{{ sec.rows|length }} reg ({{ sec.heads }} guests) · {{ sec.paid }} paid · {{ sec.pending }} pending · <strong>Total {{ sec.total_amount|inr }}</strong></p>
         </div>
-        {{ render_desktop_table(sec.rows) }}
+        {{ render_desktop_table(sec.rows, loop.index) }}
         {{ render_mobile_cards(sec.rows) }}
       </section>
     {% endfor %}
   </div>
 {% else %}
-  {{ render_desktop_table(rows) }}
+  {{ render_desktop_table(rows, 1) }}
   {{ render_mobile_cards(rows) }}
 {% endif %}
 

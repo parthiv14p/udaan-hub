@@ -4006,6 +4006,7 @@ class UdaanHubTestCase(unittest.TestCase):
             "/financial-report",
             "/financial-report.pdf",
             "/invoices",
+            "/invoices/email-preview",
             "/invoices/export.pdf",
             "/invoices/export.csv",
             "/backup.zip",
@@ -4056,6 +4057,181 @@ class UdaanHubTestCase(unittest.TestCase):
             self.assertEqual(fin_cli.get(adm_path).status_code, 403, f"Expected 403 GET {adm_path} for finance")
         self.assertEqual(fin_cli.post("/payments/send-missing-emails", data={"_csrf": fin_csrf}).status_code, 403)
         self.assertEqual(fin_cli.post(f"/registrations/{dg_id}/send-confirmation", data={"_csrf": fin_csrf}).status_code, 403)
+
+    def test_invoice_sender_email_preview_and_multi_section_slab_zone_pdf(self) -> None:
+        import smtplib
+        import zlib
+        import re as re_mod
+        from unittest.mock import patch
+        import udaan_hub.db as db_mod
+        import udaan_hub.services as svc_mod
+
+        csrf = self._login()
+
+        # 1. Default official invoice sender is kaviqstudio17@gmail.com
+        cfg = svc_mod.get_invoice_settings()
+        self.assertEqual(cfg["sender_email"], "kaviqstudio17@gmail.com")
+
+        # Create a Pending and Paid invoice
+        pend_res = self.client.post(
+            "/invoices",
+            json={
+                "delegate_name": "Chintan Patel",
+                "email": "chintan@example.com",
+                "phone": "9876543211",
+                "total_amount": 6555,
+                "slab_key": "single",
+                "slab_label": "Slab 1",
+                "zone": "Zone 3",
+                "food": "Regular",
+                "invoice_status": "Pending",
+            },
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(pend_res.status_code, 200)
+        pend_id = int(pend_res.get_json()["invoice"]["id"])
+
+        paid_res = self.client.post(
+            "/invoices",
+            json={
+                "delegate_name": "Meera Shah",
+                "email": "meera@example.com",
+                "phone": "9876543222",
+                "total_amount": 14555,
+                "slab_key": "couple",
+                "slab_label": "Do Dil, Ek Bill",
+                "zone": "Zone 1",
+                "food": "Jain",
+                "utr_ref": "UTR88776655",
+                "invoice_status": "Paid",
+            },
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(paid_res.status_code, 200)
+        paid_id = int(paid_res.get_json()["invoice"]["id"])
+
+        # 2. Email Preview page renders authentic recipient view & envelope for both Pending & Paid
+        prev_pend = self.client.get(f"/invoices/email-preview?id={pend_id}").get_data(as_text=True)
+        self.assertIn("kaviqstudio17@gmail.com", prev_pend)
+        self.assertIn("Chintan Patel", prev_pend)
+        self.assertIn("Quick UPI Payment Details", prev_pend)
+
+        prev_paid = self.client.get(f"/invoices/email-preview?id={paid_id}").get_data(as_text=True)
+        self.assertIn("kaviqstudio17@gmail.com", prev_paid)
+        self.assertIn("Meera Shah", prev_paid)
+        self.assertIn("ALL-ACCESS VIP RECEIPT", prev_paid)
+
+        # 3. Apps Script fallback forwards replyTo=kaviqstudio17@gmail.com
+        db_mod.set_setting("google_script_url", "https://script.google.com/macros/s/demo/exec")
+        db_mod.set_setting("google_script_token", "tok-demo")
+        captured_posts: list[dict] = []
+
+        class _FakeResp:
+            ok = True
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return {"ok": True}
+
+        def _fake_post(url, json=None, timeout=None):
+            captured_posts.append({"url": url, "json": json})
+            return _FakeResp()
+
+        with patch("udaan_hub.services.requests.post", side_effect=_fake_post):
+            mail_r = self.client.post(
+                f"/invoices/{pend_id}/email",
+                json={"email": "chintan@example.com"},
+                headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+            )
+        self.assertEqual(mail_r.status_code, 200)
+        self.assertEqual(mail_r.get_json()["emailed_from"], "kaviqstudio17@gmail.com")
+        self.assertEqual(captured_posts[0]["json"]["replyTo"], "kaviqstudio17@gmail.com")
+
+        # 4. Saving Gmail App Password activates Direct Gmail SMTP without leaking password
+        cfg_save = self.client.post(
+            "/invoices/settings",
+            data={
+                "_csrf": csrf,
+                "sender_email": "kaviqstudio17@gmail.com",
+                "smtp_app_password": "abcd efgh ijkl mnop",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(cfg_save.status_code, 200)
+        cfg_html = cfg_save.get_data(as_text=True)
+        self.assertNotIn("abcdefghijklmnop", cfg_html)
+
+        smtp_calls: list[dict] = []
+
+        class _FakeSMTP:
+            def __init__(self, host, port, timeout=None):
+                smtp_calls.append({"host": host, "port": port})
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def login(self, user, pw):
+                smtp_calls.append({"login_user": user, "login_pw": pw})
+
+            def send_message(self, msg):
+                smtp_calls.append({"from": msg["From"], "to": msg["To"], "reply_to": msg["Reply-To"]})
+
+        with patch.object(smtplib, "SMTP_SSL", _FakeSMTP):
+            smtp_mail = self.client.post(
+                f"/invoices/{paid_id}/email",
+                json={"email": "meera@example.com"},
+                headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+            )
+        self.assertEqual(smtp_mail.status_code, 200)
+        self.assertEqual(smtp_calls[1]["login_user"], "kaviqstudio17@gmail.com")
+        self.assertEqual(smtp_calls[1]["login_pw"], "abcdefghijklmnop")
+        self.assertIn("kaviqstudio17@gmail.com", smtp_calls[2]["from"])
+
+        # 5. Registrations defaults to Slab grouping & PDF contains separate slab sections, Slab Summary totals & Zone breakdown
+        with db_mod.db_conn() as con:
+            og_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) LIKE '%og%'").fetchone()["id"])
+            s1_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) LIKE '%slab 1%'").fetchone()["id"])
+            santa_id = int(con.execute("SELECT id FROM slabs WHERE name = ?", ("Santa's Special",)).fetchone()["id"])
+            con.execute(
+                "INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Aarav OG", "aarav@example.com", "9911000001", og_id, 6255, "Paid", "Zone 1", "Regular", "tok-multi-1", "manual:multi:1", "2026-12-30T10:00:00+05:30"),
+            )
+            con.execute(
+                "INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Diya S1", "diya@example.com", "9911000002", s1_id, 6555, "Paid", "Zone 2", "Jain", "tok-multi-2", "manual:multi:2", "2026-12-30T10:05:00+05:30"),
+            )
+            con.execute(
+                "INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Rishi Santa", "rishi@example.com", "9911000003", santa_id, 6222, "Pending", "Zone 3", "Regular", "tok-multi-3", "manual:multi:3", "2026-12-30T10:10:00+05:30"),
+            )
+
+        reg_default = self.client.get("/registrations").get_data(as_text=True)
+        self.assertIn('aria-pressed="true">By Slab</a>', reg_default)
+        self.assertIn("6,255", reg_default)
+        self.assertIn("Aarav OG", reg_default)
+        self.assertIn("Rishi Santa", reg_default)
+
+        reg_flat = self.client.get("/registrations?group=flat").get_data(as_text=True)
+        self.assertIn('aria-pressed="true">All Mixed', reg_flat)
+
+        pdf_r = self.client.get("/reports.pdf")
+        self.assertEqual(pdf_r.status_code, 200)
+        raw_pdf = pdf_r.get_data()
+        pdf_r.close()
+        streams = re_mod.findall(rb"stream\n(.*?)\nendstream", raw_pdf, flags=re_mod.S)
+        decompressed = b"\n".join(zlib.decompress(s) for s in streams).decode("latin-1", errors="replace")
+        self.assertIn("Slab 1: OG Gang", decompressed)
+        self.assertIn("Slab Counting & Revenue Summary", decompressed)
+        self.assertIn("Santa's Special", decompressed)
+        self.assertIn("Zone-Wise Summary", decompressed)
+        self.assertIn("Zone Roster: Zone 1", decompressed)
+        self.assertIn("Zone Roster: Zone 2", decompressed)
+        self.assertIn("Zone Roster: Zone 3", decompressed)
 
 
 if __name__ == "__main__":

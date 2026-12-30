@@ -63,6 +63,7 @@ from .services import (
     batch_run_payment_ocr,
     build_confirmation_email,
     build_group_breakdowns,
+    build_invoice_email,
     build_upi_uri,
     configured_sources,
     export_backup_zip_bytes,
@@ -84,6 +85,7 @@ from .services import (
     reconcile_bank_statement_csv,
     render_colorful_report_pdf,
     render_invoice_static_qr_png,
+    render_multi_section_pdf,
     render_pass_receipt_png,
     render_upi_qr_png,
     restore_backup_zip_file,
@@ -1282,7 +1284,7 @@ def _build_registrations_listing(
             OR LOWER(r.phone) LIKE LOWER(?)
             OR LOWER(COALESCE(r.home_club, '')) LIKE LOWER(?)
         )
-        ORDER BY r.id DESC
+        ORDER BY s.id ASC, r.id DESC
         """,
         (f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"),
     ).fetchall()
@@ -1333,27 +1335,47 @@ def _build_registrations_listing(
             else [f["label"] for f in breakdowns["foods"] if f["label"] in groups_dict]
             if group_by == "food"
             else [s["name"] for s in slab_rows if s["name"] in groups_dict]
+            + [k for k in groups_dict if k not in {s["name"] for s in slab_rows}]
         )
+        slab_price_lookup = {s["name"]: s["price"] for s in slab_rows}
         for k in ordered_keys:
             members = groups_dict[k]
+            active_m = [m for m in members if m["payment_status"] != "Rejected"]
+            paid_amt_m = sum(int(m.get("effective_amount") or 0) for m in members if m["payment_status"] == "Paid")
+            pend_amt_m = sum(int(m.get("effective_amount") or 0) for m in members if m["payment_status"] == "Pending")
             grouped_sections.append(
                 {
                     "label": k,
+                    "price": slab_price_lookup.get(k) if group_by == "slab" else None,
                     "rows": members,
+                    "heads": sum(max(1, int(m.get("guest_count") or 1)) for m in active_m),
                     "paid": sum(1 for m in members if m["payment_status"] == "Paid"),
                     "pending": sum(1 for m in members if m["payment_status"] == "Pending"),
+                    "paid_amount": paid_amt_m,
+                    "pending_amount": pend_amt_m,
+                    "total_amount": paid_amt_m + pend_amt_m,
                 }
             )
 
-    slabs_summary = [
-        {
-            "name": s["name"],
-            "price": s["price"],
-            "total": sum(1 for item in normalized if item["slab_name"] == s["name"]),
-            "paid": sum(1 for item in normalized if item["slab_name"] == s["name"] and item["payment_status"] == "Paid"),
-        }
-        for s in slab_rows
-    ]
+    slabs_summary = []
+    for s in slab_rows:
+        s_items = [item for item in normalized if item["slab_name"] == s["name"]]
+        s_active = [item for item in s_items if item["payment_status"] != "Rejected"]
+        s_paid_amt = sum(int(item.get("effective_amount") or 0) for item in s_items if item["payment_status"] == "Paid")
+        s_pend_amt = sum(int(item.get("effective_amount") or 0) for item in s_items if item["payment_status"] == "Pending")
+        slabs_summary.append(
+            {
+                "name": s["name"],
+                "price": s["price"],
+                "total": len(s_items),
+                "heads": sum(max(1, int(item.get("guest_count") or 1)) for item in s_active),
+                "paid": sum(1 for item in s_items if item["payment_status"] == "Paid"),
+                "pending": sum(1 for item in s_items if item["payment_status"] == "Pending"),
+                "paid_amount": s_paid_amt,
+                "pending_amount": s_pend_amt,
+                "total_amount": s_paid_amt + s_pend_amt,
+            }
+        )
     return {
         "rows": filtered_rows,
         "all_rows": normalized,
@@ -1378,9 +1400,15 @@ def registrations():
     zone_filter = request.args.get("zone", "").strip()
     food_filter = request.args.get("food", "").strip()
     slab_filter = request.args.get("slab", "").strip()
-    group_by = request.args.get("group", "").strip()
-    if group_by not in {"", "zone", "food", "slab"}:
-        group_by = ""
+    raw_group = request.args.get("group")
+    if raw_group is None:
+        group_by = "slab"
+    else:
+        group_by = raw_group.strip().lower()
+        if group_by in {"all", "flat"}:
+            group_by = ""
+        elif group_by not in {"", "zone", "food", "slab"}:
+            group_by = "slab"
 
     with db_conn() as con:
         listing = _build_registrations_listing(
@@ -3726,14 +3754,14 @@ def _query_filtered_registrations_export(section: str | None = None) -> tuple[li
     with db_conn() as con:
         rows = con.execute(
             f"""
-            SELECT r.id, r.name, r.email, r.phone, s.name AS slab, r.amount,
+            SELECT r.id, r.name, r.email, r.phone, r.slab_id, s.name AS slab, s.price AS slab_price, r.amount,
                    r.payment_status, r.home_club, r.zone, r.food, r.guest_count,
                    r.partner_name, r.partner_food, r.ocr_reference,
                    r.room, r.transport, r.checked_in, r.checked_in_at, r.kit_issued, r.boarded, r.created_at
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
             WHERE {cond}
-            ORDER BY r.id
+            ORDER BY s.id ASC, r.id ASC
             """
         ).fetchall()
 
@@ -3822,46 +3850,294 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
     filtered, has_filters = _query_filtered_registrations_export(section=section)
     paid_rows = [r for r in filtered if r["payment_status"] == "Paid"]
     pend_rows = [r for r in filtered if r["payment_status"] == "Pending"]
-    total_guests = sum(max(1, int(r["guest_count"] or 1)) for r in filtered if r["payment_status"] != "Rejected")
+    active_rows = [r for r in filtered if r["payment_status"] != "Rejected"]
+    total_guests = sum(max(1, int(r["guest_count"] or 1)) for r in active_rows)
     paid_amt = sum(int(r["amount"] or 0) for r in paid_rows)
     pend_amt = sum(int(r["amount"] or 0) for r in pend_rows)
+    total_amt = paid_amt + pend_amt
     checked_cnt = sum(1 for r in filtered if int(r["checked_in"] or 0) == 1)
 
-    table_rows = []
+    with db_conn() as con:
+        if section == "patan":
+            catalog_rows = [dict(s) for s in con.execute("SELECT id, name, price FROM slabs ORDER BY id").fetchall()]
+        else:
+            catalog_rows = [
+                dict(s)
+                for s in con.execute(f"SELECT id, name, price FROM slabs s WHERE {_MAIN_VISIBLE_SLABS_COND} ORDER BY s.id").fetchall()
+            ]
+    seen_slab_ids = {int(s["id"]) for s in catalog_rows}
     for r in filtered:
+        sid = int(r["slab_id"])
+        if sid not in seen_slab_ids:
+            seen_slab_ids.add(sid)
+            catalog_rows.append({"id": sid, "name": r["slab"], "price": r["slab_price"]})
+
+    def _row_to_roster_cells(r: Any, *, include_slab: bool = False) -> list[str]:
         guest_lbl = r["name"] + (f" & {r['partner_name']}" if r["partner_name"] else "")
         food_lbl = format_food_label(r["food"]) + (f" + {format_food_label(r['partner_food'])}" if r["partner_food"] else "")
         loc = " / ".join(x for x in (r["room"] or "", r["transport"] or "") if x) or "—"
         gate_lbl = "Checked In" if int(r["checked_in"] or 0) == 1 else "Waiting"
         amt_val = int(r["amount"] or 0)
-        table_rows.append([
+        if include_slab:
+            return [
+                f"UDAAN-{int(r['id']):04d}",
+                guest_lbl,
+                r["phone"] or "—",
+                r["home_club"] or "Club TBD",
+                r["slab"],
+                format_zone_label(r["zone"]),
+                food_lbl,
+                f"₹{amt_val:,}",
+                r["payment_status"],
+                loc,
+                gate_lbl,
+            ]
+        return [
             f"UDAAN-{int(r['id']):04d}",
             guest_lbl,
             r["phone"] or "—",
             r["home_club"] or "Club TBD",
-            r["slab"],
             format_zone_label(r["zone"]),
             food_lbl,
             f"₹{amt_val:,}",
             r["payment_status"],
             loc,
             gate_lbl,
+        ]
+
+    sections: list[dict[str, Any]] = []
+    slab_accents = ["#4f46e5", "#0ea5e9", "#e11d48", "#8b5cf6", "#059669", "#d97706"]
+
+    # Part 1: Separate Roster Section for Each Slab
+    slab_sections_added = 0
+    for s_idx, s in enumerate(catalog_rows):
+        sid = int(s["id"])
+        s_rows = [r for r in filtered if int(r["slab_id"]) == sid]
+        if not s_rows:
+            continue
+        slab_sections_added += 1
+        s_paid = [r for r in s_rows if r["payment_status"] == "Paid"]
+        s_pend = [r for r in s_rows if r["payment_status"] == "Pending"]
+        s_act = [r for r in s_rows if r["payment_status"] != "Rejected"]
+        s_guests = sum(max(1, int(r["guest_count"] or 1)) for r in s_act)
+        s_paid_amt = sum(int(r["amount"] or 0) for r in s_paid)
+        s_pend_amt = sum(int(r["amount"] or 0) for r in s_pend)
+        s_tot_amt = s_paid_amt + s_pend_amt
+        s_checked = sum(1 for r in s_rows if int(r["checked_in"] or 0) == 1)
+        unit_lbl = f"₹{int(s['price']):,}" if s["price"] is not None else "Custom"
+        sections.append({
+            "heading": f"Slab {slab_sections_added}: {s['name']} (Slab Price: {unit_lbl})",
+            "subheading": f"{len(s_rows)} Reg · {s_guests} Guests · Paid ₹{s_paid_amt:,} · Total ₹{s_tot_amt:,}",
+            "accent": slab_accents[s_idx % len(slab_accents)],
+            "headers": ["Pass ID", "Delegate & Partner", "Phone", "Home Club", "Zone", "Food", "Amount", "Status", "Room / Coach", "Gate"],
+            "rows": [_row_to_roster_cells(r) for r in s_rows],
+            "totals_row": [
+                "SLAB TOTAL",
+                f"{len(s_rows)} Passes · {s_guests} Guests",
+                "",
+                "",
+                "",
+                "",
+                f"₹{s_tot_amt:,}",
+                f"{len(s_paid)} Paid",
+                "",
+                f"{s_checked} In",
+            ],
+            "col_weights": [0.92, 2.28, 1.05, 1.55, 0.86, 1.08, 0.94, 0.88, 1.30, 0.92],
+            "pill_cols": {4, 5, 7, 9},
+        })
+
+    # Part 2: Slab-Wise Counting & Total Money Summary
+    slab_summary_rows: list[list[str]] = []
+    sum_reg = 0
+    sum_guests = 0
+    sum_paid_cnt = 0
+    sum_pend_cnt = 0
+    sum_paid_amt = 0
+    sum_pend_amt = 0
+    for s in catalog_rows:
+        sid = int(s["id"])
+        s_rows = [r for r in filtered if int(r["slab_id"]) == sid and r["payment_status"] != "Rejected"]
+        if section == "patan" and not s_rows and "patan" not in str(s["name"]).lower():
+            continue
+        if has_filters and not s_rows:
+            continue
+        s_paid_cnt = sum(1 for r in s_rows if r["payment_status"] == "Paid")
+        s_pend_cnt = sum(1 for r in s_rows if r["payment_status"] == "Pending")
+        s_guests = sum(max(1, int(r["guest_count"] or 1)) for r in s_rows)
+        s_p_amt = sum(int(r["amount"] or 0) for r in s_rows if r["payment_status"] == "Paid")
+        s_u_amt = sum(int(r["amount"] or 0) for r in s_rows if r["payment_status"] == "Pending")
+        s_tot = s_p_amt + s_u_amt
+        unit_lbl = f"₹{int(s['price']):,}" if s["price"] is not None else "Custom"
+
+        sum_reg += len(s_rows)
+        sum_guests += s_guests
+        sum_paid_cnt += s_paid_cnt
+        sum_pend_cnt += s_pend_cnt
+        sum_paid_amt += s_p_amt
+        sum_pend_amt += s_u_amt
+
+        slab_summary_rows.append([
+            str(s["name"]),
+            unit_lbl,
+            f"{len(s_rows)}",
+            f"{s_guests}",
+            f"{s_paid_cnt} Paid / {s_pend_cnt} Pend",
+            f"₹{s_p_amt:,}",
+            f"₹{s_u_amt:,}",
+            f"₹{s_tot:,}",
         ])
 
-    pdf_buf = render_colorful_report_pdf(
+    sections.append({
+        "heading": "Slab Counting & Revenue Summary (All Slabs Total)",
+        "subheading": f"{sum_reg} Registrations · Grand Total ₹{sum_paid_amt + sum_pend_amt:,}",
+        "accent": "#4f46e5",
+        "header_bg": "#312e81",
+        "start_new_page": bool(slab_sections_added),
+        "headers": ["Slab Name", "Slab Price", "Registrations", "Guest Heads", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
+        "rows": slab_summary_rows,
+        "totals_row": [
+            "TOTAL",
+            "All Slabs",
+            f"{sum_reg}",
+            f"{sum_guests}",
+            f"{sum_paid_cnt} Paid / {sum_pend_cnt} Pend",
+            f"₹{sum_paid_amt:,}",
+            f"₹{sum_pend_amt:,}",
+            f"₹{sum_paid_amt + sum_pend_amt:,}",
+        ],
+        "col_weights": [1.65, 1.00, 0.95, 0.95, 1.35, 1.10, 1.10, 1.15],
+        "pill_cols": set(),
+        "empty_msg": "No slab registrations match this filter.",
+    })
+
+    # Part 3: Zone-Wise Summary & Breakdown (Passes, Catering Meals & Revenue)
+    zone_agg: dict[str, dict[str, int]] = {}
+    for r in active_rows:
+        z_lbl = format_zone_label(r["zone"])
+        z_d = zone_agg.setdefault(
+            z_lbl,
+            {"passes": 0, "guests": 0, "regular": 0, "jain": 0, "paid": 0, "pend": 0, "paid_amt": 0, "pend_amt": 0},
+        )
+        guests = max(1, int(r["guest_count"] or 1))
+        z_d["passes"] += 1
+        z_d["guests"] += guests
+        f_main = format_food_label(r["food"])
+        p_food_raw = str(r["partner_food"] or "").strip()
+        f_splits = (
+            [(f_main, 1), (format_food_label(p_food_raw), guests - 1)]
+            if (guests > 1 and p_food_raw)
+            else [(f_main, guests)]
+        )
+        for plate_lbl, plate_cnt in f_splits:
+            if "jain" in plate_lbl.lower():
+                z_d["jain"] += plate_cnt
+            else:
+                z_d["regular"] += plate_cnt
+        amt = int(r["amount"] or 0)
+        if r["payment_status"] == "Paid":
+            z_d["paid"] += 1
+            z_d["paid_amt"] += amt
+        else:
+            z_d["pend"] += 1
+            z_d["pend_amt"] += amt
+
+    def _zone_key(lbl: str) -> tuple[int, str]:
+        if lbl == "Unassigned":
+            return (2, lbl)
+        m = re.search(r"(\d+)", lbl)
+        return (0, f"{int(m.group(1)):04d}") if m else (1, lbl.lower())
+
+    ordered_zones = sorted(zone_agg.keys(), key=_zone_key)
+    zone_summary_rows: list[list[str]] = []
+    z_tot_passes = z_tot_guests = z_tot_reg = z_tot_jain = z_tot_paid = z_tot_pend = z_tot_p_amt = z_tot_u_amt = 0
+    for z_lbl in ordered_zones:
+        d = zone_agg[z_lbl]
+        z_tot = d["paid_amt"] + d["pend_amt"]
+        z_tot_passes += d["passes"]
+        z_tot_guests += d["guests"]
+        z_tot_reg += d["regular"]
+        z_tot_jain += d["jain"]
+        z_tot_paid += d["paid"]
+        z_tot_pend += d["pend"]
+        z_tot_p_amt += d["paid_amt"]
+        z_tot_u_amt += d["pend_amt"]
+        zone_summary_rows.append([
+            z_lbl,
+            f"{d['passes']}",
+            f"{d['guests']}",
+            f"{d['regular']}",
+            f"{d['jain']}",
+            f"{d['paid']} Paid / {d['pend']} Pend",
+            f"₹{d['paid_amt']:,}",
+            f"₹{d['pend_amt']:,}",
+            f"₹{z_tot:,}",
+        ])
+
+    sections.append({
+        "heading": "Zone-Wise Summary — Passes, Catering Plates & Total Money",
+        "subheading": f"{len(ordered_zones)} Zone(s) · {z_tot_reg} Regular + {z_tot_jain} Jain Plates",
+        "accent": "#059669",
+        "header_bg": "#065f46",
+        "headers": ["Zone", "Registrations", "Guests", "Regular Meals", "Jain Meals", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
+        "rows": zone_summary_rows,
+        "totals_row": [
+            "TOTAL",
+            f"{z_tot_passes}",
+            f"{z_tot_guests}",
+            f"{z_tot_reg}",
+            f"{z_tot_jain}",
+            f"{z_tot_paid} Paid / {z_tot_pend} Pend",
+            f"₹{z_tot_p_amt:,}",
+            f"₹{z_tot_u_amt:,}",
+            f"₹{z_tot_p_amt + z_tot_u_amt:,}",
+        ],
+        "col_weights": [1.05, 0.90, 0.80, 0.95, 0.90, 1.35, 1.10, 1.10, 1.15],
+        "pill_cols": {0},
+        "empty_msg": "No zone breakdown available for this filter.",
+    })
+
+    # Add Zone-Wise Delegate Roster sections when entries exist
+    for z_idx, z_lbl in enumerate(ordered_zones):
+        z_rows = [r for r in filtered if format_zone_label(r["zone"]) == z_lbl]
+        if not z_rows:
+            continue
+        zd = zone_agg[z_lbl]
+        z_checked = sum(1 for r in z_rows if int(r["checked_in"] or 0) == 1)
+        sections.append({
+            "heading": f"Zone Roster: {z_lbl}",
+            "subheading": f"{len(z_rows)} Reg · {zd['guests']} Guests · {zd['regular']} Reg / {zd['jain']} Jain · ₹{zd['paid_amt'] + zd['pend_amt']:,}",
+            "accent": "#0ea5e9" if z_idx % 2 == 0 else "#8b5cf6",
+            "headers": ["Pass ID", "Delegate & Partner", "Phone", "Home Club", "Slab", "Zone", "Food", "Amount", "Status", "Room / Coach", "Gate"],
+            "rows": [_row_to_roster_cells(r, include_slab=True) for r in z_rows],
+            "totals_row": [
+                "ZONE TOTAL",
+                f"{len(z_rows)} Passes · {zd['guests']} Guests",
+                "",
+                "",
+                "",
+                z_lbl,
+                f"{zd['regular']} Reg / {zd['jain']} Jain",
+                f"₹{zd['paid_amt'] + zd['pend_amt']:,}",
+                f"{zd['paid']} Paid",
+                "",
+                f"{z_checked} In",
+            ],
+            "col_weights": [0.90, 2.10, 1.02, 1.42, 1.08, 0.84, 1.04, 0.92, 0.88, 1.25, 0.90],
+            "pill_cols": {5, 6, 8, 10},
+        })
+
+    pdf_buf = render_multi_section_pdf(
         title=title,
         subtitle=subtitle_filtered if has_filters else subtitle_default,
         kpi_cards=[
             ("Visible Passes", f"{len(filtered)} ({total_guests} Guests)", "#4f46e5"),
             ("Paid Revenue", f"₹{paid_amt:,} ({len(paid_rows)})", "#10b981"),
             ("Pending Dues", f"₹{pend_amt:,} ({len(pend_rows)})", "#f59e0b"),
-            ("Gate Checked In", f"{checked_cnt} / {len(filtered)}", "#0ea5e9"),
+            ("Total Slab Money", f"₹{total_amt:,} · {checked_cnt} In", "#0ea5e9"),
         ],
-        headers=["Pass ID", "Delegate & Partner", "Phone", "Home Club", "Slab", "Zone", "Food", "Amount", "Status", "Room / Coach", "Gate"],
-        rows=table_rows,
-        totals_row=["TOTAL", f"{len(filtered)} Passes · {total_guests} Guests", "", "", "", "", "", f"₹{paid_amt + pend_amt:,}", f"{len(paid_rows)} Paid", "", f"{checked_cnt} In"],
-        col_weights=[0.90, 2.10, 1.02, 1.42, 1.08, 0.84, 1.04, 0.92, 0.88, 1.25, 0.90],
-        pill_cols={5, 6, 8, 10},
+        sections=sections,
+        records_label=f"Slabs: {slab_sections_added}   |   Records: {len(filtered)}",
     )
     fname = filtered_name if has_filters else base_name
     return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name=fname)
@@ -4949,11 +5225,30 @@ def save_invoice_settings():
             ("organizer", "invoice_organizer", 100),
             ("dates", "invoice_dates", 80),
             ("venue", "invoice_venue", 160),
+            ("sender_email", "invoice_sender_email", 160),
         ):
             if form_key in request.form:
                 val = request.form.get(form_key, "").strip()[:maxlen]
                 if val:
                     set_setting(setting_key, val)
+
+        if "smtp_app_password" in request.form:
+            raw_smtp = "".join(request.form.get("smtp_app_password", "").split())[:128]
+            if raw_smtp:
+                set_setting("invoice_smtp_app_password", raw_smtp)
+        if request.form.get("clear_smtp_password") == "1":
+            delete_setting("invoice_smtp_app_password")
+
+        if "invoice_script_url" in request.form:
+            inv_url = request.form.get("invoice_script_url", "").strip()[:500]
+            if inv_url:
+                set_setting("invoice_apps_script_url", inv_url)
+            else:
+                delete_setting("invoice_apps_script_url")
+        if "invoice_script_token" in request.form:
+            inv_tok = request.form.get("invoice_script_token", "").strip()[:200]
+            if inv_tok:
+                set_setting("invoice_apps_script_token", inv_tok)
 
         for price_key, setting_key in (
             ("single_price", "invoice_single_price"),
@@ -5034,6 +5329,77 @@ def toggle_invoice_status(iid: int):
     })
 
 
+@bp.get("/invoices/email-preview")
+@login_required
+@role_required("admin")
+def invoice_email_preview():
+    """Render an authentic inbox view of how Pending & Paid invoice emails look when opened."""
+    cfg = get_invoice_settings()
+    iid = request.args.get("id", type=int)
+    req_status = request.args.get("status", "").strip()
+    if req_status not in {"Pending", "Paid"}:
+        req_status = ""
+
+    with db_conn() as con:
+        all_invs = [dict(r) for r in con.execute("SELECT * FROM invoices ORDER BY id DESC LIMIT 100").fetchall()]
+        selected_inv = None
+        if iid:
+            selected_inv = next((x for x in all_invs if int(x["id"]) == iid), None)
+        if selected_inv is None and req_status:
+            selected_inv = next((x for x in all_invs if str(x.get("invoice_status")) == req_status), None)
+        if selected_inv is None and all_invs and not req_status:
+            selected_inv = all_invs[0]
+
+        reg_row = None
+        if selected_inv and selected_inv.get("registration_id"):
+            reg_row = con.execute("SELECT * FROM registrations WHERE id = ?", (selected_inv["registration_id"],)).fetchone()
+
+    use_status = req_status or (str(selected_inv.get("invoice_status")) if selected_inv else "Pending")
+    if selected_inv and (not req_status or str(selected_inv.get("invoice_status")) == req_status):
+        inv_sample = dict(selected_inv)
+    else:
+        base_is_paid = use_status == "Paid"
+        inv_sample = {
+            "id": selected_inv["id"] if selected_inv else 0,
+            "invoice_no": (selected_inv or {}).get("invoice_no") or ("UH5-261231-015-VIP" if base_is_paid else "UH5-261231-015-DUE"),
+            "delegate_name": request.args.get("name", "").strip() or (selected_inv or {}).get("delegate_name") or "Chintan Patel",
+            "email": request.args.get("to", "").strip() or (selected_inv or {}).get("email") or "delegate@example.com",
+            "slab_key": (selected_inv or {}).get("slab_key") or "single",
+            "slab_label": request.args.get("slab", "").strip() or (selected_inv or {}).get("slab_label") or cfg["single_label"],
+            "entry_count": (selected_inv or {}).get("entry_count") or 1,
+            "total_amount": (selected_inv or {}).get("total_amount") or cfg["single_price"],
+            "invoice_status": use_status,
+            "payment_method": (selected_inv or {}).get("payment_method") or "UPI",
+            "utr_ref": ((selected_inv or {}).get("utr_ref") or "671009445980") if base_is_paid else "",
+            "zone": (selected_inv or {}).get("zone") or "Zone 3",
+            "food": (selected_inv or {}).get("food") or "Regular",
+            "partner_food": (selected_inv or {}).get("partner_food") or "",
+            "registration_id": (selected_inv or {}).get("registration_id"),
+            "created_at": (selected_inv or {}).get("created_at") or now_ist_iso(),
+        }
+
+    mail_parts = build_invoice_email(inv_sample, settings=cfg, reg=reg_row)
+    clean_name = "".join(ch if ch.isalnum() else "_" for ch in str(inv_sample.get("delegate_name") or "Delegate")).strip("_")[:28] or "Delegate"
+    preview_ctx = {
+        "sender_email": cfg["sender_email"],
+        "smtp_password_set": cfg["smtp_password_set"],
+        "delivery_mode": cfg["delivery_mode"],
+        "to_email": inv_sample.get("email") or "delegate@example.com",
+        "subject": mail_parts["subject"],
+        "htmlBody": mail_parts["htmlBody"],
+        "textBody": mail_parts["textBody"],
+        "status": use_status,
+        "attachment_name": f"{clean_name}-Udaan.pdf",
+    }
+    return render_template(
+        "invoice_email_preview.html",
+        preview=preview_ctx,
+        selected_inv=selected_inv,
+        all_invoices=all_invs,
+        cfg=cfg,
+    )
+
+
 @bp.post("/invoices/<int:iid>/email")
 @login_required
 @role_required("admin")
@@ -5048,14 +5414,16 @@ def email_invoice(iid: int):
             inv_row = con.execute("SELECT invoice_no, delegate_name, invoice_status FROM invoices WHERE id = ?", (iid,)).fetchone()
         inv_tag = inv_row["invoice_no"] if inv_row else f"INV-{iid}"
         inv_st = inv_row["invoice_status"] if inv_row else "Invoice"
-        record_audit(_actor_name(), f"Emailed {inv_st} invoice", f"{inv_tag} → {res['emailed_to']}", res["subject"])
+        record_audit(_actor_name(), f"Emailed {inv_st} invoice", f"{inv_tag} → {res['emailed_to']}", f"From {res['emailed_from']} ({res['transport']})")
         publish_event("invoice_emailed", f"Emailed {inv_tag} to {res['emailed_to']}", scope="admin")
         return jsonify({
             "ok": True,
             "emailed_at": res["emailed_at"],
             "emailed_at_ist": format_ist_display(res["emailed_at"]),
             "emailed_to": res["emailed_to"],
-            "message": f"Invoice sent to {res['emailed_to']}.",
+            "emailed_from": res["emailed_from"],
+            "transport": res["transport"],
+            "message": f"Invoice sent via {res['emailed_from']} to {res['emailed_to']}.",
         })
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400

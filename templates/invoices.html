@@ -4,6 +4,10 @@
 {% block subheading %}Create Pending Bills, scan uploaded PDFs &amp; sync Paid Invoices to Hub (Zone 3 · Regular){% endblock %}
 {% block header_actions %}
   <div class="actions-row">
+    <a class="hero-cta-ghost" href="{{ url_for('main.invoice_email_preview') }}">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+      Email Preview
+    </a>
     <a class="hero-cta-ghost" href="{{ url_for('main.payments') }}">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
       Payments Review
@@ -73,7 +77,7 @@
       <div class="kpi-body">
         <div class="kpi-label">Mailed Receipts</div>
         <div class="kpi-value tnum" id="inv-kpi-emailed">{{ stats.emailed_count }}</div>
-        <div class="kpi-delta">Sent via Apps Script</div>
+        <div class="kpi-delta">From {{ cfg.sender_email }}</div>
       </div>
     </div>
 
@@ -344,6 +348,10 @@
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
               Mail Invoice
             </button>
+            <a class="btn small ghost inv-btn-icon" id="inv-act-mail-preview" href="{{ url_for('main.invoice_email_preview') }}">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              Inbox View
+            </a>
             <button type="button" class="btn small ghost inv-btn-icon" id="inv-act-print" title="Print / Native Save PDF">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
               Print
@@ -562,7 +570,29 @@
           <label for="inv-cfg-venue">Hotel &amp; Venue</label>
           <input id="inv-cfg-venue" name="venue" value="{{ cfg.venue }}">
         </div>
+        <div class="form-grid" style="padding-top:10px;border-top:1px dashed var(--border)">
+          <div class="field">
+            <label for="inv-cfg-sender">Official Billing Email (Sender / Reply-To)</label>
+            <input id="inv-cfg-sender" type="email" name="sender_email" value="{{ cfg.sender_email }}" placeholder="kaviqstudio17@gmail.com">
+          </div>
+          <div class="field">
+            <label for="inv-cfg-smtp">Gmail App Password ({{ 'Configured — leave blank to keep' if cfg.smtp_password_set else '16-char password for direct Gmail From:' }})</label>
+            <input id="inv-cfg-smtp" type="password" name="smtp_app_password" value="" autocomplete="new-password" placeholder="{{ '•••••••••••• (saved)' if cfg.smtp_password_set else 'xxxx xxxx xxxx xxxx' }}">
+          </div>
+          <div class="field">
+            <label for="inv-cfg-script-url">Dedicated Gmail Apps Script URL (Optional fallback)</label>
+            <input id="inv-cfg-script-url" type="url" name="invoice_script_url" value="{{ cfg.invoice_script_url }}" placeholder="https://script.google.com/macros/s/.../exec">
+          </div>
+          <div class="field">
+            <label for="inv-cfg-script-tok">Dedicated Script Token (Optional)</label>
+            <input id="inv-cfg-script-tok" type="password" name="invoice_script_token" value="" autocomplete="new-password" placeholder="{{ 'Saved (leave blank to keep)' if cfg.invoice_script_token_set else 'Secret token' }}">
+          </div>
+        </div>
         <div class="actions-row" style="justify-content:flex-end">
+          <a href="{{ url_for('main.invoice_email_preview') }}" class="btn small ghost">Preview Email Design</a>
+          {% if cfg.smtp_password_set %}
+            <button type="submit" name="clear_smtp_password" value="1" class="btn small danger">Clear Gmail Password</button>
+          {% endif %}
           {% if cfg.qr_file %}
             <button type="submit" name="reset_qr" value="1" class="btn small">Use Auto UPI QR</button>
           {% endif %}

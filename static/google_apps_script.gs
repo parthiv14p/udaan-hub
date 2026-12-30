@@ -120,6 +120,9 @@ function doPost(e) {
       body: textBody,
       name: "Team UDAAN : HIGH FIVE"
     };
+    if (body.replyTo && String(body.replyTo).includes("@")) {
+      mailOpts.replyTo = String(body.replyTo).trim();
+    }
     if (body.htmlBody) {
       mailOpts.htmlBody = String(body.htmlBody);
     }
