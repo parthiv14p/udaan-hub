@@ -5131,3 +5131,121 @@ button.ig-stat:hover {
   grid-column: 1 / -1;
 }
 
+.inv-batch-card {
+  margin-bottom: 14px;
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.inv-adv-details {
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  padding: 10px 13px;
+}
+
+.inv-adv-details > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.inv-adv-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.inv-adv-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  display: grid;
+  gap: 10px;
+}
+
+.inv-test-mail-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.inv-test-mail-result {
+  margin-top: 10px;
+  padding: 10px 13px;
+  border-radius: 11px;
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
+.inv-test-mail-result.is-ok {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #86efac;
+}
+
+.inv-test-mail-result.is-err {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+}
+
+.reg-slab-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.reg-slab-card {
+  padding: 12px 14px;
+  text-decoration: none;
+  color: inherit;
+  display: grid;
+  gap: 5px;
+  border-top: 3px solid var(--accent);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.reg-slab-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.reg-slab-card.tone-og { border-top-color: #4f46e5; }
+.reg-slab-card.tone-slab1 { border-top-color: #0ea5e9; }
+.reg-slab-card.tone-couple { border-top-color: #8b5cf6; }
+.reg-slab-card.tone-patan { border-top-color: #f59e0b; }
+.reg-slab-card.tone-santa { border-top-color: #e11d48; }
+
+.reg-slab-card.is-active {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.reg-slab-card.tone-santa.is-active {
+  box-shadow: 0 0 0 2px #e11d48;
+}
+
+.reg-slab-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.reg-slab-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #4f46e5);
+}
+
+
+

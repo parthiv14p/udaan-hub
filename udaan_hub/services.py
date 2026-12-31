@@ -1929,6 +1929,7 @@ def render_multi_section_pdf(
     records_label: str | None = None,
     landscape: bool = True,
     minimal: bool = True,
+    colorful_accent: bool = False,
 ) -> io.BytesIO:
     """Render a multi-section vector A4 PDF report (Slab sections, Summary & Zone breakdown)."""
     from .pdf_report import render_multi_section_vector_pdf
@@ -1941,6 +1942,7 @@ def render_multi_section_pdf(
         records_label=records_label,
         landscape=landscape,
         minimal=minimal,
+        colorful_accent=colorful_accent,
     )
 
 
@@ -2786,6 +2788,15 @@ def save_avatar_upload(file: Any) -> str | None:
 
 
 DEFAULT_INVOICE_SENDER_EMAIL = "kaviqstudio17@gmail.com"
+_INVALID_CONTACT_TOKENS = {"", "none", "null", "nan", "n/a", "na", "-", "--"}
+
+
+def clean_contact_value(val: Any, *, maxlen: int = 160) -> str:
+    """Return stripped contact text, converting 'None'/'null'/'N/A' placeholders into ''."""
+    s = str(val if val is not None else "").strip()
+    if s.lower() in _INVALID_CONTACT_TOKENS:
+        return ""
+    return s[:maxlen]
 
 
 def get_invoice_settings() -> dict[str, Any]:
@@ -3152,9 +3163,88 @@ def _send_via_gmail_smtp(
             filename=pdf_filename,
         )
     clean_pw = "".join(app_password.split())
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=25) as srv:
-        srv.login(sender_email, clean_pw)
-        srv.send_message(msg)
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=25) as srv:
+            srv.login(sender_email, clean_pw)
+            srv.send_message(msg)
+    except smtplib.SMTPAuthenticationError as exc:
+        raise ValueError(
+            f"Gmail SMTP login rejected for {sender_email}. Check your 16-character Gmail App Password in Mail & QR Setup "
+            "(2-Step Verification must be ON on your Google Account)."
+        ) from exc
+    except OSError as exc:
+        raise ValueError(f"Could not connect to Gmail SMTP (smtp.gmail.com:465): {exc}") from exc
+
+
+def _resolve_email_transport(cfg: dict[str, Any]) -> tuple[str, str, str, str]:
+    """Return (mode, transport_label, script_url, script_token) for outgoing invoice mail."""
+    sender_email = str(cfg.get("sender_email") or DEFAULT_INVOICE_SENDER_EMAIL).strip()
+    smtp_pw = (
+        get_setting("invoice_smtp_app_password", "").strip()
+        or os.environ.get("UDAAN_SMTP_APP_PASSWORD", "").strip()
+    )
+    if smtp_pw:
+        return ("smtp", f"Gmail SMTP ({sender_email})", "", smtp_pw)
+
+    inv_script_url = get_setting("invoice_apps_script_url", "").strip()
+    inv_script_token = get_setting("invoice_apps_script_token", "").strip()
+    if inv_script_url and inv_script_token:
+        return ("script", "Dedicated Gmail Apps Script", inv_script_url, inv_script_token)
+
+    available = configured_sources()
+    if available:
+        _, src_label, script_url, token = available[0]
+    else:
+        src_label = "Google Sheet"
+        script_url = get_setting("google_script_url").strip()
+        token = get_setting("google_script_token").strip()
+    return ("script", f"Apps Script ({src_label} · Reply-To {sender_email})", script_url, token)
+
+
+def _send_via_apps_script(
+    *,
+    script_url: str,
+    token: str,
+    sender_email: str,
+    payload_body: dict[str, Any],
+) -> None:
+    """POST send_confirmation payload to Google Apps Script with clear diagnostics."""
+    try:
+        response = requests.post(script_url, json=payload_body, timeout=30)
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        raise ValueError(f"Could not reach Google Apps Script mailer: {exc}") from exc
+
+    raw_attr = getattr(response, "text", "")
+    raw_text = raw_attr.strip() if isinstance(raw_attr, str) else ""
+    if raw_text.startswith("<"):
+        raise ValueError(
+            "Google Apps Script returned a permission/login HTML page instead of JSON. "
+            f"Either open Mail & QR Setup and add a 16-character Gmail App Password for {sender_email} (recommended), "
+            "or redeploy Apps Script with Execute as: Me & Who has access: Anyone."
+        )
+    try:
+        res_json = response.json()
+    except Exception as exc:
+        raise ValueError(
+            f"Apps Script returned invalid response instead of JSON ({raw_text[:120]}). "
+            f"Add a Gmail App Password for {sender_email} in Mail & QR Setup for reliable direct sending."
+        ) from exc
+
+    if not res_json.get("ok"):
+        err = str(res_json.get("error") or "Email service returned an error.").strip()
+        low = err.lower()
+        if "unsupported action" in low:
+            raise ValueError(
+                "Your connected Google Apps Script uses an older script without email sending support. "
+                f"Update it with static/google_apps_script.gs + run authorizeServices, OR paste a 16-char Gmail App Password for {sender_email} in Mail & QR Setup."
+            )
+        if "permission" in low or "mailapp" in low or "authorization" in low:
+            raise ValueError(
+                "Google Apps Script needs MailApp permission: open Extensions -> Apps Script -> select authorizeServices -> Run, then Deploy -> New version "
+                f"(or paste a 16-char Gmail App Password for {sender_email} in Mail & QR Setup)."
+            )
+        raise ValueError(err)
 
 
 def send_invoice_email(
@@ -3174,7 +3264,11 @@ def send_invoice_email(
             else None
         )
 
-    target_email = (to_email or inv["email"] or (reg["email"] if reg else "") or "").strip()
+    target_email = (
+        clean_contact_value(to_email)
+        or clean_contact_value(inv["email"])
+        or (clean_contact_value(reg["email"]) if reg else "")
+    )
     if not target_email or "@" not in target_email:
         raise ValueError("Delegate email address is missing or invalid.")
 
@@ -3182,29 +3276,40 @@ def send_invoice_email(
     sender_email = str(cfg.get("sender_email") or DEFAULT_INVOICE_SENDER_EMAIL).strip()
     mail_parts = build_invoice_email(inv, settings=cfg, reg=reg)
 
+    safe_delegate = "".join(ch if ch.isalnum() else "_" for ch in str(inv["delegate_name"] or "Delegate")).strip("_")[:28] or "Delegate"
+    default_fname = f"{safe_delegate}-{inv['invoice_no']}.pdf"
     clean_b64 = ""
     att_name = ""
     att_bytes: bytes | None = None
     if pdf_base64:
         clean_b64 = str(pdf_base64).split(",", 1)[-1].strip()
         if clean_b64 and len(clean_b64) <= 6_500_000:
-            att_name = secure_filename(pdf_filename or f"{inv['invoice_no']}-Udaan.pdf") or f"{inv['invoice_no']}.pdf"
+            att_name = secure_filename(pdf_filename or default_fname) or default_fname
             try:
                 att_bytes = base64.b64decode(clean_b64, validate=False)
             except Exception:
                 att_bytes = None
+                clean_b64 = ""
 
-    smtp_pw = (
-        get_setting("invoice_smtp_app_password", "").strip()
-        or os.environ.get("UDAAN_SMTP_APP_PASSWORD", "").strip()
-    )
-    inv_script_url = get_setting("invoice_apps_script_url", "").strip()
-    inv_script_token = get_setting("invoice_apps_script_token", "").strip()
+    # Fallback / Default crisp server-side Vector PDF (~5 KB) so emails NEVER miss their PDF or stall on browser canvas
+    if not att_bytes:
+        try:
+            from .pdf_report import render_single_invoice_vector_pdf
 
-    if smtp_pw:
+            inv_dict = dict(inv)
+            inv_dict["email"] = target_email
+            att_bytes = render_single_invoice_vector_pdf(inv_dict, settings=cfg).getvalue()
+            att_name = secure_filename(pdf_filename or default_fname) or default_fname
+            clean_b64 = base64.b64encode(att_bytes).decode("ascii")
+        except Exception:
+            att_bytes = None
+            clean_b64 = ""
+
+    mode, transport_used, script_or_empty, secret_val = _resolve_email_transport(cfg)
+    if mode == "smtp":
         _send_via_gmail_smtp(
             sender_email=sender_email,
-            app_password=smtp_pw,
+            app_password=secret_val,
             to_email=target_email,
             subject=mail_parts["subject"],
             text_body=mail_parts["textBody"],
@@ -3212,23 +3317,12 @@ def send_invoice_email(
             pdf_bytes=att_bytes,
             pdf_filename=att_name or None,
         )
-        transport_used = f"Gmail SMTP ({sender_email})"
     else:
-        if inv_script_url and inv_script_token:
-            script_url, token = inv_script_url, inv_script_token
-            transport_used = "Dedicated Gmail Apps Script"
-        else:
-            available = configured_sources()
-            if available:
-                _, _, script_url, token = available[0]
-            else:
-                script_url = get_setting("google_script_url").strip()
-                token = get_setting("google_script_token").strip()
-            transport_used = f"Google Apps Script (Reply-To {sender_email})"
-
+        script_url, token = script_or_empty, secret_val
         if not script_url or not token:
             raise ValueError(
-                f"Add a Gmail App Password for {sender_email} in Invoice Settings or connect a Google Apps Script Web App before mailing invoices."
+                f"Add a 16-character Gmail App Password for {sender_email} in Mail & QR Setup (recommended) "
+                "or connect a Google Apps Script Web App before mailing invoices."
             )
 
         payload_body: dict[str, Any] = {
@@ -3249,16 +3343,23 @@ def send_invoice_email(
             payload_body["attachmentBase64"] = clean_b64
             payload_body["attachmentName"] = att_name
 
-        response = requests.post(script_url, json=payload_body, timeout=35)
-        response.raise_for_status()
-        res_json = response.json()
-        if not res_json.get("ok"):
-            raise ValueError(res_json.get("error", "Email service returned an error."))
+        _send_via_apps_script(
+            script_url=script_url,
+            token=token,
+            sender_email=sender_email,
+            payload_body=payload_body,
+        )
 
     sent_at = now_ist_iso()
     with db_conn() as con:
         con.execute(
-            "UPDATE invoices SET emailed_at = ?, emailed_to = ?, email = CASE WHEN COALESCE(email, '') = '' THEN ? ELSE email END WHERE id = ?",
+            """
+            UPDATE invoices
+            SET emailed_at = ?,
+                emailed_to = ?,
+                email = CASE WHEN LOWER(TRIM(COALESCE(email, ''))) IN ('', 'none', 'null', 'nan', 'n/a', '-') THEN ? ELSE email END
+            WHERE id = ?
+            """,
             (sent_at, target_email, target_email, invoice_id),
         )
     return {
@@ -3267,6 +3368,89 @@ def send_invoice_email(
         "emailed_from": sender_email,
         "transport": transport_used,
         "subject": mail_parts["subject"],
+        "attached_pdf": bool(att_bytes),
+    }
+
+
+def send_test_invoice_email(to_email: str | None = None) -> dict[str, Any]:
+    """Send a crisp test invoice email (with sample Vector PDF) to verify active delivery."""
+    cfg = get_invoice_settings()
+    sender_email = str(cfg.get("sender_email") or DEFAULT_INVOICE_SENDER_EMAIL).strip()
+    target = clean_contact_value(to_email) or sender_email
+    if not target or "@" not in target:
+        raise ValueError("Enter a valid recipient email address for the test email.")
+
+    sample_inv = {
+        "id": 0,
+        "invoice_no": "UH5-TEST-001",
+        "delegate_name": "Parthiv Patel (Test)",
+        "email": target,
+        "phone": "",
+        "slab_key": "single",
+        "slab_label": cfg["single_label"],
+        "entry_count": 1,
+        "unit_price": int(cfg["single_price"]),
+        "total_amount": int(cfg["single_price"]),
+        "invoice_status": "Paid",
+        "payment_method": "UPI",
+        "utr_ref": "TEST-MAIL-CHECK",
+        "zone": "Zone 3",
+        "food": "Regular",
+        "partner_food": "",
+        "registration_id": None,
+        "created_at": now_ist_iso(),
+    }
+    mail_parts = build_invoice_email(sample_inv, settings=cfg)
+    subject = f"UDAAN : HIGH FIVE | Test Email Delivery Working ({cfg['delivery_mode']})"
+
+    from .pdf_report import render_single_invoice_vector_pdf
+
+    pdf_bytes = render_single_invoice_vector_pdf(sample_inv, settings=cfg).getvalue()
+    pdf_name = "UDAAN-Test-Receipt.pdf"
+    mode, transport_used, script_or_empty, secret_val = _resolve_email_transport(cfg)
+    if mode == "smtp":
+        _send_via_gmail_smtp(
+            sender_email=sender_email,
+            app_password=secret_val,
+            to_email=target,
+            subject=subject,
+            text_body=mail_parts["textBody"],
+            html_body=mail_parts["htmlBody"],
+            pdf_bytes=pdf_bytes,
+            pdf_filename=pdf_name,
+        )
+    else:
+        script_url, token = script_or_empty, secret_val
+        if not script_url or not token:
+            raise ValueError(
+                f"No active mailer configured yet. Add a 16-character Gmail App Password for {sender_email} in Mail & QR Setup and save."
+            )
+        _send_via_apps_script(
+            script_url=script_url,
+            token=token,
+            sender_email=sender_email,
+            payload_body={
+                "token": token,
+                "action": "send_confirmation",
+                "to": target,
+                "replyTo": sender_email,
+                "senderEmail": sender_email,
+                "participantName": sample_inv["delegate_name"],
+                "slab": sample_inv["slab_label"],
+                "amount": sample_inv["total_amount"],
+                "registrationId": "TEST-001",
+                "subject": subject,
+                "textBody": mail_parts["textBody"],
+                "htmlBody": mail_parts["htmlBody"],
+                "attachmentBase64": base64.b64encode(pdf_bytes).decode("ascii"),
+                "attachmentName": pdf_name,
+            },
+        )
+    return {
+        "emailed_to": target,
+        "emailed_from": sender_email,
+        "transport": transport_used,
+        "subject": subject,
     }
 
 

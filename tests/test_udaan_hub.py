@@ -2685,11 +2685,11 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="cmdk-open-btn"', home_html)
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn('id="topbar-logout-btn"', home_html)
-        self.assertIn("app.css?v=35", home_html)
+        self.assertIn("app.css?v=36", home_html)
         self.assertIn("app.js?v=31", home_html)
-        self.assertIn("invoices.js?v=10", home_html)
+        self.assertIn("invoices.js?v=11", home_html)
 
-        css_res = self.client.get("/static/css/app.css?v=35")
+        css_res = self.client.get("/static/css/app.css?v=36")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn("@view-transition", css_txt)
@@ -2703,7 +2703,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="inv-act-zoom"', inv_page)
         self.assertIn('id="inv-hero-chip"', inv_page)
 
-        inv_js_res = self.client.get("/static/js/invoices.js?v=10")
+        inv_js_res = self.client.get("/static/js/invoices.js?v=11")
         inv_js = inv_js_res.get_data(as_text=True)
         inv_js_res.close()
         self.assertIn("buildPendingMinimalInvoiceHtml", inv_js)
@@ -3459,7 +3459,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(im.size, (2080, 1160))
 
         # Invoice client PDF builder uses crisp scale=3 & lossless PNG
-        inv_js_r = self.client.get("/static/js/invoices.js?v=10")
+        inv_js_r = self.client.get("/static/js/invoices.js?v=11")
         inv_js_txt = inv_js_r.get_data(as_text=True)
         inv_js_r.close()
         self.assertIn("captureCanvas(3)", inv_js_txt)
@@ -3472,9 +3472,9 @@ class UdaanHubTestCase(unittest.TestCase):
         sw_res = self.client.get("/service-worker.js")
         sw_txt = sw_res.get_data(as_text=True)
         sw_res.close()
-        self.assertIn("udaan-hub-static-v41", sw_txt)
+        self.assertIn("udaan-hub-static-v42", sw_txt)
         self.assertIn("/static/js/app.js?v=31", sw_txt)
-        self.assertIn("/static/js/invoices.js?v=10", sw_txt)
+        self.assertIn("/static/js/invoices.js?v=11", sw_txt)
 
         app_js_res = self.client.get("/static/js/app.js?v=31")
         app_js_txt = app_js_res.get_data(as_text=True)
@@ -3484,12 +3484,12 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn("shareActivePreview", app_js_txt)
         self.assertIn("window.__udaanOpenPreview", app_js_txt)
 
-        inv_js_res = self.client.get("/static/js/invoices.js?v=10")
+        inv_js_res = self.client.get("/static/js/invoices.js?v=11")
         inv_js_txt = inv_js_res.get_data(as_text=True)
         inv_js_res.close()
         self.assertIn("window.__udaanOpenPreview", inv_js_txt)
 
-        css_res = self.client.get("/static/css/app.css?v=35")
+        css_res = self.client.get("/static/css/app.css?v=36")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn(".modal-mobile-hint", css_txt)
@@ -3986,6 +3986,7 @@ class UdaanHubTestCase(unittest.TestCase):
             self.assertEqual(res.status_code, 200, f"Expected 200 GET {path} for visitor")
             html_txt = res.get_data(as_text=True)
             self.assertNotIn("Download PDF Report", html_txt, f"Unexpected Download PDF on {path}")
+            self.assertNotIn("Download Summary PDF", html_txt, f"Unexpected Download Summary PDF on {path}")
             self.assertNotIn("Download Patan PDF", html_txt, f"Unexpected Patan PDF on {path}")
             self.assertNotIn("Export Expenses PDF", html_txt, f"Unexpected Expenses PDF on {path}")
             self.assertNotIn("Export Sponsors PDF", html_txt, f"Unexpected Sponsors PDF on {path}")
@@ -3993,6 +3994,7 @@ class UdaanHubTestCase(unittest.TestCase):
         # 5. Visitor gets 403 Forbidden on ALL downloads, proofs, Admin panels & Mail endpoints
         visitor_blocked_gets = [
             "/reports.pdf",
+            "/reports/summary.pdf",
             "/reports.csv",
             "/patan.pdf",
             "/patan.csv",
@@ -4009,6 +4011,7 @@ class UdaanHubTestCase(unittest.TestCase):
             "/invoices/email-preview",
             "/invoices/export.pdf",
             "/invoices/export.csv",
+            "/invoices/1/pdf",
             "/backup.zip",
             f"/registrations/{dg_id}/receipt.png",
             f"/registrations/{dg_id}/upi-qr.png",
@@ -4212,12 +4215,34 @@ class UdaanHubTestCase(unittest.TestCase):
 
         reg_default = self.client.get("/registrations").get_data(as_text=True)
         self.assertIn('aria-pressed="true">By Slab</a>', reg_default)
+        self.assertIn("Download Summary PDF", reg_default)
+        self.assertIn("Registrations PDF", reg_default)
         self.assertIn("6,255", reg_default)
         self.assertIn("Aarav OG", reg_default)
         self.assertIn("Rishi Santa", reg_default)
 
         reg_flat = self.client.get("/registrations?group=flat").get_data(as_text=True)
         self.assertIn('aria-pressed="true">All Mixed', reg_flat)
+
+        # Dedicated 1-page minimal & colorful Slab + Zone Summary PDF (no delegate rows)
+        sum_r = self.client.get("/reports/summary.pdf")
+        self.assertEqual(sum_r.status_code, 200)
+        self.assertEqual(sum_r.mimetype, "application/pdf")
+        sum_raw = sum_r.get_data()
+        sum_r.close()
+        sum_streams = re_mod.findall(rb"stream\n(.*?)\nendstream", sum_raw, flags=re_mod.S)
+        self.assertEqual(len(sum_streams), 1)
+        sum_txt = zlib.decompress(sum_streams[0]).decode("latin-1", errors="replace")
+        self.assertIn("Slab Counting & Revenue Summary", sum_txt)
+        self.assertIn("Zone-Wise Summary", sum_txt)
+        self.assertIn("Grand Total:", sum_txt)
+        self.assertIn("Parthiv Patel", sum_txt)
+        self.assertNotIn("Rishi Santa", sum_txt)
+        self.assertNotIn("Meera Shah", sum_txt)
+
+        patan_sum_r = self.client.get("/reports/summary.pdf?section=patan")
+        self.assertEqual(patan_sum_r.status_code, 200)
+        patan_sum_r.close()
 
         pdf_r = self.client.get("/reports.pdf")
         self.assertEqual(pdf_r.status_code, 200)
@@ -4373,6 +4398,123 @@ class UdaanHubTestCase(unittest.TestCase):
         ma_json = mail_all.get_json()
         self.assertEqual(ma_json["sent"], 2)
         self.assertEqual(set(sent_to), {"paid.person@example.com", "pend.couple@example.com"})
+
+    def test_single_invoice_vector_pdf_contact_sanitization_and_test_email(self) -> None:
+        import zlib
+        from unittest.mock import patch
+        import udaan_hub.db as db_mod
+        from udaan_hub.services import send_invoice_email
+
+        csrf = self._login()
+
+        # 1. Creating invoice with literal 'None' email/phone sanitizes cleanly to ''
+        c_res = self.client.post(
+            "/invoices",
+            json={
+                "delegate_name": "Clean Contact Delegate",
+                "email": "None",
+                "phone": "null",
+                "total_amount": 6555,
+                "zone": "Zone 3",
+                "food": "Regular",
+                "invoice_status": "Pending",
+            },
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(c_res.status_code, 200)
+        inv = c_res.get_json()["invoice"]
+        self.assertEqual(inv["email"], "")
+        self.assertEqual(inv["phone"], "")
+
+        # 2. Vector PDF endpoint returns crisp standalone A4 PDF for Pending invoice
+        pdf_res = self.client.get(f"/invoices/{inv['id']}/pdf")
+        self.assertEqual(pdf_res.status_code, 200)
+        self.assertEqual(pdf_res.mimetype, "application/pdf")
+        pdf_bytes = pdf_res.get_data()
+        pdf_res.close()
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-1.4"))
+        # Decompress streams to assert Pending invoice content + watermark
+        streams = [
+            zlib.decompress(m.group(1)).decode("latin1", errors="ignore")
+            for m in __import__("re").finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, __import__("re").S)
+        ]
+        joined = "\n".join(streams)
+        self.assertIn("PAYMENT PENDING", joined)
+        self.assertIn("Clean Contact Delegate", joined)
+        self.assertIn("Parthiv Patel", joined)
+
+        # 3. Updating invoice to include real email works and attaches vector PDF automatically on send_invoice_email
+        u_res = self.client.post(
+            f"/invoices/{inv['id']}/update",
+            json={"email": "clean@example.com", "phone": "9876543210"},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(u_res.status_code, 200)
+
+        sent_messages: list = []
+
+        class _FakeSmtp:
+            def __init__(self, *a, **kw):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def login(self, user, pw):
+                pass
+
+            def send_message(self, msg):
+                sent_messages.append(msg)
+
+        db_mod.set_setting("invoice_smtp_app_password", "abcd efgh ijkl mnop")
+        with patch("udaan_hub.services.smtplib.SMTP_SSL", _FakeSmtp):
+            mail_out = send_invoice_email(int(inv["id"]))
+        self.assertTrue(mail_out["attached_pdf"])
+        self.assertEqual(len(sent_messages), 1)
+        attachments = list(sent_messages[0].iter_attachments())
+        self.assertEqual(len(attachments), 1)
+        self.assertEqual(attachments[0].get_content_type(), "application/pdf")
+        self.assertTrue(attachments[0].get_payload(decode=True).startswith(b"%PDF-1.4"))
+
+        # 4. POST /invoices/test-email sends sample receipt PDF & reports transport
+        with patch("udaan_hub.services.smtplib.SMTP_SSL", _FakeSmtp):
+            t_res = self.client.post(
+                "/invoices/test-email",
+                json={"to_email": "verify@example.com"},
+                headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+            )
+        self.assertEqual(t_res.status_code, 200)
+        tj = t_res.get_json()
+        self.assertTrue(tj["ok"])
+        self.assertEqual(tj["emailed_to"], "verify@example.com")
+        self.assertIn("Gmail SMTP", tj["transport"])
+        self.assertEqual(len(sent_messages), 2)
+
+        # 5. Friendly error message when Google Apps Script returns HTML permission prompt
+        db_mod.delete_setting("invoice_smtp_app_password")
+        db_mod.set_setting("google_script_url", "https://script.google.com/macros/s/test-bad/exec")
+        db_mod.set_setting("google_script_token", "tok")
+
+        class _HtmlResp:
+            text = "<!doctype html><html><body>Authorization required</body></html>"
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                raise ValueError("not json")
+
+        with patch("udaan_hub.services.requests.post", return_value=_HtmlResp()):
+            bad_res = self.client.post(
+                "/invoices/test-email",
+                json={"to_email": "verify@example.com"},
+                headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+            )
+        self.assertEqual(bad_res.status_code, 400)
+        self.assertIn("Gmail App Password", bad_res.get_json()["error"])
 
 
 if __name__ == "__main__":

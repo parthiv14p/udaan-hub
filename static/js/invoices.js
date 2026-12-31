@@ -18,6 +18,13 @@
     }[ch]));
   }
 
+  function cleanContactStr(val) {
+    const s = String(val ?? "").trim();
+    if (!s) return "";
+    if (/^(none|null|nan|n\/a|na|-|--)$/i.test(s)) return "";
+    return s;
+  }
+
   function inr(num) {
     const n = Number(num || 0);
     return "₹" + (Number.isInteger(n) ? n.toLocaleString("en-IN") : n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -743,28 +750,40 @@
     }
   }
 
-  async function emailInvoiceWithOptionalPdf(inv, triggerBtn) {
-    let targetEmail = (inv.email || "").trim();
+  async function downloadPdfWithVectorFallback(inv) {
+    try {
+      const blob = await buildPdfBlob(inv);
+      await downloadBlob(blob, formatPdfFilename(inv));
+      return;
+    } catch (canvasErr) {
+      const resp = await fetch(`/invoices/${inv.id}/pdf`, { headers: { Accept: "application/pdf" } });
+      if (!resp.ok) throw canvasErr || new Error("Could not generate PDF.");
+      const vecBlob = await resp.blob();
+      await downloadBlob(vecBlob, formatPdfFilename(inv));
+    }
+  }
+
+  async function emailInvoiceWithOptionalPdf(inv, triggerBtn, opts = {}) {
+    const silent = Boolean(opts.silent);
+    const skipPrompt = Boolean(opts.skipPrompt);
+    let targetEmail = cleanContactStr(inv.email);
     if (!targetEmail || !targetEmail.includes("@")) {
-      const entered = window.prompt(`Enter delegate email address to send Invoice ${inv.invoice_no}:`, targetEmail || "");
-      if (!entered || !entered.includes("@")) {
-        toast("Cancelled — a valid email address is required.", "error");
-        return;
+      if (skipPrompt) {
+        return { ok: false, skipped: true, error: "Delegate email address is missing." };
       }
-      targetEmail = entered.trim();
+      const entered = window.prompt(`Enter delegate email address to send Invoice ${inv.invoice_no}:`, "");
+      const cleanEntered = cleanContactStr(entered);
+      if (!cleanEntered || !cleanEntered.includes("@")) {
+        toast("Cancelled — a valid email address is required.", "error");
+        return { ok: false, cancelled: true };
+      }
+      targetEmail = cleanEntered;
     }
 
     const origHtml = triggerBtn ? triggerBtn.innerHTML : "";
-    if (triggerBtn) {
+    if (triggerBtn && !opts.keepButtonText) {
       triggerBtn.disabled = true;
       triggerBtn.textContent = "Mailing…";
-    }
-    let pdfBase64 = "";
-    try {
-      const blob = await buildPdfBlob(inv, { forEmail: true });
-      pdfBase64 = await blobToBase64(blob);
-    } catch {
-      pdfBase64 = "";
     }
 
     try {
@@ -778,25 +797,32 @@
         },
         body: JSON.stringify({
           email: targetEmail,
-          pdf_base64: pdfBase64,
           pdf_filename: formatPdfFilename(inv),
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        toast(data.error || "Could not email invoice.", "error");
-        return;
+        const errMsg = data.error || "Could not email invoice.";
+        if (!silent) toast(errMsg, "error");
+        const isConfigErr = /app password|smtp|apps script|unauthorized|permission|authoriz/i.test(errMsg);
+        return { ok: false, error: errMsg, isConfigErr };
       }
       inv.email = targetEmail;
       inv.emailed_to = data.emailed_to || targetEmail;
+      inv.emailed_at = data.emailed_at || "sent";
       inv.emailed_at_ist = data.emailed_at_ist || "Just now";
-      renderHistoryList();
-      updateKpis();
-      toast(data.message || `Emailed invoice to ${targetEmail}`, "success");
+      if (!opts.deferRender) {
+        renderHistoryList();
+        updateKpis();
+      }
+      if (!silent) toast(data.message || `Emailed invoice to ${targetEmail}`, "success");
+      return { ok: true, data };
     } catch {
-      toast("Network error while sending invoice mail.", "error");
+      const errMsg = "Network error while sending invoice mail.";
+      if (!silent) toast(errMsg, "error");
+      return { ok: false, error: errMsg, isConfigErr: false };
     } finally {
-      if (triggerBtn) {
+      if (triggerBtn && !opts.keepButtonText) {
         triggerBtn.disabled = false;
         triggerBtn.innerHTML = origHtml || (inv.id === currentInv?.id ? "Mail Invoice" : "Mail");
       }
@@ -817,6 +843,8 @@
     const paid = hist.filter((x) => x.invoice_status === "Paid");
     const sum = (arr) => arr.reduce((acc, x) => acc + Number(x.total_amount || 0), 0);
     const mailed = hist.filter((x) => Boolean((x.emailed_at || x.emailed_at_ist || "").trim())).length;
+    const readyMail = hist.filter((x) => !(x.emailed_at || x.emailed_at_ist || "").trim() && cleanContactStr(x.email).includes("@")).length;
+    const noEmail = hist.filter((x) => !cleanContactStr(x.email).includes("@")).length;
     const directCnt = hist.filter((x) => Boolean(x.registration_id)).length;
 
     const kTotal = document.getElementById("inv-kpi-total");
@@ -827,6 +855,8 @@
     const kPaidCnt = document.getElementById("inv-kpi-paid-cnt");
     const kMail = document.getElementById("inv-kpi-emailed");
     const hCount = document.getElementById("inv-hist-count");
+    const cUnsent = document.getElementById("inv-unsent-mail-cnt");
+    const noEmailPill = document.getElementById("inv-no-email-pill");
 
     if (kTotal) kTotal.textContent = String(hist.length);
     if (kDirect) kDirect.textContent = `${directCnt} synced in Hub`;
@@ -834,14 +864,21 @@
     if (kPendCnt) kPendCnt.textContent = `${pending.length} awaiting payment`;
     if (kPaid) kPaid.textContent = inr(sum(paid));
     if (kPaidCnt) kPaidCnt.textContent = `${paid.length} counted on Dashboard`;
-    if (kMail) kMail.textContent = String(mailed);
+    if (kMail) kMail.innerHTML = `${mailed} <span style="font-size:12px;font-weight:700;color:var(--muted)">sent</span>`;
     if (hCount) hCount.textContent = `(${hist.length})`;
+    if (cUnsent) cUnsent.textContent = String(readyMail);
+    if (noEmailPill) {
+      noEmailPill.textContent = `${noEmail} missing email`;
+      noEmailPill.hidden = noEmail === 0;
+    }
 
     document.querySelectorAll("#inv-hist-chips button[data-inv-filter]").forEach((btn) => {
       const val = btn.dataset.invFilter || "";
       if (!val) btn.textContent = `All (${hist.length})`;
       else if (val === "Pending") btn.textContent = `Pending (${pending.length})`;
       else if (val === "Paid") btn.textContent = `Paid (${paid.length})`;
+      else if (val === "ready_mail") btn.textContent = `Ready to Mail (${readyMail})`;
+      else if (val === "no_email") btn.textContent = `Needs Email (${noEmail})`;
     });
   }
 
@@ -854,9 +891,17 @@
     const statusFilter = activeChip ? (activeChip.dataset.invFilter || "") : "";
 
     const filtered = hist.filter((item) => {
-      if (statusFilter && item.invoice_status !== statusFilter) return false;
+      const cleanEmail = cleanContactStr(item.email);
+      const isMailed = Boolean((item.emailed_at || item.emailed_at_ist || "").trim());
+      if (statusFilter === "ready_mail") {
+        if (isMailed || !cleanEmail.includes("@")) return false;
+      } else if (statusFilter === "no_email") {
+        if (cleanEmail.includes("@")) return false;
+      } else if (statusFilter && item.invoice_status !== statusFilter) {
+        return false;
+      }
       if (!q) return true;
-      const hay = `${item.invoice_no} ${item.delegate_name} ${item.email || ""} ${item.phone || ""} ${item.slab_label} ${item.zone || ""} ${item.food || ""} ${item.utr_ref || ""}`.toLowerCase();
+      const hay = `${item.invoice_no} ${item.delegate_name} ${cleanEmail} ${cleanContactStr(item.phone)} ${item.slab_label} ${item.zone || ""} ${item.food || ""} ${item.utr_ref || ""}`.toLowerCase();
       return hay.includes(q);
     });
 
@@ -875,12 +920,14 @@
 
     const rowsHtml = filtered.map((item, idx) => {
       const isPaid = item.invoice_status === "Paid";
+      const cleanEmail = cleanContactStr(item.email);
+      const hasValidEmail = cleanEmail.includes("@");
       const isCouple = String(item.slab_key || "").includes("couple") || String(item.slab_label || "").toLowerCase().includes("couple") || String(item.slab_label || "").toLowerCase().includes("do dil");
       const entryTxt = `${item.entry_count || 1} ${isCouple ? (item.entry_count > 1 ? "couples" : "couple") : (item.entry_count > 1 ? "delegates" : "delegate")}`;
       const initials = esc(String(item.delegate_name || "U").trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "U");
       const regTag = item.registration_id ? `UDAAN-${String(item.registration_id).padStart(4, "0")}` : "";
       const regLink = item.registration_id ? `<a class="pill neutral" style="text-decoration:none" href="/payments?selected=${item.registration_id}">${esc(regTag)}</a>` : "";
-      const mailInfo = item.emailed_to ? `<span class="pill paid">Mailed</span>` : "";
+      const mailInfo = item.emailed_to ? `<span class="pill paid">Mailed</span>` : (!hasValidEmail ? `<span class="pill warning">No Email</span>` : "");
       const utrInfo = item.utr_ref ? `<span class="pill neutral mono">${esc(item.utr_ref)}</span>` : "";
       const fileLink = item.invoice_file ? `<a class="btn small" target="_blank" rel="noopener" href="/uploads/${encodeURIComponent(item.invoice_file)}">File ↗</a>` : "";
       const desktopActions = `
@@ -892,7 +939,7 @@
           <button type="button" class="btn small ghost" data-inv-act="edit">Edit</button>
           <button type="button" class="btn small inv-btn-icon" data-inv-act="dl">${ICONS.pdf} PDF</button>
           <button type="button" class="btn small" data-inv-act="wa">WhatsApp</button>
-          <button type="button" class="btn small ${isPaid ? "success" : ""} inv-btn-icon" data-inv-act="mail">${ICONS.mail} ${item.emailed_to ? "Resend" : "Mail"}</button>
+          <button type="button" class="btn small ${isPaid ? "success" : ""}" data-inv-act="mail">${ICONS.mail} ${item.emailed_to ? "Resend" : "Mail"}</button>
           ${fileLink}
           <button type="button" class="btn small danger inv-btn-icon" data-inv-act="del" title="Delete invoice">${ICONS.trash} Delete</button>
         </div>`;
@@ -935,7 +982,7 @@
             </td>
             <td>
               <span><strong>${esc(item.slab_label)}</strong> (${esc(entryTxt)})</span>
-              <span class="sub-text">${esc(item.zone || "Zone 3")} · ${esc(item.food || "Regular")}${item.email ? ` · ${esc(item.email)}` : ""}</span>
+              <span class="sub-text">${esc(item.zone || "Zone 3")} · ${esc(item.food || "Regular")}${hasValidEmail ? ` · ${esc(cleanEmail)}` : ""}</span>
             </td>
             <td class="tnum"><strong>${esc(inr(item.total_amount))}</strong><span class="sub-text mono" style="font-size:11px">${esc(item.created_at_ist || item.created_at)}</span></td>
             <td>
@@ -953,7 +1000,7 @@
               <div style="min-width:0">
                 <strong style="font-size:15px">${esc(item.delegate_name)}</strong>
                 <div class="sub-text mono" style="margin:2px 0 0">${esc(item.invoice_no)} · ${esc(item.slab_label)} (${esc(entryTxt)})</div>
-                <div class="sub-text" style="margin:2px 0 0">${esc(item.zone || "Zone 3")} · ${esc(item.food || "Regular")} · ${esc(item.created_at_ist || item.created_at)}</div>
+                <div class="sub-text" style="margin:2px 0 0">${esc(item.zone || "Zone 3")} · ${esc(item.food || "Regular")}${hasValidEmail ? ` · ${esc(cleanEmail)}` : ""} · ${esc(item.created_at_ist || item.created_at)}</div>
               </div>
               <div style="text-align:right;flex-shrink:0">
                 <div class="tnum" style="font-size:17px;font-weight:800">${esc(inr(item.total_amount))}</div>
@@ -1097,8 +1144,11 @@
 
       const curZone = document.getElementById("inv-zone")?.value || "Zone 3";
       const curFood = document.getElementById("inv-food")?.value || "Regular";
+      const curSync = document.getElementById("inv-sync-mode")?.value || "after_paid";
       const heroChip = document.getElementById("inv-hero-chip");
       if (heroChip) heroChip.textContent = `${selStatus === "Paid" ? "Paid VIP" : "Pending"} · ${curZone} · ${curFood}`;
+      const advSum = document.getElementById("inv-adv-summary-txt");
+      if (advSum) advSum.textContent = `${curZone} · ${curFood} Food · ${curSync === "immediate" ? "Add Now" : "Auto-Add Paid"}`;
 
       let label = cfg.singleLabel;
       let unit = cfg.singlePrice;
@@ -1170,6 +1220,7 @@
         const hid = document.getElementById("inv-sync-mode");
         if (hid) hid.value = val;
         root.querySelectorAll("[data-inv-sync-mode]").forEach((b) => b.setAttribute("aria-checked", b === btn ? "true" : "false"));
+        syncFormCalc();
       };
     });
 
@@ -1184,8 +1235,8 @@
         }
         document.getElementById("inv-reg-id").value = String(match.id);
         document.getElementById("inv-delegate-name").value = match.name || "";
-        document.getElementById("inv-delegate-email").value = match.email || "";
-        document.getElementById("inv-delegate-phone").value = match.phone || "";
+        document.getElementById("inv-delegate-email").value = cleanContactStr(match.email);
+        document.getElementById("inv-delegate-phone").value = cleanContactStr(match.phone);
         document.getElementById("inv-utr-ref").value = match.utr_ref || "";
         document.getElementById("inv-pay-mode").value = match.payment_method || "UPI";
         setStatus(match.payment_status === "Paid" ? "Paid" : "Pending");
@@ -1487,8 +1538,7 @@
       btn.disabled = true;
       btn.textContent = "Building PDF…";
       try {
-        const blob = await buildPdfBlob(currentInv);
-        await downloadBlob(blob, formatPdfFilename(currentInv));
+        await downloadPdfWithVectorFallback(currentInv);
       } catch (err) {
         toast(err?.message || "Could not generate PDF.", "error");
       } finally {
@@ -1588,42 +1638,135 @@
       });
     });
 
-    async function runBulkEmail(endpoint, btn, busyLabel) {
-      if (!btn) return;
+    function switchModeTab(target) {
+      root.querySelectorAll("[data-inv-tab]").forEach((b) => b.setAttribute("aria-selected", b.dataset.invTab === target ? "true" : "false"));
+      root.querySelectorAll("[data-inv-panel]").forEach((pnl) => {
+        pnl.hidden = pnl.dataset.invPanel !== target;
+      });
+      fitPreviewStage();
+    }
+
+    document.getElementById("inv-quick-test-mail-btn")?.addEventListener("click", () => {
+      switchModeTab("settings");
+      const inp = document.getElementById("inv-test-email-to");
+      if (inp) {
+        inp.focus();
+        inp.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+
+    document.getElementById("inv-btn-test-email")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const inp = document.getElementById("inv-test-email-to");
+      const resBox = document.getElementById("inv-test-mail-result");
+      const toEmail = cleanContactStr(inp?.value || "");
       const origHtml = btn.innerHTML;
       btn.disabled = true;
-      btn.textContent = busyLabel;
+      btn.textContent = "Sending Test…";
+      if (resBox) {
+        resBox.hidden = true;
+        resBox.className = "inv-test-mail-result";
+        resBox.textContent = "";
+      }
       try {
-        const res = await fetch(endpoint, {
+        const res = await fetch("/invoices/test-email", {
           method: "POST",
-          headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": getCsrf(), Accept: "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            "X-CSRF-Token": getCsrf(),
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ to_email: toEmail }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) {
-          toast(data.error || "Bulk mail failed.", "error");
+          const msg = data.error || "Test email failed.";
+          if (resBox) {
+            resBox.className = "inv-test-mail-result is-err";
+            resBox.textContent = msg;
+            resBox.hidden = false;
+          }
+          toast(msg, "error");
           return;
         }
-        toast(data.message || "Finished bulk mail.", data.failed > 0 && data.sent === 0 ? "error" : "success");
-        if (data.sent > 0) window.location.reload();
+        const okMsg = data.message || `Test email sent to ${data.emailed_to}!`;
+        if (resBox) {
+          resBox.className = "inv-test-mail-result is-ok";
+          resBox.textContent = okMsg;
+          resBox.hidden = false;
+        }
+        toast(okMsg, "success");
       } catch {
-        toast("Network error during bulk invoice email.", "error");
+        const netMsg = "Network error while sending test email.";
+        if (resBox) {
+          resBox.className = "inv-test-mail-result is-err";
+          resBox.textContent = netMsg;
+          resBox.hidden = false;
+        }
+        toast(netMsg, "error");
       } finally {
         btn.disabled = false;
         btn.innerHTML = origHtml;
       }
+    });
+
+    async function runSequentialBulkMail(btn) {
+      if (!btn) return;
+      const eligible = getHistory().filter(
+        (x) => !(x.emailed_at || x.emailed_at_ist || "").trim() && cleanContactStr(x.email).includes("@")
+      );
+      if (!eligible.length) {
+        const noEmailCount = getHistory().filter((x) => !cleanContactStr(x.email).includes("@")).length;
+        toast(
+          noEmailCount
+            ? `No unsent invoices with an email address (${noEmailCount} need an email added via Edit).`
+            : "All invoices with an email address have already been mailed!",
+          "info"
+        );
+        return;
+      }
+      const origHtml = btn.innerHTML;
+      btn.disabled = true;
+      let sent = 0;
+      let failed = 0;
+      let stopReason = "";
+      try {
+        for (let i = 0; i < eligible.length; i++) {
+          const inv = eligible[i];
+          btn.textContent = `Mailing ${i + 1}/${eligible.length}…`;
+          const out = await emailInvoiceWithOptionalPdf(inv, btn, {
+            silent: true,
+            skipPrompt: true,
+            keepButtonText: true,
+            deferRender: true,
+          });
+          if (out.ok) {
+            sent += 1;
+          } else {
+            failed += 1;
+            if (!stopReason) stopReason = out.error || "Send error";
+            if (out.isConfigErr) break;
+          }
+        }
+        updateKpis();
+        renderHistoryList();
+        if (stopReason && sent === 0) {
+          toast(`Mailing stopped: ${stopReason}`, "error");
+        } else if (failed > 0) {
+          toast(`Mailed ${sent} invoice(s), ${failed} failed (${stopReason})`, "error");
+        } else {
+          toast(`Mailed all ${sent} unsent invoice(s) with PDF attached!`, "success");
+        }
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+        updateKpis();
+      }
     }
 
     document.getElementById("inv-bulk-mail-all")?.addEventListener("click", (e) => {
-      runBulkEmail("/invoices/email-all-unsent", e.currentTarget, "Mailing All…");
-    });
-    document.getElementById("inv-bulk-mail-all-ledger")?.addEventListener("click", (e) => {
-      runBulkEmail("/invoices/email-all-unsent", e.currentTarget, "Mailing All…");
-    });
-    document.getElementById("inv-bulk-mail-paid")?.addEventListener("click", (e) => {
-      runBulkEmail("/invoices/email-unsent-paid", e.currentTarget, "Mailing Paid…");
-    });
-    document.getElementById("inv-bulk-mail-pending")?.addEventListener("click", (e) => {
-      runBulkEmail("/invoices/email-unsent-pending", e.currentTarget, "Mailing Pending…");
+      runSequentialBulkMail(e.currentTarget);
     });
 
     document.getElementById("inv-copy-pending")?.addEventListener("click", async () => {
@@ -1745,15 +1888,14 @@
           document.getElementById("inv-edit-food").value = inv.food || "Regular";
           document.getElementById("inv-edit-pfood").value = inv.partner_food || "";
           document.getElementById("inv-edit-utr").value = inv.utr_ref || "";
-          document.getElementById("inv-edit-email").value = inv.email || "";
-          document.getElementById("inv-edit-phone").value = inv.phone || "";
+          document.getElementById("inv-edit-email").value = cleanContactStr(inv.email);
+          document.getElementById("inv-edit-phone").value = cleanContactStr(inv.phone);
           const modal = document.getElementById("inv-edit-modal");
           if (modal) modal.hidden = false;
         } else if (act === "dl") {
           btn.disabled = true;
           try {
-            const blob = await buildPdfBlob(inv);
-            await downloadBlob(blob, formatPdfFilename(inv));
+            await downloadPdfWithVectorFallback(inv);
           } catch (err) {
             toast(err?.message || "Could not build PDF.", "error");
           } finally {

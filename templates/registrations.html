@@ -37,67 +37,120 @@
     <a class="btn small primary" href="{{ url_for('main.patan_section') }}">Open Patan Section &rarr;</a>
   </div>
 {% endif %}
-<div class="toolbar">
-  <form class="search-form" method="get">
-    <input type="hidden" name="zone" value="{{ zone_filter }}">
-    <input type="hidden" name="food" value="{{ food_filter }}">
-    <input type="hidden" name="slab" value="{{ slab_filter }}">
-    <input type="hidden" name="group" value="{{ group_by }}">
-    <input class="input" name="q" value="{{ q }}" data-live-search placeholder="Search name, phone, email, club, zone, food, or UDAAN ID…">
-    <button class="btn">Search</button>
-  </form>
-</div>
 
-<!-- Compact Inline Filters & Grouping Bar (Shopify / Notion clean style) -->
-<div class="card filter-panel" style="padding:12px 14px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-  <div class="actions-row chip-scroll" style="gap:6px">
-    <span style="font-size:12px;font-weight:650;color:var(--muted);margin-right:2px;flex-shrink:0">Group:</span>
-    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='slab') }}" aria-pressed="{{ 'true' if group_by == 'slab' else 'false' }}">By Slab</a>
-    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='zone') }}" aria-pressed="{{ 'true' if group_by == 'zone' else 'false' }}">By Zone ({{ zones_summary|length }})</a>
-    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='food') }}" aria-pressed="{{ 'true' if group_by == 'food' else 'false' }}">By Food ({{ foods_summary|length }})</a>
-    <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='flat') }}" aria-pressed="{{ 'true' if not group_by else 'false' }}">All Mixed ({{ rows|length }})</a>
+<!-- Clean 4-Card KPI Strip -->
+<section class="kpi-grid" style="margin-bottom:14px">
+  <div class="kpi-card">
+    <div class="kpi-circle-icon">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Active Registrations</div>
+      <div class="kpi-value tnum">{{ reg_kpis.total }} <span style="font-size:13px;font-weight:700;color:var(--muted)">({{ reg_kpis.heads }} guests)</span></div>
+      <div class="kpi-delta">{{ rows|length }} shown in current view</div>
+    </div>
   </div>
 
-  <div class="actions-row chip-scroll" style="gap:6px">
-    {% for s in slabs_summary %}
-      {% if s.total > 0 or slab_filter|lower == s.name|lower %}
-        {% set is_santa = 'santa' in s.name|lower %}
-        <a class="pill {{ 'santa' if is_santa else ('paid' if slab_filter|lower == s.name|lower else 'neutral') }}" style="{{ 'box-shadow:0 0 0 2px #e11d48;' if is_santa and slab_filter|lower == s.name|lower else '' }}" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab='' if slab_filter|lower == s.name|lower else s.name, group=group_by) }}">
-          {{ s.name }}: {{ s.total }}
-        </a>
-      {% endif %}
-    {% endfor %}
-    {% for z in zones_summary %}
-      <a class="pill {{ 'paid' if zone_filter|lower == z.label|lower else 'neutral' }}" href="{{ url_for('main.registrations', q=q, zone='' if zone_filter|lower == z.label|lower else z.label, food=food_filter, slab=slab_filter, group=group_by) }}">
-        {{ z.label }}: {{ z.total }}
-      </a>
-    {% endfor %}
-    {% for f in foods_summary %}
-      <a class="pill {{ 'warning' if food_filter|lower == f.label|lower else 'neutral' }}" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food='' if food_filter|lower == f.label|lower else f.label, slab=slab_filter, group=group_by) }}">
-        {{ f.label }}: {{ f.total }}
-      </a>
-    {% endfor %}
-    {% if zone_filter or food_filter or slab_filter %}
-      <a class="btn small ghost" href="{{ url_for('main.registrations', q=q, group=group_by) }}">Clear</a>
-    {% endif %}
+  <div class="kpi-card">
+    <div class="kpi-circle-icon emerald">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Paid Revenue</div>
+      <div class="kpi-value tnum">{{ reg_kpis.paid_amount|inr }}</div>
+      <div class="kpi-delta good tnum">{{ reg_kpis.paid }} verified Paid</div>
+    </div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-circle-icon amber">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Pending Dues</div>
+      <div class="kpi-value tnum">{{ reg_kpis.pending_amount|inr }}</div>
+      <div class="kpi-delta {{ 'warn' if reg_kpis.pending else 'good' }} tnum">{{ reg_kpis.pending }} awaiting confirmation</div>
+    </div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-circle-icon sapphire">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>
+    </div>
+    <div class="kpi-body">
+      <div class="kpi-label">Total &amp; Catering</div>
+      <div class="kpi-value tnum">{{ reg_kpis.total_amount|inr }}</div>
+      <div class="kpi-delta tnum">{{ reg_kpis.regular_plates }} Regular · {{ reg_kpis.jain_plates }} Jain</div>
+    </div>
+  </div>
+</section>
+
+<!-- Clean Search + View Grouping + Dedicated PDF Buttons Bar -->
+<div class="card reg-control-bar" style="padding:14px 16px;margin-bottom:14px;display:grid;gap:12px">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <form class="search-form" method="get" style="flex:1;min-width:240px;max-width:440px;margin:0">
+      <input type="hidden" name="zone" value="{{ zone_filter }}">
+      <input type="hidden" name="food" value="{{ food_filter }}">
+      <input type="hidden" name="slab" value="{{ slab_filter }}">
+      <input type="hidden" name="group" value="{{ group_by }}">
+      <input class="input" name="q" value="{{ q }}" data-live-search placeholder="Search name, phone, email, club, zone, food, or UDAAN ID…">
+      <button class="btn">Search</button>
+    </form>
+
+    <div class="actions-row chip-scroll" style="gap:6px">
+      <span style="font-size:12px;font-weight:700;color:var(--muted);margin-right:2px;flex-shrink:0">Group:</span>
+      <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='slab') }}" aria-pressed="{{ 'true' if group_by == 'slab' else 'false' }}">By Slab</a>
+      <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='zone') }}" aria-pressed="{{ 'true' if group_by == 'zone' else 'false' }}">By Zone ({{ zones_summary|length }})</a>
+      <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='food') }}" aria-pressed="{{ 'true' if group_by == 'food' else 'false' }}">By Food ({{ foods_summary|length }})</a>
+      <a class="chip" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab=slab_filter, group='flat') }}" aria-pressed="{{ 'true' if not group_by else 'false' }}">All Mixed ({{ rows|length }})</a>
+    </div>
+
     {% if current_role != 'visitor' %}
-      <a class="btn small primary" data-export-filtered-csv href="{{ url_for('main.export_registrations_pdf', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}" download="UDAAN-Registrations-Report.pdf">Download PDF Report</a>
-      <a class="btn small" href="{{ url_for('main.catering_sheet') }}">Catering Sheet</a>
-      <button type="button" class="btn small ghost" data-copy-text="{{ catering_copy_text }}" data-copy-toast="Copied WhatsApp catering count report!">Copy Catering</button>
+      <div class="actions-row" style="gap:7px;flex-wrap:wrap">
+        <a class="btn small success inv-btn-icon" data-export-filtered-csv href="{{ url_for('main.export_summary_pdf', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}" download="UDAAN-Slab-Zone-Summary.pdf" title="Minimal & colorful 1-page Slab Counting + Zone Revenue Summary PDF">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download Summary PDF
+        </a>
+        <a class="btn small primary inv-btn-icon" data-export-filtered-csv href="{{ url_for('main.export_registrations_pdf', q=q, zone=zone_filter, food=food_filter, slab=slab_filter) }}" download="UDAAN-Registrations-Report.pdf" title="Multi-page 1-slab-per-page delegate roster + summary">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          Registrations PDF
+        </a>
+        <a class="btn small" href="{{ url_for('main.catering_sheet') }}">Catering</a>
+        <button type="button" class="btn small ghost" data-copy-text="{{ catering_copy_text }}" data-copy-toast="Copied WhatsApp catering count report!">Copy Catering</button>
+      </div>
     {% else %}
       <a class="btn small" href="{{ url_for('main.catering_sheet') }}">Catering Sheet</a>
     {% endif %}
   </div>
-</div>
 
-<div class="chips" data-chips>
-  <button type="button" class="chip" data-value="" aria-pressed="true">All Status ({{ rows|length }})</button>
-  <button type="button" class="chip" data-value="Pending" aria-pressed="false">Pending</button>
-  <button type="button" class="chip" data-value="Paid" aria-pressed="false">Paid</button>
-  <button type="button" class="chip" data-value="Rejected" aria-pressed="false">Rejected</button>
-  {% if dup_count %}
-    <button type="button" class="chip" data-value="Duplicates" aria-pressed="false">Duplicates ({{ dup_count }})</button>
-  {% endif %}
+  <!-- Tidy Zone, Food & Payment Status Filter Strip -->
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:1px dashed var(--border)">
+    <div class="chips" data-chips style="margin:0">
+      <button type="button" class="chip" data-value="" aria-pressed="true">All Status ({{ rows|length }})</button>
+      <button type="button" class="chip" data-value="Paid" aria-pressed="false">Paid</button>
+      <button type="button" class="chip" data-value="Pending" aria-pressed="false">Pending</button>
+      <button type="button" class="chip" data-value="Rejected" aria-pressed="false">Rejected</button>
+      {% if dup_count %}
+        <button type="button" class="chip" data-value="Duplicates" aria-pressed="false">Duplicates ({{ dup_count }})</button>
+      {% endif %}
+    </div>
+
+    <div class="actions-row chip-scroll" style="gap:6px">
+      {% for z in zones_summary %}
+        <a class="pill {{ 'paid' if zone_filter|lower == z.label|lower else 'neutral' }}" href="{{ url_for('main.registrations', q=q, zone='' if zone_filter|lower == z.label|lower else z.label, food=food_filter, slab=slab_filter, group=group_by) }}">
+          {{ z.label }}: {{ z.total }}
+        </a>
+      {% endfor %}
+      {% for f in foods_summary %}
+        <a class="pill {{ 'warning' if food_filter|lower == f.label|lower else 'neutral' }}" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food='' if food_filter|lower == f.label|lower else f.label, slab=slab_filter, group=group_by) }}">
+          {{ f.label }}: {{ f.total }}
+        </a>
+      {% endfor %}
+      {% if zone_filter or food_filter or slab_filter %}
+        <a class="btn small ghost" href="{{ url_for('main.registrations', q=q, group=group_by) }}">Clear Filters</a>
+      {% endif %}
+    </div>
+  </div>
 </div>
 
 {% if current_role in ('admin', 'finance') %}
@@ -119,18 +172,23 @@
 {% endif %}
 
 {% if slabs_summary %}
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:14px">
+  <div class="reg-slab-grid">
     {% for s in slabs_summary %}
-      {% set active_s = slab_filter|lower == s.name|lower %}
-      {% set is_santa = 'santa' in s.name|lower %}
-      <a class="card" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab='' if active_s else s.name, group=group_by) }}" style="padding:11px 13px;text-decoration:none;color:inherit;display:grid;gap:4px;border:{{ '2px solid #e11d48' if is_santa and active_s else ('2px solid var(--accent)' if active_s else '1px solid var(--border)') }}">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
-          <strong style="font-size:13px">{{ s.name }}</strong>
-          <span class="pill {{ 'santa' if is_santa else 'neutral' }}" style="font-size:11px">{{ s.price|inr if s.price is not none else 'Custom' }}</span>
-        </div>
-        <div class="tnum" style="font-size:16px;font-weight:800">{{ s.total }} Reg · {{ s.total_amount|inr }}</div>
-        <div class="sub-text tnum" style="margin:0;font-size:11.5px">{{ s.heads }} guest(s) · {{ s.paid }} paid · {{ s.pending }} pend</div>
-      </a>
+      {% if s.total > 0 or slab_filter|lower == s.name|lower %}
+        {% set active_s = slab_filter|lower == s.name|lower %}
+        {% set is_santa = 'santa' in s.name|lower %}
+        {% set paid_pct = ((s.paid / s.total) * 100)|round(0)|int if s.total else 0 %}
+        {% set tone_cls = 'santa' if is_santa else ('couple' if 'couple' in s.name|lower else ('og' if 'og' in s.name|lower else ('patan' if 'patan' in s.name|lower else 'slab1'))) %}
+        <a class="card reg-slab-card tone-{{ tone_cls }} {{ 'is-active' if active_s else '' }}" href="{{ url_for('main.registrations', q=q, zone=zone_filter, food=food_filter, slab='' if active_s else s.name, group=group_by) }}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <strong style="font-size:13.5px">{{ s.name }}</strong>
+            <span class="pill {{ 'santa' if is_santa else 'neutral' }}" style="font-size:11px">{{ s.price|inr if s.price is not none else 'Custom' }}</span>
+          </div>
+          <div class="tnum" style="font-size:17px;font-weight:800">{{ s.total }} Reg · {{ s.total_amount|inr }}</div>
+          <div class="reg-slab-bar"><span style="width:{{ paid_pct }}%"></span></div>
+          <div class="sub-text tnum" style="margin:0;font-size:11.5px">{{ s.heads }} guest(s) · {{ s.paid }} paid · {{ s.pending }} pend</div>
+        </a>
+      {% endif %}
     {% endfor %}
   </div>
 {% endif %}
@@ -335,15 +393,21 @@
 {% if group_by and grouped_sections %}
   <div style="display:grid;gap:20px">
     {% for sec in grouped_sections %}
+      {% set sec_low = sec.label|lower %}
+      {% set sec_accent = '#e11d48' if 'santa' in sec_low else ('#8b5cf6' if 'couple' in sec_low else ('#4f46e5' if 'og' in sec_low else ('#f59e0b' if 'patan' in sec_low else '#0ea5e9'))) %}
       <section>
-        <div class="card-header" style="margin-bottom:10px;padding:11px 14px;border-radius:14px;background:var(--surface-2);border:1px solid var(--border)">
+        <div class="card-header" style="margin-bottom:10px;padding:12px 15px;border-radius:14px;background:var(--surface-2);border:1px solid var(--border);border-left:4px solid {{ sec_accent }}">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <h3 class="card-title" style="font-size:17px">{{ sec.label }}</h3>
             {% if sec.price is not none %}
-              <span class="pill {{ 'santa' if 'santa' in sec.label|lower else 'paid' }} tnum">{{ sec.price|inr }} / pass</span>
+              <span class="pill {{ 'santa' if 'santa' in sec_low else 'neutral' }} tnum">{{ sec.price|inr }} / pass</span>
+            {% endif %}
+            <span class="pill paid tnum">{{ sec.paid }} Paid ({{ sec.paid_amount|inr }})</span>
+            {% if sec.pending %}
+              <span class="pill warning tnum">{{ sec.pending }} Pending ({{ sec.pending_amount|inr }})</span>
             {% endif %}
           </div>
-          <p class="card-subtitle tnum" style="margin:0">{{ sec.rows|length }} reg ({{ sec.heads }} guests) · {{ sec.paid }} paid · {{ sec.pending }} pending · <strong>Total {{ sec.total_amount|inr }}</strong></p>
+          <p class="card-subtitle tnum" style="margin:0">{{ sec.rows|length }} pass{{ '' if sec.rows|length == 1 else 'es' }} · {{ sec.heads }} guest{{ '' if sec.heads == 1 else 's' }} · <strong>Total {{ sec.total_amount|inr }}</strong></p>
         </div>
         {{ render_desktop_table(sec.rows, loop.index) }}
         {{ render_mobile_cards(sec.rows) }}

@@ -292,8 +292,11 @@
             </a>
           {% endfor %}
         </div>
-        <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center">
+        <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <a class="btn small ghost" href="{{ url_for('main.registrations') }}">View All Registrations &rarr;</a>
+          {% if current_role != 'visitor' %}
+            <a class="btn small success" href="{{ url_for('main.export_summary_pdf') }}" download="UDAAN-Slab-Zone-Summary.pdf">Summary PDF</a>
+          {% endif %}
         </div>
       {% else %}
         <div class="empty-state">No registrations recorded yet.</div>

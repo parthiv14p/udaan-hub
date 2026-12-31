@@ -35,8 +35,8 @@
   <script type="application/json" id="inv-participants-json">{{ participants|tojson }}</script>
   <script type="application/json" id="inv-history-json">{{ invoices|tojson }}</script>
 
-  <!-- Native UDAAN HUB 5-Card Colorful KPI Strip -->
-  <section class="kpi-grid-5">
+  <!-- Clean 4-Card KPI Strip -->
+  <section class="kpi-grid">
     <div class="kpi-card">
       <div class="kpi-circle-icon">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
@@ -75,90 +75,88 @@
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
       </div>
       <div class="kpi-body">
-        <div class="kpi-label">Mailed Receipts</div>
-        <div class="kpi-value tnum" id="inv-kpi-emailed">{{ stats.emailed_count }}</div>
-        <div class="kpi-delta">From {{ cfg.sender_email }}</div>
-      </div>
-    </div>
-
-    <div class="kpi-card">
-      <div class="kpi-circle-icon sapphire">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-      </div>
-      <div class="kpi-body">
-        <div class="kpi-label">Default Catering</div>
-        <div class="kpi-value" style="font-size:17px">Zone 3 · Reg</div>
-        <div class="kpi-delta good">Auto-calculated live</div>
+        <div class="kpi-label">Mail Desk ({{ cfg.sender_email }})</div>
+        <div class="kpi-value tnum" id="inv-kpi-emailed">{{ stats.emailed_count }} <span style="font-size:12px;font-weight:700;color:var(--muted)">sent</span></div>
+        <div class="kpi-delta {{ 'good' if cfg.smtp_password_set else 'warn' }}">
+          {{ 'Gmail SMTP Active' if cfg.smtp_password_set else 'Apps Script Mode' }}
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- 1-Click Batch Invoice Creation (Missing Delegates) & Mail All Strip -->
-  <section class="card" style="margin-bottom:14px;padding:13px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-    <div style="min-width:220px">
+  <!-- Unified Batch & Mailing Action Strip -->
+  <section class="card inv-batch-card">
+    <div style="min-width:220px;flex:1">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <strong style="font-size:14.5px">Batch Invoice Actions</strong>
+        <strong style="font-size:14.5px">Quick Batch &amp; Mailing</strong>
         <span class="pill {{ 'warning' if batch_stats.missing_total else 'paid' }} tnum" id="inv-missing-badge">
           {{ batch_stats.missing_total }} need invoice ({{ batch_stats.missing_paid_count }} Paid · {{ batch_stats.missing_pending_count }} Pending)
         </span>
+        {% if stats.no_email_count %}
+          <span class="pill neutral tnum" id="inv-no-email-pill">{{ stats.no_email_count }} missing email</span>
+        {% endif %}
       </div>
       <div class="sub-text" style="margin:3px 0 0">
-        Create missing Paid/Pending invoices in 1 click or mail all unsent invoices via <strong>{{ cfg.sender_email }}</strong> — manual creation below always remains available.
+        Create missing invoices in 1 click or email every ready unsent delegate with crisp PDF attached via <strong>{{ cfg.sender_email }}</strong>.
       </div>
     </div>
     <div class="actions-row" style="gap:8px;flex-wrap:wrap">
       <button type="button" class="btn small primary inv-btn-icon" data-inv-create-missing="all" {{ 'disabled' if not batch_stats.missing_total else '' }}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
-        Create All Missing (<span id="inv-miss-all-cnt">{{ batch_stats.missing_total }}</span>)
+        Create Missing (<span id="inv-miss-all-cnt">{{ batch_stats.missing_total }}</span>)
       </button>
-      <button type="button" class="btn small success inv-btn-icon" data-inv-create-missing="Paid" {{ 'disabled' if not batch_stats.missing_paid_count else '' }}>
-        Create Paid (<span id="inv-miss-paid-cnt">{{ batch_stats.missing_paid_count }}</span>)
+      <button type="button" class="btn small inv-btn-icon" data-inv-create-missing="Paid" {{ 'disabled' if not batch_stats.missing_paid_count else '' }}>
+        Paid (<span id="inv-miss-paid-cnt">{{ batch_stats.missing_paid_count }}</span>)
       </button>
       <button type="button" class="btn small inv-btn-icon" data-inv-create-missing="Pending" {{ 'disabled' if not batch_stats.missing_pending_count else '' }}>
-        Create Pending (<span id="inv-miss-pend-cnt">{{ batch_stats.missing_pending_count }}</span>)
+        Pending (<span id="inv-miss-pend-cnt">{{ batch_stats.missing_pending_count }}</span>)
       </button>
       <button type="button" id="inv-bulk-mail-all" class="btn small success inv-btn-icon">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
         Send All to Mail (<span id="inv-unsent-mail-cnt">{{ batch_stats.unsent_email_count }}</span>)
       </button>
+      <button type="button" id="inv-quick-test-mail-btn" class="btn small ghost inv-btn-icon">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        Mail Setup &amp; Test
+      </button>
     </div>
   </section>
 
-  <!-- Colorful Action Mode Switcher -->
+  <!-- Clear 3-Mode Switcher -->
   <nav class="inv-mode-cards" role="tablist" aria-label="Invoice Desk Modes">
-    <button type="button" class="inv-mode-btn" role="tab" data-inv-tab="create" aria-selected="true">
+    <button type="button" class="inv-mode-btn" role="tab" data-inv-tab="create" aria-selected="{{ 'true' if active_tab == 'create' else 'false' }}">
       <span class="inv-tab-badge indigo">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 5v14M5 12h14"/></svg>
       </span>
       <span class="inv-mode-copy">
-        <strong><span class="inv-m-full">Create &amp; Direct Entry</span><span class="inv-m-short">Create Bill</span></strong>
-        <small>Pending Bill or Paid Receipt · Zone 3 &amp; Regular</small>
+        <strong><span class="inv-m-full">Create Invoice</span><span class="inv-m-short">Create Bill</span></strong>
+        <small>Pending Bill or Paid Receipt</small>
       </span>
     </button>
 
-    <button type="button" class="inv-mode-btn" role="tab" data-inv-tab="upload" aria-selected="false">
+    <button type="button" class="inv-mode-btn" role="tab" data-inv-tab="upload" aria-selected="{{ 'true' if active_tab == 'upload' else 'false' }}">
       <span class="inv-tab-badge emerald">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
       </span>
       <span class="inv-mode-copy">
-        <strong><span class="inv-m-full">Upload Invoice (PDF / Image)</span><span class="inv-m-short">Scan Upload</span></strong>
-        <small>Scan Chintan Patel &amp; existing bills into Hub</small>
+        <strong><span class="inv-m-full">Scan &amp; Import Bill</span><span class="inv-m-short">Scan Upload</span></strong>
+        <small>Upload PDF / Photo into Hub</small>
       </span>
     </button>
 
-    <button type="button" class="inv-mode-btn" role="tab" data-inv-tab="settings" aria-selected="false">
+    <button type="button" class="inv-mode-btn" role="tab" data-inv-tab="settings" aria-selected="{{ 'true' if active_tab == 'settings' else 'false' }}">
       <span class="inv-tab-badge amber">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z"/></svg>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
       </span>
       <span class="inv-mode-copy">
-        <strong><span class="inv-m-full">Logo, Static QR &amp; Pricing</span><span class="inv-m-short">Logo &amp; QR</span></strong>
-        <small>Custom UDAAN Logo, Paytm QR &amp; Slabs</small>
+        <strong><span class="inv-m-full">Mail, QR &amp; Branding</span><span class="inv-m-short">Mail &amp; QR</span></strong>
+        <small>{{ 'Gmail SMTP Active' if cfg.smtp_password_set else 'Setup Mail, QR & Slabs' }}</small>
       </span>
     </button>
   </nav>
 
   <!-- PANEL 1: Create Invoice + Side-by-Side Live Preview -->
-  <section data-inv-panel="create">
+  <section data-inv-panel="create" {% if active_tab != 'create' %}hidden{% endif %}>
     <div class="inv-desk-grid">
       <section class="card inv-form-card">
         <div class="inv-hero-banner">
@@ -270,47 +268,55 @@
             </div>
           </div>
 
-          <div class="inv-form-group">
-            <div class="inv-form-group-title">3. Zone, Catering &amp; Sync</div>
-            <div class="field">
-              <label>Conference Zone (Default Zone 3)</label>
-              <input type="hidden" id="inv-zone" value="Zone 3">
-              <div class="inv-pill-seg" role="radiogroup" aria-label="Zone selection">
-                <button type="button" class="inv-pill-btn" data-inv-zone="Zone 1" aria-checked="false">Zone 1</button>
-                <button type="button" class="inv-pill-btn" data-inv-zone="Zone 2" aria-checked="false">Zone 2</button>
-                <button type="button" class="inv-pill-btn" data-inv-zone="Zone 3" aria-checked="true">Zone 3 ★</button>
+          <details class="inv-adv-details">
+            <summary>
+              <div>
+                <strong>3. Zone, Food &amp; Sync Options</strong>
+                <span class="sub-text" id="inv-adv-summary-txt" style="margin:2px 0 0">Zone 3 · Regular Food · Auto-Add Paid</span>
               </div>
-            </div>
-
-            <div id="inv-food-row" class="inv-food-row{{ ' is-couple' if prefill and prefill.slab_key == 'couple' else '' }}">
+              <span class="pill neutral">Customize ▾</span>
+            </summary>
+            <div class="inv-adv-body">
               <div class="field">
-                <label>Food Preference</label>
-                <input type="hidden" id="inv-food" value="Regular">
-                <div class="inv-pill-seg two" role="radiogroup" aria-label="Food selection">
-                  <button type="button" class="inv-pill-btn emerald" data-inv-food="Regular" aria-checked="true">Regular ★</button>
-                  <button type="button" class="inv-pill-btn emerald" data-inv-food="Jain" aria-checked="false">Jain</button>
+                <label>Conference Zone (Default Zone 3)</label>
+                <input type="hidden" id="inv-zone" value="Zone 3">
+                <div class="inv-pill-seg" role="radiogroup" aria-label="Zone selection">
+                  <button type="button" class="inv-pill-btn" data-inv-zone="Zone 1" aria-checked="false">Zone 1</button>
+                  <button type="button" class="inv-pill-btn" data-inv-zone="Zone 2" aria-checked="false">Zone 2</button>
+                  <button type="button" class="inv-pill-btn" data-inv-zone="Zone 3" aria-checked="true">Zone 3 ★</button>
                 </div>
               </div>
-              <div class="field" id="inv-partner-food-wrap" {% if not prefill or prefill.slab_key != 'couple' %}hidden{% endif %}>
-                <label for="inv-partner-food">Partner Food (Couple)</label>
-                <select id="inv-partner-food">
-                  <option value="">Same as Delegate</option>
-                  <option value="Regular">Regular</option>
-                  <option value="Jain">Jain</option>
-                </select>
-              </div>
-            </div>
 
-            <div class="field">
-              <label>Hub Entry Sync Mode</label>
-              <input type="hidden" id="inv-sync-mode" value="after_paid">
-              <div class="inv-pill-seg two" role="radiogroup" aria-label="Hub sync mode">
-                <button type="button" class="inv-pill-btn emerald" data-inv-sync-mode="after_paid" aria-checked="true">After Paid ★</button>
-                <button type="button" class="inv-pill-btn" data-inv-sync-mode="immediate" aria-checked="false">Add Now</button>
+              <div id="inv-food-row" class="inv-food-row{{ ' is-couple' if prefill and prefill.slab_key == 'couple' else '' }}">
+                <div class="field">
+                  <label>Food Preference</label>
+                  <input type="hidden" id="inv-food" value="Regular">
+                  <div class="inv-pill-seg two" role="radiogroup" aria-label="Food selection">
+                    <button type="button" class="inv-pill-btn emerald" data-inv-food="Regular" aria-checked="true">Regular ★</button>
+                    <button type="button" class="inv-pill-btn emerald" data-inv-food="Jain" aria-checked="false">Jain</button>
+                  </div>
+                </div>
+                <div class="field" id="inv-partner-food-wrap" {% if not prefill or prefill.slab_key != 'couple' %}hidden{% endif %}>
+                  <label for="inv-partner-food">Partner Food (Couple)</label>
+                  <select id="inv-partner-food">
+                    <option value="">Same as Delegate</option>
+                    <option value="Regular">Regular</option>
+                    <option value="Jain">Jain</option>
+                  </select>
+                </div>
               </div>
-              <span class="sub-text" style="margin:2px 0 0">Paid receipts &amp; approved Pending bills automatically create the Hub registration with your Zone &amp; Food.</span>
+
+              <div class="field">
+                <label>Hub Entry Sync Mode</label>
+                <input type="hidden" id="inv-sync-mode" value="after_paid">
+                <div class="inv-pill-seg two" role="radiogroup" aria-label="Hub sync mode">
+                  <button type="button" class="inv-pill-btn emerald" data-inv-sync-mode="after_paid" aria-checked="true">After Paid ★</button>
+                  <button type="button" class="inv-pill-btn" data-inv-sync-mode="immediate" aria-checked="false">Add Now</button>
+                </div>
+                <span class="sub-text" style="margin:2px 0 0">Paid receipts &amp; approved Pending bills automatically create the Hub registration with your Zone &amp; Food.</span>
+              </div>
             </div>
-          </div>
+          </details>
 
           <div class="inv-ticket-sum">
             <div>
@@ -398,7 +404,7 @@
   </section>
 
   <!-- PANEL 2: Upload Existing Invoice PDF / Image -> Inspect, Parse & Add to Hub -->
-  <section data-inv-panel="upload" hidden>
+  <section data-inv-panel="upload" {% if active_tab != 'upload' %}hidden{% endif %}>
     <section class="card">
       <div class="card-header">
         <div style="display:flex;align-items:center;gap:12px">
@@ -531,8 +537,53 @@
     </section>
   </section>
 
-  <!-- PANEL 3: Branding, Logo, Static UPI QR & Slab Pricing Defaults -->
-  <section data-inv-panel="settings" hidden>
+  <!-- PANEL 3: Mail Setup, Test Delivery, Static QR & Branding -->
+  <section data-inv-panel="settings" {% if active_tab != 'settings' %}hidden{% endif %}>
+    <section class="card inv-mail-status-card" style="margin-bottom:16px">
+      <div class="card-header" style="margin-bottom:10px">
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="inv-tab-badge {{ 'emerald' if cfg.smtp_password_set else 'amber' }}">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+          </span>
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <h3 class="card-title">Email Delivery Check ({{ cfg.sender_email }})</h3>
+              <span class="pill {{ 'paid' if cfg.smtp_password_set else 'warning' }}">
+                {{ 'Gmail SMTP Direct Active' if cfg.smtp_password_set else 'Apps Script Fallback Mode' }}
+              </span>
+            </div>
+            <p class="card-subtitle">
+              {% if cfg.smtp_password_set %}
+                Emails send straight from <strong>{{ cfg.sender_email }}</strong> with crisp instant Vector PDF attachments.
+              {% else %}
+                Right now emails try your Google Apps Script. For 100% reliable direct sending from <strong>{{ cfg.sender_email }}</strong>, add a 16-character Gmail App Password below &amp; click Save.
+              {% endif %}
+            </p>
+          </div>
+        </div>
+        <a href="{{ url_for('main.invoice_email_preview') }}" class="btn small ghost">Preview Email Design</a>
+      </div>
+
+      <div class="inv-test-mail-box">
+        <div class="field" style="flex:1;min-width:220px">
+          <label for="inv-test-email-to">Send a Test Invoice Email (+ Sample PDF) To:</label>
+          <input id="inv-test-email-to" type="email" value="{{ cfg.sender_email }}" placeholder="kaviqstudio17@gmail.com">
+        </div>
+        <button type="button" id="inv-btn-test-email" class="btn primary inv-btn-icon" style="align-self:flex-end;height:42px">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          Send Test Email
+        </button>
+      </div>
+      <div id="inv-test-mail-result" class="inv-test-mail-result" hidden></div>
+
+      {% if not cfg.smtp_password_set %}
+        <div class="sub-text" style="margin:10px 0 0;padding:10px 12px;border-radius:10px;background:var(--surface-muted);border:1px solid var(--border)">
+          <strong>How to turn on direct Gmail ({{ cfg.sender_email }}) in 60 seconds:</strong>
+          Open <strong>myaccount.google.com/apppasswords</strong> signed into <strong>{{ cfg.sender_email }}</strong> (make sure 2-Step Verification is ON) → Create app named <code>UDAAN HUB</code> → Copy the 16-character code → Paste into <strong>Gmail App Password</strong> below and save.
+        </div>
+      {% endif %}
+    </section>
+
     <section class="card">
       <div class="card-header">
         <div style="display:flex;align-items:center;gap:12px">
@@ -540,13 +591,31 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z"/></svg>
           </span>
           <div>
-            <h3 class="card-title">Official Logo, Static Paytm / UPI QR &amp; Pricing Defaults</h3>
-            <p class="card-subtitle">Saved in UDAAN HUB database across Desktop &amp; iOS — QR image goes into PDFs at original uploaded resolution.</p>
+            <h3 class="card-title">Gmail Credentials, Static UPI QR &amp; Slab Defaults</h3>
+            <p class="card-subtitle">Saved in UDAAN HUB database across Desktop &amp; iOS.</p>
           </div>
         </div>
       </div>
       <form method="post" action="{{ url_for('main.save_invoice_settings') }}" enctype="multipart/form-data" style="display:grid;gap:14px">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <div class="form-grid" style="padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--border)">
+          <div class="field">
+            <label for="inv-cfg-sender">Official Billing Email (Sender / Reply-To)</label>
+            <input id="inv-cfg-sender" type="email" name="sender_email" value="{{ cfg.sender_email }}" placeholder="kaviqstudio17@gmail.com">
+          </div>
+          <div class="field">
+            <label for="inv-cfg-smtp">Gmail App Password ({{ 'Configured — leave blank to keep' if cfg.smtp_password_set else '16-char code for direct Gmail' }})</label>
+            <input id="inv-cfg-smtp" type="password" name="smtp_app_password" value="" autocomplete="new-password" placeholder="{{ '•••••••••••• (saved)' if cfg.smtp_password_set else 'xxxx xxxx xxxx xxxx' }}">
+          </div>
+          <div class="field">
+            <label for="inv-cfg-script-url">Dedicated Gmail Apps Script URL (Optional fallback)</label>
+            <input id="inv-cfg-script-url" type="url" name="invoice_script_url" value="{{ cfg.invoice_script_url }}" placeholder="https://script.google.com/macros/s/.../exec">
+          </div>
+          <div class="field">
+            <label for="inv-cfg-script-tok">Dedicated Script Token (Optional)</label>
+            <input id="inv-cfg-script-tok" type="password" name="invoice_script_token" value="" autocomplete="new-password" placeholder="{{ 'Saved (leave blank to keep)' if cfg.invoice_script_token_set else 'Secret token' }}">
+          </div>
+        </div>
         <div class="form-grid">
           <div class="inv-asset-row">
             <img src="{{ url_for('main.invoice_asset', kind='logo') }}" alt="Invoice logo">
@@ -601,33 +670,14 @@
           <label for="inv-cfg-venue">Hotel &amp; Venue</label>
           <input id="inv-cfg-venue" name="venue" value="{{ cfg.venue }}">
         </div>
-        <div class="form-grid" style="padding-top:10px;border-top:1px dashed var(--border)">
-          <div class="field">
-            <label for="inv-cfg-sender">Official Billing Email (Sender / Reply-To)</label>
-            <input id="inv-cfg-sender" type="email" name="sender_email" value="{{ cfg.sender_email }}" placeholder="kaviqstudio17@gmail.com">
-          </div>
-          <div class="field">
-            <label for="inv-cfg-smtp">Gmail App Password ({{ 'Configured — leave blank to keep' if cfg.smtp_password_set else '16-char password for direct Gmail From:' }})</label>
-            <input id="inv-cfg-smtp" type="password" name="smtp_app_password" value="" autocomplete="new-password" placeholder="{{ '•••••••••••• (saved)' if cfg.smtp_password_set else 'xxxx xxxx xxxx xxxx' }}">
-          </div>
-          <div class="field">
-            <label for="inv-cfg-script-url">Dedicated Gmail Apps Script URL (Optional fallback)</label>
-            <input id="inv-cfg-script-url" type="url" name="invoice_script_url" value="{{ cfg.invoice_script_url }}" placeholder="https://script.google.com/macros/s/.../exec">
-          </div>
-          <div class="field">
-            <label for="inv-cfg-script-tok">Dedicated Script Token (Optional)</label>
-            <input id="inv-cfg-script-tok" type="password" name="invoice_script_token" value="" autocomplete="new-password" placeholder="{{ 'Saved (leave blank to keep)' if cfg.invoice_script_token_set else 'Secret token' }}">
-          </div>
-        </div>
         <div class="actions-row" style="justify-content:flex-end">
-          <a href="{{ url_for('main.invoice_email_preview') }}" class="btn small ghost">Preview Email Design</a>
           {% if cfg.smtp_password_set %}
             <button type="submit" name="clear_smtp_password" value="1" class="btn small danger">Clear Gmail Password</button>
           {% endif %}
           {% if cfg.qr_file %}
             <button type="submit" name="reset_qr" value="1" class="btn small">Use Auto UPI QR</button>
           {% endif %}
-          <button type="submit" class="btn primary">Save Branding &amp; Defaults</button>
+          <button type="submit" class="btn primary">Save Mail, QR &amp; Defaults</button>
         </div>
       </form>
     </section>
@@ -642,22 +692,10 @@
         </span>
         <div>
           <h3 class="card-title">Invoices &amp; Pending Bills Ledger <span class="sub-text mono" id="inv-hist-count">({{ invoices|length }})</span></h3>
-          <p class="card-subtitle">Click <strong>Approve Paid</strong> on any Pending Bill to mark it Paid &amp; calculate it on Dashboard, Zones &amp; Catering.</p>
+          <p class="card-subtitle">Click <strong>Approve Paid</strong> to count in Hub, <strong>Mail</strong> to send with PDF, or <strong>Edit</strong> to add a missing email.</p>
         </div>
       </div>
       <div class="actions-row inv-ledger-actions">
-        <button type="button" id="inv-bulk-mail-all-ledger" class="btn small primary inv-btn-icon">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-          Mail All Unsent
-        </button>
-        <button type="button" id="inv-bulk-mail-paid" class="btn small success inv-btn-icon">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-          Mail Unsent Paid
-        </button>
-        <button type="button" id="inv-bulk-mail-pending" class="btn small inv-btn-icon">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          Mail Unsent Pending
-        </button>
         <button type="button" id="inv-copy-pending" class="btn small ghost">Copy Pending List</button>
         <a class="btn small" href="{{ url_for('main.export_invoices_pdf') }}" download="UDAAN-Invoices-Ledger.pdf">Export PDF</a>
       </div>
@@ -665,12 +703,14 @@
 
     <div class="toolbar" style="margin-bottom:10px">
       <div class="search-form" style="max-width:400px">
-        <input type="search" id="inv-hist-search" placeholder="Search Chintan Patel, invoice no., zone, email, UTR…">
+        <input type="search" id="inv-hist-search" placeholder="Search name, invoice no., zone, email, UTR…">
       </div>
       <div class="chips" id="inv-hist-chips" style="margin:0">
         <button type="button" class="chip" data-inv-filter="" aria-pressed="true">All ({{ invoices|length }})</button>
         <button type="button" class="chip" data-inv-filter="Pending" aria-pressed="false">Pending ({{ stats.pending_count }})</button>
         <button type="button" class="chip" data-inv-filter="Paid" aria-pressed="false">Paid ({{ stats.paid_count }})</button>
+        <button type="button" class="chip" data-inv-filter="ready_mail" aria-pressed="false">Ready to Mail ({{ batch_stats.unsent_email_count }})</button>
+        <button type="button" class="chip" data-inv-filter="no_email" aria-pressed="false">Needs Email ({{ stats.no_email_count }})</button>
       </div>
     </div>
 

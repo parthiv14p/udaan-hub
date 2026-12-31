@@ -51,7 +51,7 @@ _WINANSI_EXTRA_W: dict[int, int] = {
     0x96: 556,  # –
     0x97: 1000, # —
     0xA0: 278,  # nbsp
-    0xB7: 278,  # ·
+    0xB7: 333,  # · (slightly wider in Chrome Arial/Helvetica substitute)
 }
 
 _NUMERIC_HEADER_HINTS = (
@@ -125,7 +125,14 @@ def _text_width(text: str, font_size: float, bold: bool = False) -> float:
     if not clean:
         return 0.0
     total = sum(_char_width_em(ch, bold) for ch in clean)
-    return (total * font_size) / 1000.0
+    w = (total * font_size) / 1000.0
+    # Add protective breathing margin before '₹' after inline text so substituted viewer fonts never collide
+    if "₹" in clean:
+        segs = clean.split("₹")
+        for seg in segs[:-1]:
+            if seg:
+                w += font_size * 0.16
+    return w
 
 
 def _fit_ellipsis(text: str, font_size: float, max_w: float, bold: bool = False) -> str:
@@ -218,6 +225,26 @@ def _pill_colors(val: str) -> tuple[str, str, str] | None:
         return ("#fef9c3", "#854d0e", "#fde047")
     if low in ("regular", "regular + regular", "regular+regular") or ("regular" in low and len(low) <= 22):
         return ("#ecfdf5", "#065f46", "#6ee7b7")
+    # Colorful minimal slab badges
+    if "og gang" in low:
+        return ("#e0e7ff", "#3730a3", "#a5b4fc")
+    if "slab 1" in low or "early" in low and "not" not in low:
+        return ("#e0f2fe", "#0369a1", "#7dd3fc")
+    if "slab 2" in low or "not early" in low:
+        return ("#ccfbf1", "#0f766e", "#5eead4")
+    if "santa" in low:
+        return ("#ffe4e6", "#be123c", "#fda4af")
+    if "couple" in low or "do dil" in low:
+        return ("#f3e8ff", "#6d28d9", "#d8b4fe")
+    if "patan" in low:
+        return ("#ffedd5", "#c2410c", "#fdba74")
+    # Paid / Pending ratio badges (e.g. "10 Paid / 0 Pend")
+    if "paid" in low and "pend" in low:
+        if "0 pend" in low and not low.startswith("0 paid"):
+            return ("#dcfce7", "#15803d", "#86efac")
+        if low.startswith("0 paid"):
+            return ("#ffe4e6", "#be123c", "#fda4af")
+        return ("#fef3c7", "#b45309", "#fcd34d")
     return None
 
 
@@ -383,6 +410,8 @@ class _VectorPage:
         segments = clean.split("₹")
         for idx, seg in enumerate(segments):
             if idx > 0:
+                if segments[idx - 1]:
+                    cur_x += size * 0.16
                 self._draw_rupee_glyph(cur_x, base_py, size, bold, color)
                 cur_x += (556.0 * size) / 1000.0
             if seg:
@@ -395,7 +424,7 @@ class _VectorPage:
                     + b") Tj ET"
                 )
                 self.ops.append(chunk)
-                cur_x += _text_width(seg, size, bold)
+                cur_x += (sum(_char_width_em(ch, bold) for ch in seg) * size) / 1000.0
 
     def stream_bytes(self) -> bytes:
         return b"\n".join(self.ops)
@@ -543,15 +572,22 @@ def _draw_page_chrome(
     is_first: bool,
     kpis: list[tuple[str, str, str]] | None = None,
     minimal: bool = False,
+    colorful_accent: bool = False,
 ) -> float:
     """Render page background, executive/minimal header, optional KPI cards, and return next Y."""
     if minimal:
         vp.rect(0, 0, w, h, fill="#ffffff")
-        vp.rect(0, 0, w, 3.0, fill="#0f172a")
+        if colorful_accent:
+            bar_colors = ("#4f46e5", "#0ea5e9", "#10b981", "#f59e0b", "#e11d48")
+            seg_w = w / len(bar_colors)
+            for idx, col in enumerate(bar_colors):
+                vp.rect(idx * seg_w, 0, seg_w + 0.5, 4.0, fill=col)
+        else:
+            vp.rect(0, 0, w, 3.0, fill="#0f172a")
         if is_first:
-            vp.text(margin, 20.0, "UDAAN : HIGH FIVE  ·  JAISALMER", size=7.0, bold=True, color="#64748b")
-            fit_title = _fit_ellipsis(title, 15.0, inner_w * 0.56, bold=True)
-            vp.text(margin, 38.0, fit_title, size=15.0, bold=True, color="#0f172a")
+            vp.text(margin, 20.0, "UDAAN : HIGH FIVE  ·  JAISALMER", size=7.2, bold=True, color="#4f46e5" if colorful_accent else "#64748b")
+            fit_title = _fit_ellipsis(title, 15.5 if colorful_accent else 15.0, inner_w * 0.56, bold=True)
+            vp.text(margin, 38.0, fit_title, size=15.5 if colorful_accent else 15.0, bold=True, color="#0f172a")
             fit_sub = _fit_ellipsis(subtitle, 7.8, inner_w * 0.44, bold=False)
             vp.text(w - margin, 21.0, fit_sub, size=7.8, bold=False, color="#64748b", align="right")
             vp.text(w - margin, 35.0, right_meta, size=7.8, bold=True, color="#334155", align="right")
@@ -560,16 +596,25 @@ def _draw_page_chrome(
             if kpis:
                 gap = 10.0
                 card_w = (inner_w - gap * (len(kpis) - 1)) / len(kpis)
-                card_h = 38.0
+                card_h = 42.0 if colorful_accent else 38.0
+                soft_tints = {"#4f46e5": "#f5f7ff", "#10b981": "#f0fdf4", "#f59e0b": "#fffbeb", "#0ea5e9": "#f0f9ff", "#e11d48": "#fff1f2"}
                 for k_i, (k_lbl, k_val, k_hex) in enumerate(kpis):
                     cx1 = margin + k_i * (card_w + gap)
-                    vp.rounded_rect(cx1, y, card_w, card_h, 5.0, fill="#f8fafc", stroke="#e2e8f0", lw=0.65)
-                    vp.rect(cx1 + 8.0, y + 7.5, 16.0, 2.0, fill=k_hex)
-                    lbl_fit = _fit_ellipsis(k_lbl, 6.8, card_w - 16.0, bold=True)
-                    val_fit = _fit_ellipsis(k_val, 11.2, card_w - 16.0, bold=True)
-                    vp.text(cx1 + 8.0, y + 19.0, lbl_fit, size=6.8, bold=True, color="#64748b")
-                    vp.text(cx1 + 8.0, y + 32.0, val_fit, size=11.2, bold=True, color="#0f172a")
-                y += card_h + 12.0
+                    c_bg = soft_tints.get(k_hex.lower(), "#f8fafc") if colorful_accent else "#f8fafc"
+                    vp.rounded_rect(cx1, y, card_w, card_h, 6.0, fill=c_bg, stroke="#e2e8f0", lw=0.65)
+                    if colorful_accent:
+                        vp.rounded_rect(cx1, y, 4.0, card_h, 2.0, fill=k_hex)
+                        lbl_fit = _fit_ellipsis(k_lbl, 7.0, card_w - 20.0, bold=True)
+                        val_fit = _fit_ellipsis(k_val, 11.5, card_w - 20.0, bold=True)
+                        vp.text(cx1 + 11.0, y + 17.5, lbl_fit, size=7.0, bold=True, color=k_hex)
+                        vp.text(cx1 + 11.0, y + 33.0, val_fit, size=11.5, bold=True, color="#0f172a")
+                    else:
+                        vp.rect(cx1 + 8.0, y + 7.5, 16.0, 2.0, fill=k_hex)
+                        lbl_fit = _fit_ellipsis(k_lbl, 6.8, card_w - 16.0, bold=True)
+                        val_fit = _fit_ellipsis(k_val, 11.2, card_w - 16.0, bold=True)
+                        vp.text(cx1 + 8.0, y + 19.0, lbl_fit, size=6.8, bold=True, color="#64748b")
+                        vp.text(cx1 + 8.0, y + 32.0, val_fit, size=11.2, bold=True, color="#0f172a")
+                y += card_h + 13.0
             return y
         cont_lbl = _fit_ellipsis(title, 9.5, inner_w * 0.58, bold=True)
         vp.text(margin, 21.5, cont_lbl, size=9.5, bold=True, color="#0f172a")
@@ -889,6 +934,7 @@ def render_multi_section_vector_pdf(
     records_label: str | None = None,
     landscape: bool = True,
     minimal: bool = False,
+    colorful_accent: bool = False,
 ) -> io.BytesIO:
     """Render a structured multi-section vector PDF (each section has a header bar, table & totals)."""
     w, h = (841.89, 595.28) if landscape else (595.28, 841.89)
@@ -929,6 +975,7 @@ def render_multi_section_vector_pdf(
             is_first=is_first,
             kpis=kpis if is_first else None,
             minimal=minimal,
+            colorful_accent=colorful_accent,
         )
         pages.append(vp_new)
         return vp_new, y_new
@@ -1016,3 +1063,181 @@ def render_multi_section_vector_pdf(
 
     _apply_footers(pages, margin, w, footer_y, minimal=minimal)
     return _assemble_pdf(pages)
+
+
+def _wrap_text_lines(text: str, font_size: float, max_w: float, *, bold: bool = False, max_lines: int = 4) -> list[str]:
+    clean = _normalize_text(text).strip()
+    if not clean:
+        return []
+    words = clean.split()
+    lines: list[str] = []
+    cur = ""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        cand = f"{cur} {w}".strip() if cur else w
+        if _text_width(cand, font_size, bold) <= max_w:
+            cur = cand
+            i += 1
+        elif cur:
+            lines.append(cur)
+            cur = ""
+            if len(lines) >= max_lines:
+                break
+        else:
+            lines.append(_fit_ellipsis(w, font_size, max_w, bold))
+            i += 1
+            if len(lines) >= max_lines:
+                break
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+    return lines[:max_lines]
+
+
+def render_single_invoice_vector_pdf(
+    inv: dict[str, Any],
+    settings: dict[str, Any] | None = None,
+) -> io.BytesIO:
+    """Render a crisp, ultra-lightweight single-invoice A4 vector PDF (Pending Bill or VIP Paid Receipt)."""
+    cfg = settings or {}
+    w, h = 595.28, 841.89  # A4 Portrait
+    margin = 38.0
+    inner_w = w - 2.0 * margin
+    vp = _VectorPage(w, h)
+
+    inv_no = str(inv.get("invoice_no") or "UH5-INV").strip()
+    is_paid = str(inv.get("invoice_status") or "Pending").strip() == "Paid"
+    name = str(inv.get("delegate_name") or "Delegate").strip()
+    slab_label = str(inv.get("slab_label") or "UDAAN Pass").strip()
+    entry_count = max(1, int(inv.get("entry_count") or 1))
+    total_amt = int(inv.get("total_amount") or 0)
+    unit_amt = int(inv.get("unit_price") or round(total_amt / entry_count) or total_amt)
+    zone = str(inv.get("zone") or "Zone 3").strip()
+    food = str(inv.get("food") or "Regular").strip()
+    partner_food = str(inv.get("partner_food") or "").strip()
+    meal_str = f"{food}" + (f" / Partner: {partner_food}" if partner_food and partner_food != food else "")
+    reg_id = inv.get("registration_id")
+    reg_ref = f"UDAAN-{int(reg_id):04d}" if reg_id else "Direct Hub Entry"
+    utr_ref = str(inv.get("utr_ref") or "").strip() or "Verified in UDAAN HUB"
+    pay_mode = str(inv.get("payment_method") or "UPI").strip()
+    sender_email = str(cfg.get("sender_email") or "kaviqstudio17@gmail.com").strip()
+    organizer = str(cfg.get("organizer") or "Rotaract Club of Patan").strip()
+    dates = str(cfg.get("dates") or "8-10 January 2027").strip()
+    venue = str(cfg.get("venue") or "SKK The Fern Jaisal, Jaisalmer, Rajasthan, India").strip()
+    upi_vpa = str(cfg.get("upi_vpa") or "paytm.s2ueqzc@pty").strip()
+    upi_payee = str(cfg.get("upi_payee") or "Paytm").strip()
+
+    issued_raw = str(inv.get("created_at") or now_ist_iso())
+    issued_ist = format_ist_display(issued_raw)
+
+    raw_email = str(inv.get("email") or "").strip()
+    if raw_email.lower() in {"none", "null", "nan", "n/a", "na", "-"}:
+        raw_email = ""
+    raw_phone = str(inv.get("phone") or "").strip()
+    if raw_phone.lower() in {"none", "null", "nan", "n/a", "na", "-"}:
+        raw_phone = ""
+    contact_parts = [p for p in (raw_phone, raw_email) if p]
+    contact_line = "  |  ".join(contact_parts) if contact_parts else "Delegate contact linked in UDAAN HUB"
+
+    # Background + Header
+    vp.rect(0, 0, w, h, fill="#ffffff")
+    if is_paid:
+        vp.rect(0, 0, w, 108.0, fill="#064e3b")
+        vp.rect(0, 104.0, w, 4.0, fill="#f59e0b")
+        vp.rounded_rect(margin, 18.0, 152.0, 18.0, 9.0, fill="#047857", stroke="#fcd34d", lw=0.7)
+        vp.text(margin + 76.0, 29.8, "PAID  ·  VIP PASS RECEIPT", size=7.6, bold=True, color="#fef3c7", align="center")
+        vp.text(margin, 58.0, "UDAAN : HIGH FIVE", size=20.0, bold=True, color="#ffffff")
+        vp.text(margin, 75.0, _fit_ellipsis(f"{organizer}  ·  {dates}", 9.0, inner_w * 0.58), size=9.0, bold=False, color="#d1fae5")
+        vp.text(margin, 90.0, _fit_ellipsis(venue, 8.0, inner_w * 0.58), size=8.0, bold=False, color="#a7f3d0")
+        vp.text(w - margin, 32.0, "RECEIPT NO.", size=7.2, bold=True, color="#fcd34d", align="right")
+        vp.text(w - margin, 50.0, inv_no, size=12.5, bold=True, color="#ffffff", align="right")
+        vp.text(w - margin, 67.0, f"Issued: {issued_ist}", size=8.0, bold=False, color="#d1fae5", align="right")
+        vp.text(w - margin, 83.0, f"Ref: {reg_ref}", size=8.0, bold=True, color="#ffffff", align="right")
+        y = 128.0
+    else:
+        vp.rect(0, 0, w, 5.0, fill="#1e1b4b")
+        vp.text(margin, 31.0, "PAYMENT INVOICE", size=8.5, bold=True, color="#4f46e5")
+        vp.text(margin, 54.0, "UDAAN : HIGH FIVE", size=20.0, bold=True, color="#0f172a")
+        vp.text(margin, 71.0, _fit_ellipsis(f"{organizer}  ·  {dates}", 9.0, inner_w * 0.58), size=9.0, bold=False, color="#475569")
+        vp.text(margin, 85.0, _fit_ellipsis(venue, 8.0, inner_w * 0.58), size=8.0, bold=False, color="#64748b")
+        vp.text(w - margin, 31.0, "INVOICE NO.", size=7.2, bold=True, color="#64748b", align="right")
+        vp.text(w - margin, 48.0, inv_no, size=12.5, bold=True, color="#0f172a", align="right")
+        vp.text(w - margin, 64.0, f"Issued: {issued_ist}", size=8.0, bold=False, color="#475569", align="right")
+        vp.text(w - margin, 79.0, f"Ref: {reg_ref}", size=8.0, bold=True, color="#334155", align="right")
+        vp.line(margin, 98.0, w - margin, 98.0, color="#cbd5e1", lw=0.85)
+        y = 116.0
+
+    # Billed To / Pass Holder Card
+    card_bg = "#ecfdf5" if is_paid else "#f8fafc"
+    card_bd = "#86efac" if is_paid else "#cbd5e1"
+    vp.rounded_rect(margin, y, inner_w, 86.0, 8.0, fill=card_bg, stroke=card_bd, lw=0.8)
+    vp.text(margin + 16.0, y + 20.0, "VIP PASS HOLDER" if is_paid else "BILLED TO", size=7.6, bold=True, color="#047857" if is_paid else "#4f46e5")
+    name_size = 18.0 if len(name) <= 26 else (15.0 if len(name) <= 38 else 12.5)
+    vp.text(margin + 16.0, y + 43.0, _fit_ellipsis(name, name_size, inner_w - 200.0, bold=True), size=name_size, bold=True, color="#0f172a")
+    vp.text(margin + 16.0, y + 63.0, _fit_ellipsis(contact_line, 8.6, inner_w - 200.0), size=8.6, bold=False, color="#334155")
+    vp.text(margin + 16.0, y + 77.0, f"Hub Seating & Catering: {zone}  ·  {meal_str}", size=8.0, bold=True, color="#065f46" if is_paid else "#475569")
+
+    badge_txt = "PAID · SEAT LOCKED" if is_paid else "PAYMENT PENDING"
+    badge_bg = "#166534" if is_paid else "#fef3c7"
+    badge_fg = "#ffffff" if is_paid else "#b45309"
+    badge_bd = "#166534" if is_paid else "#f59e0b"
+    bw = max(136.0, _text_width(badge_txt, 8.4, bold=True) + 22.0)
+    vp.rounded_rect(w - margin - 14.0 - bw, y + 18.0, bw, 22.0, 11.0, fill=badge_bg, stroke=badge_bd, lw=0.7)
+    vp.text(w - margin - 14.0 - bw / 2.0, y + 32.0, badge_txt, size=8.4, bold=True, color=badge_fg, align="center")
+    vp.text(w - margin - 14.0, y + 58.0, f"₹{total_amt:,}/-", size=16.5, bold=True, color="#0f172a", align="right")
+    vp.text(w - margin - 14.0, y + 74.0, "No payment due" if is_paid else "Payable via UPI", size=7.8, bold=False, color="#047857" if is_paid else "#b45309", align="right")
+    y += 106.0
+
+    # Itemized Pass Allocation Table
+    is_couple = "couple" in slab_label.lower() or "do dil" in slab_label.lower() or "couple" in str(inv.get("slab_key") or "").lower()
+    qty_lbl = f"{entry_count} {'couple' if is_couple else 'delegate'}{'s' if entry_count > 1 else ''}"
+    spec = _prepare_table(
+        ["Pass Category / Slab", "Quantity", "Zone & Meal", "Unit Rate", "Total INR"],
+        [[slab_label, qty_lbl, f"{zone} · {meal_str}", f"₹{unit_amt:,}", f"₹{total_amt:,}"]],
+        inner_w=inner_w,
+        totals_row=["TOTAL AMOUNT" if not is_paid else "TOTAL SETTLED", "", zone, "", f"₹{total_amt:,}/-"],
+        col_weights=[2.1, 1.0, 1.7, 1.0, 1.1],
+    )
+    y = _draw_section_banner(
+        vp,
+        margin=margin,
+        y=y,
+        inner_w=inner_w,
+        heading="Pass & Registration Summary",
+        subheading="Conference Fee, Seating Zone & Catering Allocation",
+        accent="#047857" if is_paid else "#4f46e5",
+        minimal=True,
+    )
+    y = _draw_table_header(vp, spec, margin, y, inner_w, header_bg="#064e3b" if is_paid else "#0f172a", minimal=True)
+    for row_t in spec["prepared_rows"]:
+        y = _draw_data_row(vp, spec, row_t, margin, y, inner_w, 0, minimal=True)
+    y = _draw_totals_band(vp, spec, margin, y, inner_w, accent="#047857" if is_paid else "#4f46e5", minimal=True)
+    y += 24.0
+
+    # Bottom Settlement / Payment Instructions Panel
+    if is_paid:
+        vp.rounded_rect(margin, y, inner_w, 124.0, 8.0, fill="#f0fdf4", stroke="#86efac", lw=0.8)
+        vp.text(margin + 16.0, y + 22.0, "OFFICIAL SETTLEMENT CONFIRMATION", size=8.6, bold=True, color="#166534")
+        vp.line(margin + 16.0, y + 30.0, w - margin - 16.0, y + 30.0, color="#bbf7d0", lw=0.7)
+        vp.text(margin + 16.0, y + 49.0, f"Payment Mode: {pay_mode}", size=9.2, bold=True, color="#0f172a")
+        vp.text(margin + 16.0, y + 66.0, f"UTR / Reference: {utr_ref}", size=9.2, bold=False, color="#334155")
+        vp.text(margin + 16.0, y + 83.0, f"Registration Record: {reg_ref}  (Verified & Counted in UDAAN HUB)", size=9.0, bold=False, color="#065f46")
+        vp.text(margin + 16.0, y + 106.0, "OFFICIAL SEAT LOCKED · NO PAYMENT DUE  ·  Present this VIP Receipt & Reg ID at Check-In Desk.", size=8.2, bold=True, color="#15803d")
+        y += 144.0
+    else:
+        vp.rounded_rect(margin, y, inner_w, 152.0, 8.0, fill="#fffbeb", stroke="#fcd34d", lw=0.85)
+        vp.text(margin + 16.0, y + 22.0, "HOW TO PAY & CONFIRM YOUR PASS", size=8.6, bold=True, color="#b45309")
+        vp.line(margin + 16.0, y + 30.0, w - margin - 16.0, y + 30.0, color="#fde68a", lw=0.7)
+        vp.text(margin + 16.0, y + 49.0, f"1. Open GPay, PhonePe, Paytm or any UPI app and pay exact  ₹{total_amt:,}/-", size=9.0, bold=True, color="#0f172a")
+        vp.text(margin + 16.0, y + 67.0, f"2. UPI ID:  {upi_vpa}   (Payee: {upi_payee})", size=9.2, bold=True, color="#1e1b4b")
+        vp.text(margin + 16.0, y + 86.0, f"3. Share your payment screenshot + Invoice No. {inv_no} on WhatsApp or reply to {sender_email}.", size=8.8, bold=False, color="#334155")
+        vp.text(margin + 16.0, y + 105.0, "4. Once approved in UDAAN HUB, your VIP Paid Receipt will be issued automatically.", size=8.6, bold=False, color="#475569")
+        vp.text(margin + 16.0, y + 132.0, f"Questions? Contact Organizing Desk ({organizer}) · {sender_email}", size=8.0, bold=True, color="#92400e")
+        y += 172.0
+
+    # Official Watermark & Footer
+    vp.line(margin, h - 56.0, w - margin, h - 56.0, color="#e2e8f0", lw=0.7)
+    vp.text(margin, h - 41.0, f"Official Billing Desk: {sender_email}  ·  {organizer}", size=7.8, bold=False, color="#64748b")
+    vp.text(w - margin, h - 41.0, f"Generated: {issued_ist}", size=7.8, bold=False, color="#64748b", align="right")
+    vp.text(w / 2.0, h - 25.0, DEVELOPER_WATERMARK, size=7.8, bold=True, color="#475569", align="center")
+    return _assemble_pdf([vp])
