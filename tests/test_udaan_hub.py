@@ -4260,6 +4260,28 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn("Slab Counting & Revenue Summary", page_texts[4])
         self.assertIn("Zone-Wise Summary", page_texts[4])
         self.assertIn("Santa's Special", decompressed)
+        self.assertNotIn("Club TBD", decompressed)
+        self.assertNotIn("UDAAN-00", decompressed)
+
+        # 6. Simplified Minimal & Colorful Expense PDF (Category Summary + Bills, zero EXP- ID clutter)
+        with db_mod.db_conn() as con:
+            con.execute(
+                "INSERT INTO expenses (title, category, amount, payment_status, payment_method, vendor, expense_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Dunes DJ Setup", "Sound & DJ", 18000, "Paid", "UPI", "AudioPro", "2026-12-30", "2026-12-30T11:00:00+05:30"),
+            )
+        exp_pdf_r = self.client.get("/expenses.pdf")
+        self.assertEqual(exp_pdf_r.status_code, 200)
+        exp_raw = exp_pdf_r.get_data()
+        exp_pdf_r.close()
+        exp_streams = re_mod.findall(rb"stream\n(.*?)\nendstream", exp_raw, flags=re_mod.S)
+        self.assertEqual(len(exp_streams), 1)
+        exp_txt = zlib.decompress(exp_streams[0]).decode("latin-1", errors="replace")
+        self.assertIn("Category-Wise Spending Summary", exp_txt)
+        self.assertIn("All Expense Bills", exp_txt)
+        self.assertIn("Sound & DJ", exp_txt)
+        self.assertIn("Dunes DJ Setup", exp_txt)
+        self.assertIn("Parthiv Patel", exp_txt)
+        self.assertNotIn("EXP-00", exp_txt)
 
     def test_realtime_login_recovery_safe_next_and_spaced_username(self) -> None:
         import udaan_hub.db as db_mod

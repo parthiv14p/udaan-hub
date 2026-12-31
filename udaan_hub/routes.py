@@ -4160,15 +4160,17 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
             seen_slab_ids.add(sid)
             catalog_rows.append({"id": sid, "name": r["slab"], "price": r["slab_price"]})
 
-    def _row_to_roster_cells(r: Any) -> list[str]:
+    def _row_to_roster_cells(sr: int, r: Any) -> list[str]:
         guest_lbl = r["name"] + (f" & {r['partner_name']}" if r["partner_name"] else "")
         food_lbl = format_food_label(r["food"]) + (f" + {format_food_label(r['partner_food'])}" if r["partner_food"] else "")
+        phone_txt = clean_contact_value(r["phone"], maxlen=30)
+        club_txt = str(r["home_club"] or "").strip()
+        contact_club = "  ·  ".join([p for p in (phone_txt, club_txt) if p]) or "—"
         amt_val = int(r["amount"] or 0)
         return [
-            f"UDAAN-{int(r['id']):04d}",
+            str(sr),
             guest_lbl,
-            r["phone"] or "—",
-            r["home_club"] or "Club TBD",
+            contact_club,
             format_zone_label(r["zone"]),
             food_lbl,
             f"₹{amt_val:,}",
@@ -4178,7 +4180,7 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
     sections: list[dict[str, Any]] = []
     slab_accents = ["#4f46e5", "#0ea5e9", "#e11d48", "#8b5cf6", "#059669", "#d97706"]
 
-    # Part 1: One Dedicated Page per Slab Type (clean 8-column minimal roster)
+    # Part 1: One Clean Dedicated Page per Slab Type (simple 7 columns, zero ID/TBD clutter)
     slab_sections_added = 0
     for s_idx, s in enumerate(catalog_rows):
         sid = int(s["id"])
@@ -4191,28 +4193,26 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
         s_act = [r for r in s_rows if r["payment_status"] != "Rejected"]
         s_guests = sum(max(1, int(r["guest_count"] or 1)) for r in s_act)
         s_paid_amt = sum(int(r["amount"] or 0) for r in s_paid)
-        s_pend_amt = sum(int(r["amount"] or 0) for r in s_pend)
-        s_tot_amt = s_paid_amt + s_pend_amt
+        s_tot_amt = s_paid_amt + sum(int(r["amount"] or 0) for r in s_pend)
         unit_lbl = f"₹{int(s['price']):,}" if s["price"] is not None else "Custom"
         sections.append({
-            "heading": f"{s['name']}  ·  Price:  {unit_lbl}",
-            "subheading": f"Slab {slab_sections_added} · {len(s_rows)} Reg · {s_guests} Guests · Paid:  ₹{s_paid_amt:,} · Total:  ₹{s_tot_amt:,}",
+            "heading": f"{s['name']}  ({unit_lbl} per pass)",
+            "subheading": f"{len(s_rows)} Registrations  ·  {s_guests} Guests  ·  Paid:  ₹{s_paid_amt:,}",
             "accent": slab_accents[s_idx % len(slab_accents)],
             "start_new_page": slab_sections_added > 1,
-            "headers": ["Pass ID", "Delegate Name", "Phone", "Home Club", "Zone", "Food", "Amount", "Status"],
-            "rows": [_row_to_roster_cells(r) for r in s_rows],
+            "headers": ["No.", "Delegate Name", "Phone & Club", "Zone", "Food", "Amount", "Status"],
+            "rows": [_row_to_roster_cells(idx_r, r) for idx_r, r in enumerate(s_rows, start=1)],
             "totals_row": [
-                "SLAB TOTAL",
-                f"{len(s_rows)} Passes · {s_guests} Guests",
                 "",
-                "",
+                f"TOTAL  ·  {len(s_rows)} Passes ({s_guests} Guests)",
+                f"{len(s_paid)} Paid  ·  {len(s_pend)} Pending",
                 "",
                 "",
                 f"₹{s_tot_amt:,}",
-                f"{len(s_paid)} Paid",
+                "",
             ],
-            "col_weights": [0.95, 2.45, 1.15, 1.75, 0.90, 1.15, 1.00, 0.90],
-            "pill_cols": {4, 5, 7},
+            "col_weights": [0.42, 2.30, 1.85, 0.90, 1.08, 0.95, 0.85],
+            "pill_cols": {3, 4, 6},
         })
 
     # Part 2 & Part 3: Minimal Colorful Slab Counting & Zone-Wise Summary
@@ -6342,37 +6342,109 @@ def api_admin_notification_test():
 def export_expenses_pdf():
     with db_conn() as con:
         rows = con.execute("SELECT * FROM expenses ORDER BY expense_date DESC, id DESC").fetchall()
-    paid_amt = sum(int(r["amount"] or 0) for r in rows if r["payment_status"] == "Paid")
-    pend_amt = sum(int(r["amount"] or 0) for r in rows if r["payment_status"] != "Paid")
+    paid_rows = [r for r in rows if r["payment_status"] == "Paid"]
+    pend_rows = [r for r in rows if r["payment_status"] != "Paid"]
+    paid_amt = sum(int(r["amount"] or 0) for r in paid_rows)
+    pend_amt = sum(int(r["amount"] or 0) for r in pend_rows)
     tot_amt = paid_amt + pend_amt
-    table_rows = [
+
+    # Aggregate clean Category-Wise Summary first so anyone can read spending at a glance
+    cat_agg: dict[str, dict[str, int]] = {}
+    for r in rows:
+        cat = str(r["category"] or "Miscellaneous").strip() or "Miscellaneous"
+        entry = cat_agg.setdefault(cat, {"bills": 0, "paid": 0, "pend": 0})
+        entry["bills"] += 1
+        amt = int(r["amount"] or 0)
+        if r["payment_status"] == "Paid":
+            entry["paid"] += amt
+        else:
+            entry["pend"] += amt
+
+    ordered_cats = sorted(cat_agg.keys(), key=lambda c: (-(cat_agg[c]["paid"] + cat_agg[c]["pend"]), c.lower()))
+    cat_rows = [
         [
-            f"EXP-{int(r['id']):04d}",
-            r["title"],
-            r["category"],
-            r["vendor"] or "—",
-            f"₹{int(r['amount'] or 0):,}",
-            r["payment_status"],
-            r["payment_method"] or "—",
-            r["expense_date"] or "—",
-            r["notes"] or "",
+            c,
+            f"{cat_agg[c]['bills']}",
+            f"₹{cat_agg[c]['paid']:,}",
+            f"₹{cat_agg[c]['pend']:,}",
+            f"₹{cat_agg[c]['paid'] + cat_agg[c]['pend']:,}",
         ]
-        for r in rows
+        for c in ordered_cats
     ]
-    pdf_buf = render_colorful_report_pdf(
-        title="Conference Expenses Report",
-        subtitle="Vendor Bills, Category Spending & Payout Settlement Tracker",
+
+    bill_rows = []
+    for idx_b, r in enumerate(rows, start=1):
+        desc_parts = [str(r["title"] or "").strip()]
+        vendor = str(r["vendor"] or "").strip()
+        notes = str(r["notes"] or "").strip()
+        if vendor:
+            desc_parts.append(vendor)
+        if notes and notes.lower() != vendor.lower():
+            desc_parts.append(notes)
+        desc = "  ·  ".join([p for p in desc_parts if p]) or "Expense"
+        dt = str(r["expense_date"] or "").strip()
+        mode = str(r["payment_method"] or "").strip()
+        dt_mode = "  ·  ".join([p for p in (dt, mode) if p]) or "—"
+        bill_rows.append([
+            str(idx_b),
+            desc,
+            str(r["category"] or "Miscellaneous").strip(),
+            dt_mode,
+            r["payment_status"],
+            f"₹{int(r['amount'] or 0):,}",
+        ])
+
+    sections: list[dict[str, Any]] = [
+        {
+            "heading": "Category-Wise Spending Summary",
+            "subheading": f"{len(ordered_cats)} Categories  ·  Total Spent:  ₹{tot_amt:,}",
+            "accent": "#4f46e5",
+            "headers": ["Category", "Bills", "Paid Amount", "Pending Bills", "Total Spent"],
+            "rows": cat_rows,
+            "totals_row": [
+                "TOTAL",
+                f"{len(rows)}",
+                f"₹{paid_amt:,}",
+                f"₹{pend_amt:,}",
+                f"₹{tot_amt:,}",
+            ],
+            "col_weights": [1.8, 0.7, 1.15, 1.15, 1.2],
+            "pill_cols": {0},
+            "empty_msg": "No expenses logged yet.",
+        },
+        {
+            "heading": "All Expense Bills",
+            "subheading": f"{len(paid_rows)} Paid  ·  {len(pend_rows)} Pending",
+            "accent": "#0ea5e9",
+            "headers": ["No.", "Expense Description & Vendor", "Category", "Date & Mode", "Status", "Amount"],
+            "rows": bill_rows,
+            "totals_row": [
+                "",
+                f"TOTAL  ·  {len(rows)} Bills ({len(paid_rows)} Paid · {len(pend_rows)} Pending)",
+                "",
+                "",
+                "",
+                f"₹{tot_amt:,}",
+            ],
+            "col_weights": [0.42, 2.55, 1.25, 1.35, 0.85, 1.05],
+            "pill_cols": {2, 4},
+            "empty_msg": "No expense bills recorded yet.",
+        },
+    ]
+
+    pdf_buf = render_multi_section_pdf(
+        title="UDAAN HUB — Expenses Summary & Bills",
+        subtitle="Simple Category Totals & Clear Vendor Expense Register",
         kpi_cards=[
-            ("Total Bills Logged", str(len(rows)), "#4f46e5"),
-            ("Total Expenses", f"₹{tot_amt:,}", "#ef4444"),
-            ("Paid Bills", f"₹{paid_amt:,}", "#10b981"),
-            ("Pending Payouts", f"₹{pend_amt:,}", "#f59e0b"),
+            ("Total Expenses", f"₹{tot_amt:,}", "#4f46e5"),
+            ("Paid Settled", f"₹{paid_amt:,} ({len(paid_rows)})", "#10b981"),
+            ("Pending Bills", f"₹{pend_amt:,} ({len(pend_rows)})", "#f59e0b"),
+            ("Logged Bills", f"{len(rows)} across {len(ordered_cats)} cat.", "#0ea5e9"),
         ],
-        headers=["ID", "Expense Title", "Category", "Vendor", "Amount", "Status", "Mode", "Date", "Notes"],
-        rows=table_rows,
-        totals_row=["TOTAL", f"{len(rows)} Bills", "", "", f"₹{tot_amt:,}", f"Paid: ₹{paid_amt:,}", "", "", f"Pend: ₹{pend_amt:,}"],
-        col_weights=[0.8, 1.8, 1.2, 1.2, 1.0, 0.9, 0.9, 0.95, 1.4],
-        pill_cols={5},
+        sections=sections,
+        records_label=f"Bills: {len(rows)}   |   Total:  ₹{tot_amt:,}",
+        minimal=True,
+        colorful_accent=True,
     )
     return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name="UDAAN-Expenses-Report.pdf")
 

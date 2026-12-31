@@ -57,7 +57,7 @@ _WINANSI_EXTRA_W: dict[int, int] = {
 _NUMERIC_HEADER_HINTS = (
     "amount", "paid", "pending", "due", "total", "settled", "projected", "guests", "bill", "balance"
 )
-_ID_OR_PHONE_HEADER_HINTS = ("id", "phone", "mobile", "invoice", "utr", "ref", "date", "room")
+_ID_OR_PHONE_HEADER_HINTS = ("id", "no.", "#", "sr.", "phone", "mobile", "invoice", "utr", "ref", "date", "room")
 
 
 def _hex_rgb(hex_color: str) -> tuple[float, float, float]:
@@ -245,6 +245,23 @@ def _pill_colors(val: str) -> tuple[str, str, str] | None:
         if low.startswith("0 paid"):
             return ("#ffe4e6", "#be123c", "#fda4af")
         return ("#fef3c7", "#b45309", "#fcd34d")
+    # Expense Category pastel badges
+    if "venue" in low:
+        return ("#e0e7ff", "#3730a3", "#a5b4fc")
+    if "catering" in low or "food" in low:
+        return ("#ecfdf5", "#065f46", "#6ee7b7")
+    if "sound" in low or "dj" in low:
+        return ("#f3e8ff", "#6d28d9", "#d8b4fe")
+    if "printing" in low or "kit" in low:
+        return ("#e0f2fe", "#0369a1", "#7dd3fc")
+    if "decor" in low or "stage" in low:
+        return ("#ffe4e6", "#be123c", "#fda4af")
+    if "travel" in low or "logistics" in low:
+        return ("#ffedd5", "#c2410c", "#fdba74")
+    if "marketing" in low or "media" in low:
+        return ("#fae8ff", "#86198f", "#f0abfc")
+    if "misc" in low or low == "other":
+        return ("#f1f5f9", "#334155", "#cbd5e1")
     return None
 
 
@@ -483,12 +500,12 @@ def _assemble_pdf(pages: list[_VectorPage]) -> io.BytesIO:
     return buf
 
 
-_LINE_H = 10.0
-_TD_FS = 7.4
-_TH_FS = 7.6
-_PILL_FS = 6.8
-_TH_H = 24.0
-_CELL_PAD_X = 5.5
+_LINE_H = 11.2
+_TD_FS = 8.1
+_TH_FS = 8.1
+_PILL_FS = 7.3
+_TH_H = 26.0
+_CELL_PAD_X = 6.5
 
 
 def _prepare_table(
@@ -512,6 +529,8 @@ def _prepare_table(
         c_i for c_i, hdr in enumerate(headers)
         if _is_numeric_col(hdr, rows, c_i, c_i in pill_set)
     }
+    first_hdr_low = _normalize_text(headers[0] if headers else "").lower()
+    primary_col = 1 if first_hdr_low in {"no.", "#", "sr."} and n_cols > 1 else 0
 
     prepared_rows: list[tuple[float, list[tuple[bool, list[str], tuple[str, str, str] | None]]]] = []
     for r in rows:
@@ -526,12 +545,12 @@ def _prepare_table(
                 p_txt = _fit_ellipsis(txt_val, _PILL_FS, max(10.0, cw - 12.0), bold=True)
                 cells.append((True, [p_txt], p_style))
             else:
-                is_bold = c_i == 0
+                is_bold = c_i == primary_col
                 avail_w = max(12.0, cw - _CELL_PAD_X * 2.0)
                 wrapped = _wrap_text(txt_val, _TD_FS, avail_w, bold=is_bold, max_lines=3)
                 max_lines = max(max_lines, len(wrapped))
                 cells.append((False, wrapped, None))
-        r_h = max(21.0, 9.0 + max_lines * _LINE_H)
+        r_h = max(22.5, 10.0 + max_lines * _LINE_H)
         prepared_rows.append((r_h, cells))
 
     totals_prepared: tuple[float, list[list[str]]] | None = None
@@ -544,7 +563,7 @@ def _prepare_table(
             wrapped = _wrap_text(val, _TH_FS, max(12.0, cw - _CELL_PAD_X * 2.0), bold=True, max_lines=2)
             t_max_lines = max(t_max_lines, len(wrapped))
             t_cells.append(wrapped)
-        t_h = max(24.0, 10.0 + t_max_lines * 10.2)
+        t_h = max(26.0, 10.0 + t_max_lines * 11.0)
         totals_prepared = (t_h, t_cells)
 
     return {
@@ -553,6 +572,7 @@ def _prepare_table(
         "col_widths": col_widths,
         "pill_set": pill_set,
         "num_cols": num_cols,
+        "primary_col": primary_col,
         "prepared_rows": prepared_rows,
         "totals_prepared": totals_prepared,
     }
@@ -766,7 +786,7 @@ def _draw_data_row(
             vp.rounded_rect(px, py, pw, ph, 7.0, fill=p_bg, stroke=p_bd, lw=0.45 if minimal else 0.55)
             vp.text(cx + cw / 2.0, py + 9.6, p_txt, size=_PILL_FS, bold=True, color=p_fg, align="center")
         else:
-            is_bold = c_i == 0
+            is_bold = c_i == spec.get("primary_col", 0)
             t_col = "#0f172a" if is_bold else "#334155"
             n_lines = len(lines)
             block_h = n_lines * _LINE_H
