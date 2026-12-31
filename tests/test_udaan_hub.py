@@ -4616,6 +4616,93 @@ class UdaanHubTestCase(unittest.TestCase):
             html_out = self.client.get(page_path).get_data(as_text=True)
             self.assertIn(marker, html_out)
 
+    def test_slab_2_6777_migration_and_auto_classification(self) -> None:
+        from unittest.mock import patch
+        import udaan_hub.db as db_mod
+        from udaan_hub.services import import_registrations_csv, sync_one_google_sheet
+
+        csrf = self._login()
+
+        # 1. Existing 6,777 registrations stored under another slab migrate cleanly into Slab 2
+        with db_mod.db_conn() as con:
+            s1 = con.execute("SELECT id FROM slabs WHERE LOWER(name) = 'slab 1'").fetchone()
+            s2 = con.execute("SELECT id, price FROM slabs WHERE LOWER(name) = 'slab 2'").fetchone()
+            self.assertIsNotNone(s2)
+            self.assertEqual(s2["price"], 6777)
+            con.execute(
+                "INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Old 6777 Entry", "old6777@example.com", "9898067771", int(s1["id"]), 6777, "Paid", "Zone 1", "Regular", "tok-6777-1", "manual:old6777", "2026-12-30T10:00:00+05:30"),
+            )
+            moved = db_mod.migrate_slab_2_6777_entries(con)
+            self.assertGreaterEqual(moved, 1)
+
+        # 2. Manual creation with amount=6777 even if Slab 1 selected maps to Slab 2
+        res_m = self.client.post(
+            "/registrations/new",
+            data={
+                "_csrf": csrf,
+                "name": "Manual 6777",
+                "phone": "9898067772",
+                "slab_id": str(int(s1["id"])),
+                "amount": "6777",
+                "payment_status": "Paid",
+                "zone": "Zone 2",
+                "food": "Jain",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(res_m.status_code, 200)
+
+        # 3. Payment update to amount=6777 reassigns registration to Slab 2
+        with db_mod.db_conn() as con:
+            con.execute(
+                "INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Upd 6777", "upd@example.com", "9898067773", int(s1["id"]), 6555, "Pending", "Zone 3", "Regular", "tok-6777-3", "manual:upd6777", "2026-12-30T10:05:00+05:30"),
+            )
+            upd_rid = int(con.execute("SELECT id FROM registrations WHERE source_key = 'manual:upd6777'").fetchone()["id"])
+        u_res = self.client.post(
+            f"/registrations/{upd_rid}/payment/update",
+            json={"amount": 6777, "payment_status": "Paid"},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(u_res.status_code, 200)
+
+        # 4. Google Sheet sync & CSV import with amount=6777 route into Slab 2
+        class _FakeSheetResp:
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return {
+                    "ok": True,
+                    "headers": ["Timestamp", "Full Name", "Phone Number", "Email Address", "Amount INR"],
+                    "rows": [{"rowNumber": 2, "values": ["31/12/2026 11:00:00", "Sheet 6777", "9898067774", "sheet@example.com", "6777"]}],
+                }
+
+        with patch("udaan_hub.services.requests.get", return_value=_FakeSheetResp()):
+            sync_one_google_sheet("slab_1", "Slab 1", "https://script.google.com/macros/s/test6777/exec", "tok6777")
+
+        import_registrations_csv("Full Name,Phone Number,Slab,Amount INR,Status\nCSV 6777,9898067775,Slab 1,6777,Paid\n")
+
+        # 5. Direct invoice for 6777 labels & links as Slab 2
+        inv_res = self.client.post(
+            "/invoices",
+            json={"delegate_name": "Inv 6777", "email": "inv6@example.com", "total_amount": 6777, "invoice_status": "Paid", "zone": "Zone 3", "food": "Regular"},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(inv_res.status_code, 200)
+        self.assertEqual(inv_res.get_json()["invoice"]["slab_label"], "Slab 2")
+
+        with db_mod.db_conn() as con:
+            s2_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) = 'slab 2'").fetchone()["id"])
+            rows_6777 = con.execute("SELECT name, slab_id FROM registrations WHERE amount = 6777 ORDER BY id").fetchall()
+        names = {r["name"]: int(r["slab_id"]) for r in rows_6777}
+        for nm in ("Old 6777 Entry", "Manual 6777", "Upd 6777", "Sheet 6777", "CSV 6777", "Inv 6777"):
+            self.assertEqual(names.get(nm), s2_id, f"Expected {nm} in Slab 2")
+
+        reg_html = self.client.get("/registrations?slab=Slab+2").get_data(as_text=True)
+        self.assertIn("6 Reg", reg_html)
+
 
 if __name__ == "__main__":
     unittest.main()

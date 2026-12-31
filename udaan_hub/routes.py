@@ -1826,6 +1826,14 @@ def registration_form(rid: int | None = None):
             if override_amount is not None and override_amount >= 0
             else (row["amount"] if (row and row["slab_id"] == slab_id and row["amount"] is not None) else slab["price"])
         )
+        # Anyone paying ₹6,777 as a single pass automatically counts under Slab 2 (keep Patan flag if Patan)
+        if resolved_amount == 6777 and guest_count <= 1:
+            s2_slab = next((s for s in slabs if str(s["name"] or "").strip().lower() == "slab 2"), None)
+            if s2_slab and int(s2_slab["id"]) != int(slab["id"]):
+                if "patan" in str(slab["name"] or "").lower() and is_patan_flag == 0:
+                    is_patan_flag = 2
+                slab = s2_slab
+                slab_id = int(s2_slab["id"])
 
         try:
             payment_file = save_upload(request.files.get("payment_file"))
@@ -2420,6 +2428,7 @@ def create_unclaimed_payment():
 
     with db_conn() as con:
         slab = con.execute("SELECT * FROM slabs WHERE id = ?", (slab_id,)).fetchone() if slab_id else con.execute("SELECT * FROM slabs ORDER BY id LIMIT 1").fetchone()
+        s2_row = con.execute("SELECT * FROM slabs WHERE LOWER(name) = 'slab 2' ORDER BY id LIMIT 1").fetchone()
     if not slab:
         abort(400)
     raw_is_patan = request.form.get("is_patan", "").strip().lower()
@@ -2430,6 +2439,8 @@ def create_unclaimed_payment():
     else:
         is_patan_flag = 0
     resolved_amount = amount if (amount is not None and amount >= 0) else slab["price"]
+    if resolved_amount == 6777 and s2_row and "couple" not in str(slab["name"] or "").lower():
+        slab = s2_row
     if resolved_amount is None:
         msg = "Enter a valid INR amount for this payment."
         if _is_json_request():
@@ -2476,10 +2487,17 @@ def create_unclaimed_payment():
 @login_required
 @role_required("admin", "finance")
 def payment_money_update(rid: int):
-    amount = request.form.get("amount", type=int)
-    payment_method = request.form.get("payment_method", "").strip()[:80]
-    ocr_reference = request.form.get("ocr_reference", "").strip()[:40]
-    payment_status = request.form.get("payment_status", "").strip()
+    body = request.get_json(silent=True) or {}
+    raw_amt = request.form.get("amount") if "amount" in request.form else body.get("amount")
+    try:
+        amount = int(raw_amt) if raw_amt not in (None, "") else None
+    except (TypeError, ValueError):
+        amount = None
+    has_method = "payment_method" in request.form or "payment_method" in body
+    payment_method = str(request.form.get("payment_method") if "payment_method" in request.form else (body.get("payment_method") or "")).strip()[:80]
+    has_utr = "ocr_reference" in request.form or "ocr_reference" in body
+    ocr_reference = str(request.form.get("ocr_reference") if "ocr_reference" in request.form else (body.get("ocr_reference") or "")).strip()[:40]
+    payment_status = str(request.form.get("payment_status") or body.get("payment_status") or "").strip()
     if payment_status and payment_status not in {"Pending", "Paid", "Rejected"}:
         payment_status = ""
 
@@ -2489,24 +2507,35 @@ def payment_money_update(rid: int):
             abort(404)
         final_amt = amount if (amount is not None and amount >= 0) else row["amount"]
         final_status = payment_status or row["payment_status"]
-        final_utr = ocr_reference if "ocr_reference" in request.form else row["ocr_reference"]
-        final_method = payment_method if "payment_method" in request.form else row["payment_method"]
+        final_utr = ocr_reference if has_utr else row["ocr_reference"]
+        final_method = payment_method if has_method else row["payment_method"]
         new_ocr_status = row["ocr_status"]
         if ocr_reference and not new_ocr_status:
             new_ocr_status = "Manual UTR recorded"
+        new_slab_id = int(row["slab_id"])
+        if final_amt == 6777 and int(row["guest_count"] or 1) <= 1:
+            s2_row = con.execute("SELECT id FROM slabs WHERE LOWER(name) = 'slab 2' ORDER BY id LIMIT 1").fetchone()
+            if s2_row:
+                new_slab_id = int(s2_row["id"])
         con.execute(
             """
             UPDATE registrations
-            SET amount = ?, payment_method = ?, ocr_reference = ?, ocr_status = ?, payment_status = ?
+            SET slab_id = ?, amount = ?, payment_method = ?, ocr_reference = ?, ocr_status = ?, payment_status = ?
             WHERE id = ?
             """,
-            (final_amt, final_method, final_utr or None, new_ocr_status, final_status, rid),
+            (new_slab_id, final_amt, final_method, final_utr or None, new_ocr_status, final_status, rid),
         )
         if final_status in ("Paid", "Pending"):
-            con.execute(
-                "UPDATE invoices SET invoice_status = ?, utr_ref = COALESCE(NULLIF(?, ''), utr_ref) WHERE registration_id = ?",
-                (final_status, final_utr or "", rid),
-            )
+            if new_slab_id != int(row["slab_id"]):
+                con.execute(
+                    "UPDATE invoices SET invoice_status = ?, slab_label = 'Slab 2', utr_ref = COALESCE(NULLIF(?, ''), utr_ref) WHERE registration_id = ? AND COALESCE(entry_count, 1) = 1",
+                    (final_status, final_utr or "", rid),
+                )
+            else:
+                con.execute(
+                    "UPDATE invoices SET invoice_status = ?, utr_ref = COALESCE(NULLIF(?, ''), utr_ref) WHERE registration_id = ?",
+                    (final_status, final_utr or "", rid),
+                )
 
     msg = f"Updated money details for {row['name']} ({final_status}, ₹{int(final_amt or 0):,})."
     record_audit(_actor_name(), "Updated payment amount/UTR", f"UDAAN-{rid:04d} · {row['name']}", msg)
@@ -5360,6 +5389,8 @@ def create_invoice():
         total_amount = int(raw_total) if raw_total not in (None, "") and int(raw_total) > 0 else unit_price * entry_count
     except (TypeError, ValueError):
         total_amount = unit_price * entry_count
+    if total_amount == 6777 and entry_count == 1 and slab_key != "couple":
+        slab_label = "Slab 2"
 
     reg_id_raw = request.form.get("registration_id") or body.get("registration_id")
     try:

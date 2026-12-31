@@ -415,21 +415,20 @@ def _parse_google_form_row(
         home_club = "Patan"
     is_couple_row = is_couple or bool(partner_name)
     effective_price = slab_price
-    if effective_price is None or is_patan_source:
-        amt_cell = pick_cell(
-            headers,
-            values,
-            "amount inr",
-            "paid amount",
-            "amount",
-            "registration fee",
-            "ticket price",
-            "fee",
-            "price",
-        )
-        parsed_amt = _parse_amount_cell(amt_cell, None)
-        if parsed_amt is not None:
-            effective_price = parsed_amt
+    amt_cell = pick_cell(
+        headers,
+        values,
+        "amount inr",
+        "paid amount",
+        "amount",
+        "registration fee",
+        "ticket price",
+        "fee",
+        "price",
+    )
+    parsed_amt = _parse_amount_cell(amt_cell, None)
+    if parsed_amt is not None and (effective_price is None or is_patan_source or parsed_amt == 6777):
+        effective_price = parsed_amt
     if effective_price is None and is_couple_row:
         effective_price = get_invoice_settings()["couple_price"]
     return {
@@ -613,6 +612,11 @@ def sync_one_google_sheet(
                 deleted_skipped += 1
                 continue
 
+            row_slab = slab
+            if parsed["amount"] == 6777 and int(parsed["guest_count"] or 1) <= 1 and "slab 2" not in str(slab["name"] or "").lower():
+                s2_row = con.execute("SELECT * FROM slabs WHERE LOWER(name) = 'slab 2' ORDER BY id LIMIT 1").fetchone()
+                if s2_row:
+                    row_slab = s2_row
             is_patan_flag = 2 if (source_key == "patan" or "patan" in str(slab["name"] or "").lower()) else 0
             con.execute(
                 """
@@ -627,7 +631,7 @@ def sync_one_google_sheet(
                     name,
                     parsed["email"],
                     phone,
-                    slab["id"],
+                    row_slab["id"],
                     parsed["amount"],
                     parsed["payment_url"],
                     parsed["id_url"],
@@ -1302,7 +1306,7 @@ def apply_ocr_text(rid: int, text: str) -> dict[str, Any]:
         raise LookupError("Registration not found.")
 
     expected = row["amount"]
-    known_prices = set(slab_prices)
+    known_prices = set(slab_prices) | {6777}
     if expected is not None:
         known_prices.add(int(expected))
 
@@ -2590,6 +2594,14 @@ def import_registrations_csv(
 
             amount_raw = pick_cell(headers, values, "amount inr", "amount", "fee", "paid amount")
             amount = _parse_amount_cell(amount_raw, chosen_slab["price"])
+            if not force_slab and amount == 6777 and "slab 2" not in str(chosen_slab["name"]).lower():
+                s2_match = slabs_by_name.get("slab 2")
+                if s2_match:
+                    chosen_slab = s2_match
+                    slab_id = int(chosen_slab["id"])
+                    if norm_phone and (norm_phone, slab_id) in existing_keys:
+                        skipped += 1
+                        continue
             status_raw = pick_cell(headers, values, "payment status", "status", "paid")
             payment_status = _parse_payment_status_cell(status_raw, payment_mode)
 
@@ -3468,7 +3480,7 @@ def resolve_invoice_slab_id(con: Any, slab_key: str, slab_label: str, unit_price
         for s in slabs:
             if "og" in str(s["name"]).lower():
                 return int(s["id"])
-    if "slab 2" in low_lbl:
+    if "slab 2" in low_lbl or int(unit_price or 0) == 6777 or "6777" in low_lbl:
         for s in slabs:
             if "slab 2" in str(s["name"]).lower():
                 return int(s["id"])
@@ -3677,7 +3689,7 @@ def parse_invoice_text(raw_text: str, filename: str = "", settings: dict[str, An
     elif "og gang" in low or "6255" in txt or "6,255" in txt:
         slab_key = "custom"
         slab_label = "OG Gang"
-    elif "slab 2" in low:
+    elif "slab 2" in low or "6777" in txt or "6,777" in txt:
         slab_key = "custom"
         slab_label = "Slab 2"
     elif "not early" in low or "slab 1" in low or "single" in low:

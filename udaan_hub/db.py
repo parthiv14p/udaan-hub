@@ -867,6 +867,38 @@ def migrate_santa_special_slabs(con: Any) -> int:
     return updated
 
 
+def migrate_slab_2_6777_entries(con: Any) -> int:
+    """Ensure Slab 2 has price 6,777 and assign all existing 6,777 entries & single invoices into Slab 2."""
+    slab_2 = con.execute("SELECT id, price FROM slabs WHERE LOWER(name) = 'slab 2' ORDER BY id LIMIT 1").fetchone()
+    if not slab_2:
+        return 0
+    s2_id = int(slab_2["id"])
+    if slab_2["price"] is None:
+        con.execute("UPDATE slabs SET price = 6777, is_open = 1 WHERE id = ?", (s2_id,))
+    res = con.execute(
+        """
+        UPDATE registrations
+        SET slab_id = ?
+        WHERE amount = 6777
+          AND COALESCE(guest_count, 1) <= 1
+          AND slab_id != ?
+        """,
+        (s2_id, s2_id),
+    )
+    updated = int(res.rowcount or 0) if getattr(res, "rowcount", None) is not None else 0
+    con.execute(
+        """
+        UPDATE invoices
+        SET slab_label = 'Slab 2'
+        WHERE total_amount = 6777
+          AND COALESCE(entry_count, 1) = 1
+          AND LOWER(COALESCE(slab_key, 'single')) != 'couple'
+          AND LOWER(TRIM(COALESCE(slab_label, ''))) != 'slab 2'
+        """
+    )
+    return updated
+
+
 def init_db() -> None:
     """Create tables and seed default admin/slabs on SQLite or PostgreSQL."""
     with db_conn() as con:
@@ -901,7 +933,7 @@ def init_db() -> None:
         defaults = [
             ("OG Gang", 6255, 1),
             ("Slab 1", 6555, 1),
-            ("Slab 2", None, 1),
+            ("Slab 2", 6777, 1),
             ("Couple", None, 1),
             ("Patan", None, 1),
             ("Santa's Special", 6222, 0),
@@ -936,6 +968,18 @@ def init_db() -> None:
             con.execute(
                 """
                 INSERT INTO app_settings(key, value) VALUES('santa_special_slab_migrated_v1', '1')
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """
+            )
+
+        slab2_migrated = con.execute(
+            "SELECT value FROM app_settings WHERE key = 'slab_2_6777_migrated_v1'"
+        ).fetchone()
+        if not slab2_migrated or str(slab2_migrated["value"] or "") != "1":
+            migrate_slab_2_6777_entries(con)
+            con.execute(
+                """
+                INSERT INTO app_settings(key, value) VALUES('slab_2_6777_migrated_v1', '1')
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value
                 """
             )
