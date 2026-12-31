@@ -3973,26 +3973,10 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
             seen_slab_ids.add(sid)
             catalog_rows.append({"id": sid, "name": r["slab"], "price": r["slab_price"]})
 
-    def _row_to_roster_cells(r: Any, *, include_slab: bool = False) -> list[str]:
+    def _row_to_roster_cells(r: Any) -> list[str]:
         guest_lbl = r["name"] + (f" & {r['partner_name']}" if r["partner_name"] else "")
         food_lbl = format_food_label(r["food"]) + (f" + {format_food_label(r['partner_food'])}" if r["partner_food"] else "")
-        loc = " / ".join(x for x in (r["room"] or "", r["transport"] or "") if x) or "—"
-        gate_lbl = "Checked In" if int(r["checked_in"] or 0) == 1 else "Waiting"
         amt_val = int(r["amount"] or 0)
-        if include_slab:
-            return [
-                f"UDAAN-{int(r['id']):04d}",
-                guest_lbl,
-                r["phone"] or "—",
-                r["home_club"] or "Club TBD",
-                r["slab"],
-                format_zone_label(r["zone"]),
-                food_lbl,
-                f"₹{amt_val:,}",
-                r["payment_status"],
-                loc,
-                gate_lbl,
-            ]
         return [
             f"UDAAN-{int(r['id']):04d}",
             guest_lbl,
@@ -4002,14 +3986,12 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
             food_lbl,
             f"₹{amt_val:,}",
             r["payment_status"],
-            loc,
-            gate_lbl,
         ]
 
     sections: list[dict[str, Any]] = []
     slab_accents = ["#4f46e5", "#0ea5e9", "#e11d48", "#8b5cf6", "#059669", "#d97706"]
 
-    # Part 1: Separate Roster Section for Each Slab
+    # Part 1: One Dedicated Page per Slab Type (clean 8-column minimal roster)
     slab_sections_added = 0
     for s_idx, s in enumerate(catalog_rows):
         sid = int(s["id"])
@@ -4024,13 +4006,13 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
         s_paid_amt = sum(int(r["amount"] or 0) for r in s_paid)
         s_pend_amt = sum(int(r["amount"] or 0) for r in s_pend)
         s_tot_amt = s_paid_amt + s_pend_amt
-        s_checked = sum(1 for r in s_rows if int(r["checked_in"] or 0) == 1)
         unit_lbl = f"₹{int(s['price']):,}" if s["price"] is not None else "Custom"
         sections.append({
-            "heading": f"Slab {slab_sections_added}: {s['name']} (Slab Price: {unit_lbl})",
-            "subheading": f"{len(s_rows)} Reg · {s_guests} Guests · Paid ₹{s_paid_amt:,} · Total ₹{s_tot_amt:,}",
+            "heading": f"{s['name']}  ·  Price: {unit_lbl}",
+            "subheading": f"Slab {slab_sections_added} · {len(s_rows)} Reg · {s_guests} Guests · Paid ₹{s_paid_amt:,} · Total ₹{s_tot_amt:,}",
             "accent": slab_accents[s_idx % len(slab_accents)],
-            "headers": ["Pass ID", "Delegate & Partner", "Phone", "Home Club", "Zone", "Food", "Amount", "Status", "Room / Coach", "Gate"],
+            "start_new_page": slab_sections_added > 1,
+            "headers": ["Pass ID", "Delegate Name", "Phone", "Home Club", "Zone", "Food", "Amount", "Status"],
             "rows": [_row_to_roster_cells(r) for r in s_rows],
             "totals_row": [
                 "SLAB TOTAL",
@@ -4041,14 +4023,12 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
                 "",
                 f"₹{s_tot_amt:,}",
                 f"{len(s_paid)} Paid",
-                "",
-                f"{s_checked} In",
             ],
-            "col_weights": [0.92, 2.28, 1.05, 1.55, 0.86, 1.08, 0.94, 0.88, 1.30, 0.92],
-            "pill_cols": {4, 5, 7, 9},
+            "col_weights": [0.95, 2.45, 1.15, 1.75, 0.90, 1.15, 1.00, 0.90],
+            "pill_cols": {4, 5, 7},
         })
 
-    # Part 2: Slab-Wise Counting & Total Money Summary
+    # Part 2: Slab Counting & Total Money Summary (Dedicated Summary Page)
     slab_summary_rows: list[list[str]] = []
     sum_reg = 0
     sum_guests = 0
@@ -4090,10 +4070,9 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
         ])
 
     sections.append({
-        "heading": "Slab Counting & Revenue Summary (All Slabs Total)",
+        "heading": "Slab Counting & Revenue Summary",
         "subheading": f"{sum_reg} Registrations · Grand Total ₹{sum_paid_amt + sum_pend_amt:,}",
         "accent": "#4f46e5",
-        "header_bg": "#312e81",
         "start_new_page": bool(slab_sections_added),
         "headers": ["Slab Name", "Slab Price", "Registrations", "Guest Heads", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
         "rows": slab_summary_rows,
@@ -4112,7 +4091,7 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
         "empty_msg": "No slab registrations match this filter.",
     })
 
-    # Part 3: Zone-Wise Summary & Breakdown (Passes, Catering Meals & Revenue)
+    # Part 3: Zone-Wise Summary right below Slab Summary (No duplicate roster clutter)
     zone_agg: dict[str, dict[str, int]] = {}
     for r in active_rows:
         z_lbl = format_zone_label(r["zone"])
@@ -4176,11 +4155,10 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
         ])
 
     sections.append({
-        "heading": "Zone-Wise Summary — Passes, Catering Plates & Total Money",
+        "heading": "Zone-Wise Summary — Passes, Food & Revenue",
         "subheading": f"{len(ordered_zones)} Zone(s) · {z_tot_reg} Regular + {z_tot_jain} Jain Plates",
         "accent": "#059669",
-        "header_bg": "#065f46",
-        "headers": ["Zone", "Registrations", "Guests", "Regular Meals", "Jain Meals", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
+        "headers": ["Zone", "Registrations", "Guests", "Regular", "Jain", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
         "rows": zone_summary_rows,
         "totals_row": [
             "TOTAL",
@@ -4193,52 +4171,23 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
             f"₹{z_tot_u_amt:,}",
             f"₹{z_tot_p_amt + z_tot_u_amt:,}",
         ],
-        "col_weights": [1.05, 0.90, 0.80, 0.95, 0.90, 1.35, 1.10, 1.10, 1.15],
+        "col_weights": [1.05, 0.90, 0.80, 0.90, 0.85, 1.40, 1.10, 1.10, 1.15],
         "pill_cols": {0},
         "empty_msg": "No zone breakdown available for this filter.",
     })
 
-    # Add Zone-Wise Delegate Roster sections when entries exist
-    for z_idx, z_lbl in enumerate(ordered_zones):
-        z_rows = [r for r in filtered if format_zone_label(r["zone"]) == z_lbl]
-        if not z_rows:
-            continue
-        zd = zone_agg[z_lbl]
-        z_checked = sum(1 for r in z_rows if int(r["checked_in"] or 0) == 1)
-        sections.append({
-            "heading": f"Zone Roster: {z_lbl}",
-            "subheading": f"{len(z_rows)} Reg · {zd['guests']} Guests · {zd['regular']} Reg / {zd['jain']} Jain · ₹{zd['paid_amt'] + zd['pend_amt']:,}",
-            "accent": "#0ea5e9" if z_idx % 2 == 0 else "#8b5cf6",
-            "headers": ["Pass ID", "Delegate & Partner", "Phone", "Home Club", "Slab", "Zone", "Food", "Amount", "Status", "Room / Coach", "Gate"],
-            "rows": [_row_to_roster_cells(r, include_slab=True) for r in z_rows],
-            "totals_row": [
-                "ZONE TOTAL",
-                f"{len(z_rows)} Passes · {zd['guests']} Guests",
-                "",
-                "",
-                "",
-                z_lbl,
-                f"{zd['regular']} Reg / {zd['jain']} Jain",
-                f"₹{zd['paid_amt'] + zd['pend_amt']:,}",
-                f"{zd['paid']} Paid",
-                "",
-                f"{z_checked} In",
-            ],
-            "col_weights": [0.90, 2.10, 1.02, 1.42, 1.08, 0.84, 1.04, 0.92, 0.88, 1.25, 0.90],
-            "pill_cols": {5, 6, 8, 10},
-        })
-
     pdf_buf = render_multi_section_pdf(
         title=title,
-        subtitle=subtitle_filtered if has_filters else subtitle_default,
+        subtitle=subtitle_filtered if has_filters else "1 Slab Per Page · Summary & Zone Totals",
         kpi_cards=[
-            ("Visible Passes", f"{len(filtered)} ({total_guests} Guests)", "#4f46e5"),
+            ("Registrations", f"{len(filtered)} ({total_guests} Guests)", "#4f46e5"),
             ("Paid Revenue", f"₹{paid_amt:,} ({len(paid_rows)})", "#10b981"),
             ("Pending Dues", f"₹{pend_amt:,} ({len(pend_rows)})", "#f59e0b"),
             ("Total Slab Money", f"₹{total_amt:,} · {checked_cnt} In", "#0ea5e9"),
         ],
         sections=sections,
         records_label=f"Slabs: {slab_sections_added}   |   Records: {len(filtered)}",
+        minimal=True,
     )
     fname = filtered_name if has_filters else base_name
     return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name=fname)

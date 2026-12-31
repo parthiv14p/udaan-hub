@@ -4224,14 +4224,17 @@ class UdaanHubTestCase(unittest.TestCase):
         raw_pdf = pdf_r.get_data()
         pdf_r.close()
         streams = re_mod.findall(rb"stream\n(.*?)\nendstream", raw_pdf, flags=re_mod.S)
-        decompressed = b"\n".join(zlib.decompress(s) for s in streams).decode("latin-1", errors="replace")
-        self.assertIn("Slab 1: OG Gang", decompressed)
-        self.assertIn("Slab Counting & Revenue Summary", decompressed)
+        self.assertEqual(len(streams), 5)
+        page_texts = [zlib.decompress(s).decode("latin-1", errors="replace") for s in streams]
+        decompressed = "\n".join(page_texts)
+        self.assertIn("OG Gang", page_texts[0])
+        self.assertNotIn("Rishi Santa", page_texts[0])
+        self.assertIn("Diya S1", page_texts[1])
+        self.assertIn("Meera Shah", page_texts[2])
+        self.assertIn("Rishi Santa", page_texts[3])
+        self.assertIn("Slab Counting & Revenue Summary", page_texts[4])
+        self.assertIn("Zone-Wise Summary", page_texts[4])
         self.assertIn("Santa's Special", decompressed)
-        self.assertIn("Zone-Wise Summary", decompressed)
-        self.assertIn("Zone Roster: Zone 1", decompressed)
-        self.assertIn("Zone Roster: Zone 2", decompressed)
-        self.assertIn("Zone Roster: Zone 3", decompressed)
 
     def test_realtime_login_recovery_safe_next_and_spaced_username(self) -> None:
         import udaan_hub.db as db_mod

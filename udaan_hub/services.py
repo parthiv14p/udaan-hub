@@ -1928,6 +1928,7 @@ def render_multi_section_pdf(
     kpi_cards: list[tuple[str, str, str]] | None = None,
     records_label: str | None = None,
     landscape: bool = True,
+    minimal: bool = True,
 ) -> io.BytesIO:
     """Render a multi-section vector A4 PDF report (Slab sections, Summary & Zone breakdown)."""
     from .pdf_report import render_multi_section_vector_pdf
@@ -1939,6 +1940,7 @@ def render_multi_section_pdf(
         kpi_cards=kpi_cards,
         records_label=records_label,
         landscape=landscape,
+        minimal=minimal,
     )
 
 
