@@ -78,8 +78,10 @@ def _parse_typed_cell(val: Any) -> tuple[str, int | float | str]:
     if isinstance(val, float):
         return ("float", val)
     raw = str(val if val is not None else "").strip()
-    if not raw or raw in {"—", "-"}:
-        return ("str", raw or "—")
+    if not raw:
+        return ("str", "")
+    if raw in {"—", "-"}:
+        return ("str", raw)
     # Strict ₹ currency strings (e.g. "₹6,255" or "-₹1,200") -> real Excel numeric INR cell
     m_inr = re.fullmatch(r"(-?)₹\s*([\d,]+)", raw)
     if m_inr:

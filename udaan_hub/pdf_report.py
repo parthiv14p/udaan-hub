@@ -55,7 +55,7 @@ _WINANSI_EXTRA_W: dict[int, int] = {
 }
 
 _NUMERIC_HEADER_HINTS = (
-    "amount", "paid", "pending", "due", "total", "settled", "projected", "guests", "bill", "balance"
+    "amount", "price", "paid", "pending", "due", "total", "settled", "projected", "guests", "bill", "balance"
 )
 _ID_OR_PHONE_HEADER_HINTS = ("id", "no.", "#", "sr.", "phone", "mobile", "invoice", "utr", "ref", "date", "room")
 
@@ -516,8 +516,11 @@ def _prepare_table(
     totals_row: list[Any] | None = None,
     col_weights: list[float] | None = None,
     pill_cols: set[int] | None = None,
+    box_cols: set[int] | None = None,
+    check_cols: set[int] | None = None,
+    min_row_h: float = 22.5,
 ) -> dict[str, Any]:
-    """Compute column widths, wrapped cell lines, pill styles, and totals layout for a table."""
+    """Compute column widths, wrapped cell lines, pill/box/checkbox styles, and totals layout for a table."""
     n_cols = max(1, len(headers))
     weights = list(col_weights) if col_weights and len(col_weights) == n_cols else [1.0] * n_cols
     tot_w = sum(weights) or float(n_cols)
@@ -525,9 +528,12 @@ def _prepare_table(
     col_widths[-1] += inner_w - sum(col_widths)
 
     pill_set = set(pill_cols or set())
+    box_set = set(box_cols or set())
+    check_set = set(check_cols or set())
+    special_cols = pill_set | box_set | check_set
     num_cols = {
         c_i for c_i, hdr in enumerate(headers)
-        if _is_numeric_col(hdr, rows, c_i, c_i in pill_set)
+        if _is_numeric_col(hdr, rows, c_i, c_i in special_cols)
     }
     first_hdr_low = _normalize_text(headers[0] if headers else "").lower()
     primary_col = 1 if first_hdr_low in {"no.", "#", "sr."} and n_cols > 1 else 0
@@ -539,18 +545,26 @@ def _prepare_table(
         for c_i in range(n_cols):
             cw = col_widths[c_i]
             raw_val = r[c_i] if c_i < len(r) else ""
+            if c_i in check_set:
+                raw_low = str(raw_val or "").strip().lower()
+                is_checked = raw_low in {"1", "true", "yes", "checked", "checked in"}
+                cells.append((False, ["checked" if is_checked else ""], None))
+                continue
             txt_val = _normalize_text(raw_val)
             p_style = _pill_colors(txt_val) if c_i in pill_set else None
             if p_style:
                 p_txt = _fit_ellipsis(txt_val, _PILL_FS, max(10.0, cw - 12.0), bold=True)
                 cells.append((True, [p_txt], p_style))
+            elif c_i in box_set:
+                box_txt = "" if txt_val.lower() in {"", "-", "—", "unassigned", "none"} else _fit_ellipsis(txt_val, _TD_FS, max(10.0, cw - 18.0), bold=False)
+                cells.append((False, [box_txt], None))
             else:
                 is_bold = c_i == primary_col
                 avail_w = max(12.0, cw - _CELL_PAD_X * 2.0)
                 wrapped = _wrap_text(txt_val, _TD_FS, avail_w, bold=is_bold, max_lines=3)
                 max_lines = max(max_lines, len(wrapped))
                 cells.append((False, wrapped, None))
-        r_h = max(22.5, 10.0 + max_lines * _LINE_H)
+        r_h = max(float(min_row_h or 22.5), 10.0 + max_lines * _LINE_H)
         prepared_rows.append((r_h, cells))
 
     totals_prepared: tuple[float, list[list[str]]] | None = None
@@ -571,6 +585,8 @@ def _prepare_table(
         "n_cols": n_cols,
         "col_widths": col_widths,
         "pill_set": pill_set,
+        "box_set": box_set,
+        "check_set": check_set,
         "num_cols": num_cols,
         "primary_col": primary_col,
         "prepared_rows": prepared_rows,
@@ -737,12 +753,12 @@ def _draw_table_header(
         hdr_fg = "#ffffff"
     cx = margin
     col_widths = spec["col_widths"]
-    pill_set = spec["pill_set"]
+    center_set = spec["pill_set"] | spec.get("box_set", set()) | spec.get("check_set", set())
     num_cols = spec["num_cols"]
     for c_i, h_txt in enumerate(spec["headers"]):
         cw = col_widths[c_i]
         txt = _fit_ellipsis(h_txt, _TH_FS, cw - _CELL_PAD_X * 2.0, bold=True)
-        if c_i in pill_set:
+        if c_i in center_set:
             vp.text(cx + cw / 2.0, y + 14.8, txt, size=_TH_FS, bold=True, color=hdr_fg, align="center")
         elif c_i in num_cols:
             vp.text(cx + cw - _CELL_PAD_X, y + 14.8, txt, size=_TH_FS, bold=True, color=hdr_fg, align="right")
@@ -770,12 +786,41 @@ def _draw_data_row(
     cx = margin
     col_widths = spec["col_widths"]
     num_cols = spec["num_cols"]
+    box_set = spec.get("box_set", set())
+    check_set = spec.get("check_set", set())
     for c_i in range(spec["n_cols"]):
         cw = col_widths[c_i]
         if c_i > 0 and not minimal:
             vp.line(cx, y, cx, y + row_h, color="#f1f5f9", lw=0.4)
         is_pill, lines, p_style = cells[c_i]
-        if is_pill and p_style:
+        if c_i in box_set:
+            bx = cx + 5.5
+            by = y + 3.5
+            bw = max(18.0, cw - 11.0)
+            bh = max(14.0, row_h - 7.0)
+            vp.rounded_rect(bx, by, bw, bh, 3.5, fill="#ffffff", stroke="#94a3b8", lw=0.8)
+            pre_val = lines[0] if lines else ""
+            if pre_val:
+                vp.text(cx + cw / 2.0, y + row_h / 2.0 + 2.8, pre_val, size=_TD_FS, bold=True, color="#0f172a", align="center")
+        elif c_i in check_set:
+            cb_s = min(14.0, row_h - 8.0)
+            cb_x = cx + (cw - cb_s) / 2.0
+            cb_y = y + (row_h - cb_s) / 2.0
+            is_checked = bool(lines and lines[0] == "checked")
+            vp.rounded_rect(
+                cb_x,
+                cb_y,
+                cb_s,
+                cb_s,
+                2.5,
+                fill="#ecfdf5" if is_checked else "#ffffff",
+                stroke="#059669" if is_checked else "#475569",
+                lw=0.95,
+            )
+            if is_checked:
+                vp.line(cb_x + cb_s * 0.24, cb_y + cb_s * 0.54, cb_x + cb_s * 0.44, cb_y + cb_s * 0.74, color="#059669", lw=1.45)
+                vp.line(cb_x + cb_s * 0.44, cb_y + cb_s * 0.74, cb_x + cb_s * 0.78, cb_y + cb_s * 0.28, color="#059669", lw=1.45)
+        elif is_pill and p_style:
             p_bg, p_fg, p_bd = p_style
             p_txt = lines[0]
             tw = _text_width(p_txt, _PILL_FS, bold=True)
@@ -974,6 +1019,9 @@ def render_multi_section_vector_pdf(
             totals_row=sec.get("totals_row"),
             col_weights=sec.get("col_weights"),
             pill_cols=sec.get("pill_cols"),
+            box_cols=sec.get("box_cols"),
+            check_cols=sec.get("check_cols"),
+            min_row_h=float(sec.get("min_row_h") or 22.5),
         )
         prepared_sections.append((sec, spec))
 

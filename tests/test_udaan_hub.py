@@ -3428,10 +3428,23 @@ class UdaanHubTestCase(unittest.TestCase):
         decompressed = b"\n".join(zlib.decompress(s) for s in streams)
         self.assertIn(b"Delegate Vector 01", decompressed)
         self.assertIn(b"Delegate Vector 29", decompressed)
-        self.assertIn(b"Regular + Jain", decompressed)
+        self.assertIn(b"Partner 04", decompressed)
+        self.assertIn(b"Single Registrations", decompressed)
+        self.assertIn(b"Couple Registrations", decompressed)
+        self.assertIn(b"Room No.", decompressed)
+        self.assertIn(b"Entry Tick", decompressed)
         self.assertIn(b"Page 1 of ", decompressed)
-        self.assertIn(b"TOTAL", decompressed)
+        self.assertIn(b"TOTAL SINGLE", decompressed)
+        self.assertIn(b"TOTAL COUPLES", decompressed)
         self.assertIn(b"@KAVIQ", decompressed)
+
+        sum_vec = self.client.get("/reports/summary.pdf")
+        self.assertEqual(sum_vec.status_code, 200)
+        sum_streams = re_mod.findall(rb"stream\n(.*?)\nendstream", sum_vec.get_data(), flags=re_mod.S)
+        sum_vec.close()
+        sum_txt = zlib.decompress(sum_streams[0])
+        self.assertIn(b"Regular +", sum_txt)
+        self.assertIn(b"Jain Plates", sum_txt)
 
         # Filtered empty PDF renders cleanly
         r_empty = self.client.get("/reports.pdf?q=NO_MATCH_XYZ_999")
@@ -4271,17 +4284,25 @@ class UdaanHubTestCase(unittest.TestCase):
         raw_pdf = pdf_r.get_data()
         pdf_r.close()
         streams = re_mod.findall(rb"stream\n(.*?)\nendstream", raw_pdf, flags=re_mod.S)
-        self.assertEqual(len(streams), 5)
+        self.assertEqual(len(streams), 2)
         page_texts = [zlib.decompress(s).decode("latin-1", errors="replace") for s in streams]
         decompressed = "\n".join(page_texts)
-        self.assertIn("OG Gang", page_texts[0])
-        self.assertNotIn("Rishi Santa", page_texts[0])
-        self.assertIn("Diya S1", page_texts[1])
-        self.assertIn("Meera Shah", page_texts[2])
-        self.assertIn("Rishi Santa", page_texts[3])
-        self.assertIn("Slab Counting & Revenue Summary", page_texts[4])
-        self.assertIn("Zone-Wise Summary", page_texts[4])
-        self.assertIn("Santa's Special", decompressed)
+        # Page 1: Part 1 Single Passes (Name, Slab Name, Price, Room No., Entry Tick)
+        self.assertIn("Part 1", page_texts[0])
+        self.assertIn("Single Registrations", page_texts[0])
+        self.assertIn("Aarav OG", page_texts[0])
+        self.assertIn("Diya S1", page_texts[0])
+        self.assertIn("Rishi Santa", page_texts[0])
+        self.assertIn("Santa's Special", page_texts[0])
+        self.assertIn("Room No.", page_texts[0])
+        self.assertIn("Entry Tick", page_texts[0])
+        self.assertNotIn("Meera Shah", page_texts[0])
+        self.assertNotIn("Phone & Club", page_texts[0])
+        # Page 2: Part 2 Couple Passes separated on its own page
+        self.assertIn("Part 2", page_texts[1])
+        self.assertIn("Couple Registrations", page_texts[1])
+        self.assertIn("Meera Shah", page_texts[1])
+        self.assertNotIn("Aarav OG", page_texts[1])
         self.assertNotIn("Club TBD", decompressed)
         self.assertNotIn("UDAAN-00", decompressed)
 
@@ -4568,9 +4589,14 @@ class UdaanHubTestCase(unittest.TestCase):
         csrf = self._login()
         with db_mod.db_conn() as con:
             s1_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) LIKE '%slab 1%'").fetchone()["id"])
+            c_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) = 'couple'").fetchone()["id"])
             con.execute(
                 "INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, home_club, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 ("=1+1 Excel Delegate", "xl@example.com", "9898011223", s1_id, 6555, "Paid", "Zone 1", "Regular", "RC Patan", "tok-xl-1", "manual:xl:1", "2026-12-31T02:00:00+05:30"),
+            )
+            con.execute(
+                "INSERT INTO registrations (name, partner_name, guest_count, email, phone, slab_id, amount, payment_status, zone, food, partner_food, home_club, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Couple Lead XL", "Couple Partner XL", 2, "cxl@example.com", "9898011224", c_id, 14555, "Paid", "Zone 2", "Regular", "Jain", "RC Patan", "tok-xl-2", "manual:xl:2", "2026-12-31T02:02:00+05:30"),
             )
             con.execute(
                 "INSERT INTO expenses (title, category, amount, payment_status, payment_method, vendor, expense_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -4595,7 +4621,8 @@ class UdaanHubTestCase(unittest.TestCase):
 
         wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
         for expected_tab in (
-            "Slab Summary", "Zone Summary", "Registrations", "Patan Section",
+            "Slab Summary", "Zone Summary", "Single Passes", "Couple Passes",
+            "Patan Single", "Patan Couple",
             "Catering Sheet", "Hotel Rooms", "Travel Manifest",
             "Expense Categories", "Expenses", "Sponsorships", "Invoices", "P&amp;L Balance Sheet",
         ):
@@ -4603,8 +4630,39 @@ class UdaanHubTestCase(unittest.TestCase):
 
         sst = zf.read("xl/sharedStrings.xml").decode("utf-8")
         self.assertIn("'=1+1 Excel Delegate", sst)
+        self.assertIn("Couple Partner XL", sst)
         self.assertIn("Jaisalmer Lighting", sst)
         self.assertIn("Parthiv Patel", sst)
+
+        # Dedicated /reports.xlsx separates Single Passes (sheet 1) & Couple Passes (sheet 2) cleanly
+        reg_xl_res = self.client.get("/reports.xlsx")
+        self.assertEqual(reg_xl_res.status_code, 200)
+        reg_zf = zipfile.ZipFile(io.BytesIO(reg_xl_res.get_data()))
+        reg_xl_res.close()
+        reg_wb = reg_zf.read("xl/workbook.xml").decode("utf-8")
+        for tab_name in ("Single Passes", "Couple Passes", "Slab Summary", "Zone Summary"):
+            self.assertIn(tab_name, reg_wb)
+        reg_sst_root = ET.fromstring(reg_zf.read("xl/sharedStrings.xml"))
+        sst_list = ["".join(t.text or "" for t in si.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t")) for si in reg_sst_root]
+
+        def _sheet_strings(sheet_path: str) -> str:
+            s_root = ET.fromstring(reg_zf.read(sheet_path))
+            ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+            vals = []
+            for c in s_root.iter(f"{ns}c"):
+                if c.attrib.get("t") == "s":
+                    v = c.find(f"{ns}v")
+                    if v is not None and v.text is not None:
+                        vals.append(sst_list[int(v.text)])
+            return "\n".join(vals)
+
+        s1_txt = _sheet_strings("xl/worksheets/sheet1.xml")
+        s2_txt = _sheet_strings("xl/worksheets/sheet2.xml")
+        self.assertIn("'=1+1 Excel Delegate", s1_txt)
+        self.assertNotIn("Couple Lead XL", s1_txt)
+        self.assertIn("Couple Lead XL", s2_txt)
+        self.assertIn("Couple Partner XL", s2_txt)
+        self.assertNotIn("'=1+1 Excel Delegate", s2_txt)
 
         # Also verify UI buttons appear on Dashboard, Registrations, Expenses & Account
         for page_path, marker in (

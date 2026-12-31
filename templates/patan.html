@@ -21,10 +21,10 @@
       <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_summary_pdf', section='patan', q=q, zone=zone_filter, food=food_filter) }}" download="UDAAN-Patan-Summary.pdf">
         Summary PDF
       </a>
-      <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_patan_pdf', q=q, zone=zone_filter, food=food_filter) }}" download="UDAAN-Patan-Report.pdf">
+      <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_patan_pdf', q=q, zone=zone_filter, food=food_filter) }}" download="UDAAN-Patan-Report.pdf" title="Patan Desk PDF: Separate Single &amp; Couple sheets (Name, Slab, Price, Room No. &amp; Entry Tick)">
         Download Patan PDF
       </a>
-      <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_patan_xlsx', q=q, zone=zone_filter, food=food_filter) }}" download="UDAAN-Patan-Section.xlsx">
+      <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_patan_xlsx', q=q, zone=zone_filter, food=food_filter) }}" download="UDAAN-Patan-Section.xlsx" title="Patan Excel workbook with separate Patan Single &amp; Patan Couple tabs">
         Export Excel (.xlsx)
       </a>
       <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_patan_csv', q=q, zone=zone_filter, food=food_filter) }}" download="udaan-patan-report.csv">

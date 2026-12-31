@@ -4172,94 +4172,119 @@ def _build_slab_and_zone_summary_data(
     }
 
 
+def _is_couple_registration(r: Any) -> bool:
+    """Return True when registration is a Couple pass (2+ guests, partner name, or Couple slab)."""
+    slab_low = str(r["slab"] or "").strip().lower()
+    return (
+        max(1, int(r["guest_count"] or 1)) >= 2
+        or bool(str(r["partner_name"] or "").strip())
+        or "couple" in slab_low
+    )
+
+
 def _export_registrations_pdf_response(section: str, *, title: str, subtitle_default: str, subtitle_filtered: str, base_name: str, filtered_name: str):
     filtered, has_filters = _query_filtered_registrations_export(section=section)
+    status_filter = request.args.get("status", "").strip().lower()
+    if status_filter == "rejected":
+        desk_rows = list(filtered)
+    else:
+        desk_rows = [r for r in filtered if r["payment_status"] != "Rejected"]
 
-    with db_conn() as con:
-        if section == "patan":
-            catalog_rows = [dict(s) for s in con.execute("SELECT id, name, price FROM slabs ORDER BY id").fetchall()]
-        else:
-            catalog_rows = [
-                dict(s)
-                for s in con.execute(f"SELECT id, name, price FROM slabs s WHERE {_MAIN_VISIBLE_SLABS_COND} ORDER BY s.id").fetchall()
-            ]
-    seen_slab_ids = {int(s["id"]) for s in catalog_rows}
-    for r in filtered:
-        sid = int(r["slab_id"])
-        if sid not in seen_slab_ids:
-            seen_slab_ids.add(sid)
-            catalog_rows.append({"id": sid, "name": r["slab"], "price": r["slab_price"]})
+    single_rows = sorted(
+        [r for r in desk_rows if not _is_couple_registration(r)],
+        key=lambda r: (str(r["name"] or "").strip().lower(), int(r["id"] or 0)),
+    )
+    couple_rows = sorted(
+        [r for r in desk_rows if _is_couple_registration(r)],
+        key=lambda r: (str(r["name"] or "").strip().lower(), int(r["id"] or 0)),
+    )
 
-    def _row_to_roster_cells(sr: int, r: Any) -> list[str]:
-        guest_lbl = r["name"] + (f" & {r['partner_name']}" if r["partner_name"] else "")
-        food_lbl = format_food_label(r["food"]) + (f" + {format_food_label(r['partner_food'])}" if r["partner_food"] else "")
-        phone_txt = clean_contact_value(r["phone"], maxlen=30)
-        club_txt = str(r["home_club"] or "").strip()
-        contact_club = "  ·  ".join([p for p in (phone_txt, club_txt) if p]) or "—"
-        amt_val = int(r["amount"] or 0)
+    def _desk_row_cells(sr: int, r: Any, *, is_couple: bool) -> list[str]:
+        p1 = str(r["name"] or "").strip()
+        p2 = str(r["partner_name"] or "").strip()
+        guest_lbl = f"{p1} & {p2}" if (is_couple and p2) else p1
+        price_val = int(r["amount"] if r["amount"] is not None else (r["slab_price"] or 0))
+        room_txt = str(r["room"] or "").strip()
+        entry_val = "1" if int(r["checked_in"] or 0) == 1 else ""
         return [
             str(sr),
-            guest_lbl,
-            contact_club,
-            format_zone_label(r["zone"]),
-            food_lbl,
-            f"₹{amt_val:,}",
-            r["payment_status"],
+            guest_lbl or "—",
+            str(r["slab"] or "—"),
+            f"₹{price_val:,}",
+            room_txt,
+            entry_val,
         ]
 
-    sections: list[dict[str, Any]] = []
-    slab_accents = ["#4f46e5", "#0ea5e9", "#e11d48", "#8b5cf6", "#059669", "#d97706"]
+    single_amt = sum(int(r["amount"] if r["amount"] is not None else (r["slab_price"] or 0)) for r in single_rows)
+    couple_amt = sum(int(r["amount"] if r["amount"] is not None else (r["slab_price"] or 0)) for r in couple_rows)
+    single_guests = sum(max(1, int(r["guest_count"] or 1)) for r in single_rows)
+    couple_guests = sum(max(2, int(r["guest_count"] or 2)) for r in couple_rows)
+    total_guests = single_guests + couple_guests
+    total_amt = single_amt + couple_amt
 
-    # Part 1: One Clean Dedicated Page per Slab Type (simple 7 columns, zero ID/TBD clutter)
-    slab_sections_added = 0
-    for s_idx, s in enumerate(catalog_rows):
-        sid = int(s["id"])
-        s_rows = [r for r in filtered if int(r["slab_id"]) == sid]
-        if not s_rows:
-            continue
-        slab_sections_added += 1
-        s_paid = [r for r in s_rows if r["payment_status"] == "Paid"]
-        s_pend = [r for r in s_rows if r["payment_status"] == "Pending"]
-        s_act = [r for r in s_rows if r["payment_status"] != "Rejected"]
-        s_guests = sum(max(1, int(r["guest_count"] or 1)) for r in s_act)
-        s_paid_amt = sum(int(r["amount"] or 0) for r in s_paid)
-        s_tot_amt = s_paid_amt + sum(int(r["amount"] or 0) for r in s_pend)
-        unit_lbl = f"₹{int(s['price']):,}" if s["price"] is not None else "Custom"
+    sections: list[dict[str, Any]] = []
+    include_single = bool(single_rows) or not has_filters or not couple_rows
+    include_couple = bool(couple_rows) or not has_filters
+
+    if include_single:
         sections.append({
-            "heading": f"{s['name']}  ({unit_lbl} per pass)",
-            "subheading": f"{len(s_rows)} Registrations  ·  {s_guests} Guests  ·  Paid:  ₹{s_paid_amt:,}",
-            "accent": slab_accents[s_idx % len(slab_accents)],
-            "start_new_page": slab_sections_added > 1,
-            "headers": ["No.", "Delegate Name", "Phone & Club", "Zone", "Food", "Amount", "Status"],
-            "rows": [_row_to_roster_cells(idx_r, r) for idx_r, r in enumerate(s_rows, start=1)],
+            "heading": "Part 1 · Single Registrations — Desk Sheet",
+            "subheading": f"{len(single_rows)} Single Pass(es)  ·  Total:  ₹{single_amt:,}",
+            "accent": "#4f46e5",
+            "headers": ["No.", "Delegate Name", "Slab Name", "Price", "Room No.", "Entry Tick"],
+            "rows": [_desk_row_cells(idx_r, r, is_couple=False) for idx_r, r in enumerate(single_rows, start=1)],
             "totals_row": [
                 "",
-                f"TOTAL  ·  {len(s_rows)} Passes ({s_guests} Guests)",
-                f"{len(s_paid)} Paid  ·  {len(s_pend)} Pending",
+                f"TOTAL SINGLE  ·  {len(single_rows)} Passes ({single_guests} Guests)",
                 "",
+                f"₹{single_amt:,}",
                 "",
-                f"₹{s_tot_amt:,}",
                 "",
             ],
-            "col_weights": [0.42, 2.30, 1.85, 0.90, 1.08, 0.95, 0.85],
-            "pill_cols": {3, 4, 6},
+            "col_weights": [0.42, 2.75, 1.38, 0.88, 1.45, 0.72],
+            "pill_cols": {2},
+            "box_cols": {4},
+            "check_cols": {5},
+            "min_row_h": 27.0,
+            "empty_msg": "No single registrations match this filter.",
         })
 
-    # Part 2 & Part 3: Minimal Colorful Slab Counting & Zone-Wise Summary
-    summary_data = _build_slab_and_zone_summary_data(
-        filtered, catalog_rows, section=section, has_filters=has_filters
-    )
-    slab_sec = dict(summary_data["slab_section"])
-    slab_sec["start_new_page"] = bool(slab_sections_added)
-    sections.append(slab_sec)
-    sections.append(summary_data["zone_section"])
+    if include_couple:
+        sections.append({
+            "heading": "Part 2 · Couple Registrations — Desk Sheet",
+            "subheading": f"{len(couple_rows)} Couple(s) · {couple_guests} Guests  ·  Total:  ₹{couple_amt:,}",
+            "accent": "#e11d48",
+            "start_new_page": include_single,
+            "headers": ["No.", "Couple Names (Partner 1 & 2)", "Slab Name", "Price", "Room No.", "Entry Tick"],
+            "rows": [_desk_row_cells(idx_r, r, is_couple=True) for idx_r, r in enumerate(couple_rows, start=1)],
+            "totals_row": [
+                "",
+                f"TOTAL COUPLES  ·  {len(couple_rows)} Passes ({couple_guests} Guests)",
+                "",
+                f"₹{couple_amt:,}",
+                "",
+                "",
+            ],
+            "col_weights": [0.42, 2.75, 1.38, 0.88, 1.45, 0.72],
+            "pill_cols": {2},
+            "box_cols": {4},
+            "check_cols": {5},
+            "min_row_h": 27.0,
+            "empty_msg": "No couple registrations match this filter.",
+        })
 
+    desk_kpis = [
+        ("Single Passes", f"{len(single_rows)} Passes · ₹{single_amt:,}", "#4f46e5"),
+        ("Couple Passes", f"{len(couple_rows)} Couples ({couple_guests} Guests)", "#e11d48"),
+        ("Total Guests", f"{total_guests} Total Heads", "#10b981"),
+        ("Total Slab Money", f"₹{total_amt:,}", "#0ea5e9"),
+    ]
     pdf_buf = render_multi_section_pdf(
         title=title,
-        subtitle=subtitle_filtered if has_filters else "1 Slab Per Page · Summary & Zone Totals",
-        kpi_cards=summary_data["kpi_cards"],
+        subtitle=subtitle_filtered if has_filters else "Registration Desk Sheet · Part 1 Single & Part 2 Couple · Write Room & Entry Tick",
+        kpi_cards=desk_kpis,
         sections=sections,
-        records_label=f"Slabs: {slab_sections_added}   |   Records: {len(filtered)}",
+        records_label=f"Single: {len(single_rows)}   |   Couple: {len(couple_rows)}   |   Guests: {total_guests}",
         minimal=True,
         colorful_accent=True,
     )
@@ -6930,7 +6955,8 @@ _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 def _build_registrations_excel_sheets(
     section: str = "main",
     *,
-    roster_tab: str = "Registrations",
+    single_tab: str = "Single Passes",
+    couple_tab: str = "Couple Passes",
     summary_prefix: str = "",
 ) -> dict[str, Any]:
     filtered, has_filters = _query_filtered_registrations_export(section=section)
@@ -6952,52 +6978,106 @@ def _build_registrations_excel_sheets(
     summary_data = _build_slab_and_zone_summary_data(
         filtered, catalog_rows, section=section, has_filters=has_filters
     )
-    active_rows = [r for r in filtered if r["payment_status"] != "Rejected"]
-    paid_amt = sum(int(r["amount"] or 0) for r in active_rows if r["payment_status"] == "Paid")
-    total_amt = sum(int(r["amount"] or 0) for r in active_rows)
-    total_guests = sum(max(1, int(r["guest_count"] or 1)) for r in active_rows)
+    single_src = sorted(
+        [r for r in filtered if not _is_couple_registration(r)],
+        key=lambda r: (str(r["name"] or "").strip().lower(), int(r["id"] or 0)),
+    )
+    couple_src = sorted(
+        [r for r in filtered if _is_couple_registration(r)],
+        key=lambda r: (str(r["name"] or "").strip().lower(), int(r["id"] or 0)),
+    )
 
-    reg_rows = []
-    for idx_r, r in enumerate(filtered, start=1):
+    def _part_totals(part_rows: list[Any], *, default_guests: int = 1) -> tuple[int, int, int]:
+        act = [r for r in part_rows if r["payment_status"] != "Rejected"]
+        p_amt = sum(int(r["amount"] or 0) for r in act if r["payment_status"] == "Paid")
+        t_amt = sum(int(r["amount"] or 0) for r in act)
+        g_cnt = sum(max(default_guests, int(r["guest_count"] or default_guests)) for r in act)
+        return p_amt, t_amt, g_cnt
+
+    s_paid_amt, s_tot_amt, s_guests = _part_totals(single_src, default_guests=1)
+    c_paid_amt, c_tot_amt, c_guests = _part_totals(couple_src, default_guests=2)
+
+    single_excel_rows = []
+    for idx_r, r in enumerate(single_src, start=1):
         d_r = dict(r)
-        reg_rows.append([
+        amt_val = int(d_r["amount"] if d_r["amount"] is not None else (d_r["slab_price"] or 0))
+        single_excel_rows.append([
+            idx_r,
+            d_r["name"],
+            d_r["slab"],
+            f"₹{amt_val:,}",
+            d_r["room"] or "",
+            "Checked In" if int(d_r["checked_in"] or 0) == 1 else "",
+            d_r["payment_status"],
+            format_zone_label(d_r["zone"]),
+            format_food_label(d_r["food"]),
+            clean_contact_value(d_r["phone"], maxlen=30),
+            clean_contact_value(d_r["email"], maxlen=160),
+            d_r["home_club"] or "",
+            d_r.get("payment_method") or "UPI",
+            d_r["ocr_reference"] or "",
+            d_r["transport"] or "",
+            format_ist_display(d_r["created_at"]),
+        ])
+
+    couple_excel_rows = []
+    for idx_r, r in enumerate(couple_src, start=1):
+        d_r = dict(r)
+        amt_val = int(d_r["amount"] if d_r["amount"] is not None else (d_r["slab_price"] or 0))
+        couple_excel_rows.append([
             idx_r,
             d_r["name"],
             d_r["partner_name"] or "",
             d_r["slab"],
-            max(1, int(d_r["guest_count"] or 1)),
-            clean_contact_value(d_r["phone"], maxlen=30),
-            clean_contact_value(d_r["email"], maxlen=160),
-            d_r["home_club"] or "",
+            max(2, int(d_r["guest_count"] or 2)),
+            f"₹{amt_val:,}",
+            d_r["room"] or "",
+            "Checked In" if int(d_r["checked_in"] or 0) == 1 else "",
+            d_r["payment_status"],
             format_zone_label(d_r["zone"]),
             format_food_label(d_r["food"]),
             format_food_label(d_r["partner_food"]) if d_r["partner_food"] else "",
-            int(d_r["amount"] or 0),
-            d_r["payment_status"],
+            clean_contact_value(d_r["phone"], maxlen=30),
+            clean_contact_value(d_r["email"], maxlen=160),
+            d_r["home_club"] or "",
             d_r.get("payment_method") or "UPI",
             d_r["ocr_reference"] or "",
-            d_r["room"] or "",
             d_r["transport"] or "",
-            "Checked In" if int(d_r["checked_in"] or 0) == 1 else "No",
             format_ist_display(d_r["created_at"]),
         ])
 
-    roster_sheet = {
-        "name": roster_tab,
-        "title": f"{'Patan Contingent ' if section == 'patan' else ''}Registrations Register",
-        "subtitle": f"{len(filtered)} Passes  ·  {total_guests} Guests  ·  Total: ₹{total_amt:,}",
+    single_sheet = {
+        "name": single_tab,
+        "title": f"{'Patan Contingent · ' if section == 'patan' else ''}Single Passes Register",
+        "subtitle": f"Part 1 (Single)  ·  {len(single_src)} Passes  ·  {s_guests} Guests  ·  Total: ₹{s_tot_amt:,}",
         "headers": [
-            "No.", "Delegate Name", "Partner Name", "Slab", "Guests",
-            "Phone", "Email", "Home Club", "Zone", "Food", "Partner Food",
-            "Amount (INR)", "Payment", "Mode", "UTR Ref", "Room", "Travel", "Checked In", "Created IST",
+            "No.", "Delegate Name", "Slab Name", "Price (INR)", "Room No.", "Entry Tick",
+            "Payment", "Zone", "Food", "Phone", "Email", "Home Club", "Mode", "UTR Ref", "Travel", "Created IST",
         ],
-        "rows": reg_rows,
+        "rows": single_excel_rows,
         "totals_row": [
-            "", f"TOTAL ({len(filtered)} Passes)", "", "", total_guests,
-            "", "", "", "", "", "", total_amt, f"Paid: ₹{paid_amt:,}", "", "", "", "", "", "",
+            "", f"TOTAL SINGLE ({len(single_src)} Passes / {s_guests} Guests)", "",
+            f"₹{s_tot_amt:,}", "", "", f"Paid: ₹{s_paid_amt:,}", "", "", "", "", "", "", "", "", "",
         ],
-        "pill_cols": {3, 8, 9, 12, 17},
+        "pill_cols": {2, 5, 6, 7, 8},
         "bold_cols": {1},
+    }
+
+    couple_sheet = {
+        "name": couple_tab,
+        "title": f"{'Patan Contingent · ' if section == 'patan' else ''}Couple Passes Register",
+        "subtitle": f"Part 2 (Couple)  ·  {len(couple_src)} Couples  ·  {c_guests} Guests  ·  Total: ₹{c_tot_amt:,}",
+        "headers": [
+            "No.", "Partner 1 (Delegate)", "Partner 2", "Slab Name", "Guests", "Price (INR)", "Room No.", "Entry Tick",
+            "Payment", "Zone", "Food", "Partner Food", "Phone", "Email", "Home Club", "Mode", "UTR Ref", "Travel", "Created IST",
+        ],
+        "rows": couple_excel_rows,
+        "totals_row": [
+            "", f"TOTAL COUPLES ({len(couple_src)} Couples)", "", "", c_guests,
+            f"₹{c_tot_amt:,}", "", "", f"Paid: ₹{c_paid_amt:,}", "", "", "", "", "", "", "", "", "", "",
+        ],
+        "pill_cols": {3, 7, 8, 9, 10, 11},
+        "bold_cols": {1, 2},
     }
 
     slab_sec = summary_data["slab_section"]
@@ -7021,7 +7101,8 @@ def _build_registrations_excel_sheets(
         "pill_cols": {0, 5},
     }
     return {
-        "roster_sheet": roster_sheet,
+        "single_sheet": single_sheet,
+        "couple_sheet": couple_sheet,
         "slab_sheet": slab_sheet,
         "zone_sheet": zone_sheet,
         "has_filters": has_filters,
@@ -7413,7 +7494,7 @@ def export_registrations_xlsx():
     if section == "patan":
         return export_patan_xlsx()
     bundle = _build_registrations_excel_sheets("main")
-    buf = render_excel_workbook([bundle["roster_sheet"], bundle["slab_sheet"], bundle["zone_sheet"]])
+    buf = render_excel_workbook([bundle["single_sheet"], bundle["couple_sheet"], bundle["slab_sheet"], bundle["zone_sheet"]])
     fname = "UDAAN-Registrations-Filtered.xlsx" if bundle["has_filters"] else "UDAAN-Registrations.xlsx"
     return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name=fname)
 
@@ -7435,8 +7516,8 @@ def export_summary_xlsx():
 @login_required
 @role_required("admin", "finance", "viewer")
 def export_patan_xlsx():
-    bundle = _build_registrations_excel_sheets("patan", roster_tab="Patan Section", summary_prefix="Patan ")
-    buf = render_excel_workbook([bundle["roster_sheet"], bundle["slab_sheet"], bundle["zone_sheet"]])
+    bundle = _build_registrations_excel_sheets("patan", single_tab="Patan Single", couple_tab="Patan Couple", summary_prefix="Patan ")
+    buf = render_excel_workbook([bundle["single_sheet"], bundle["couple_sheet"], bundle["slab_sheet"], bundle["zone_sheet"]])
     fname = "UDAAN-Patan-Filtered.xlsx" if bundle["has_filters"] else "UDAAN-Patan-Section.xlsx"
     return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name=fname)
 
@@ -7504,13 +7585,15 @@ def export_all_excel():
     """Master multi-sheet Excel workbook covering all permitted UDAAN HUB modules in one file."""
     role = str(session.get("role") or "viewer").strip().lower()
     main_bundle = _build_registrations_excel_sheets("main")
-    patan_bundle = _build_registrations_excel_sheets("patan", roster_tab="Patan Section", summary_prefix="Patan ")
+    patan_bundle = _build_registrations_excel_sheets("patan", single_tab="Patan Single", couple_tab="Patan Couple", summary_prefix="Patan ")
 
     sheets: list[dict[str, Any]] = [
         main_bundle["slab_sheet"],
         main_bundle["zone_sheet"],
-        main_bundle["roster_sheet"],
-        patan_bundle["roster_sheet"],
+        main_bundle["single_sheet"],
+        main_bundle["couple_sheet"],
+        patan_bundle["single_sheet"],
+        patan_bundle["couple_sheet"],
         _build_catering_excel_sheet(),
     ]
     if role in {"admin", "viewer"}:
