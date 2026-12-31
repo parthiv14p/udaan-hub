@@ -2685,11 +2685,11 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="cmdk-open-btn"', home_html)
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn('id="topbar-logout-btn"', home_html)
-        self.assertIn("app.css?v=36", home_html)
+        self.assertIn("app.css?v=37", home_html)
         self.assertIn("app.js?v=32", home_html)
         self.assertIn("invoices.js?v=11", home_html)
 
-        css_res = self.client.get("/static/css/app.css?v=36")
+        css_res = self.client.get("/static/css/app.css?v=37")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn("@view-transition", css_txt)
@@ -3431,20 +3431,25 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn(b"Partner 04", decompressed)
         self.assertIn(b"Single Registrations", decompressed)
         self.assertIn(b"Couple Registrations", decompressed)
-        self.assertIn(b"Room No.", decompressed)
-        self.assertIn(b"Entry Tick", decompressed)
+        self.assertIn(b"Phone & Club", decompressed)
+        self.assertIn(b"Slab Counting & Revenue Summary", decompressed)
+        self.assertIn(b"Zone-Wise Summary", decompressed)
+        self.assertIn(b"Regular +", decompressed)
         self.assertIn(b"Page 1 of ", decompressed)
         self.assertIn(b"TOTAL SINGLE", decompressed)
         self.assertIn(b"TOTAL COUPLES", decompressed)
         self.assertIn(b"@KAVIQ", decompressed)
 
-        sum_vec = self.client.get("/reports/summary.pdf")
-        self.assertEqual(sum_vec.status_code, 200)
-        sum_streams = re_mod.findall(rb"stream\n(.*?)\nendstream", sum_vec.get_data(), flags=re_mod.S)
-        sum_vec.close()
-        sum_txt = zlib.decompress(sum_streams[0])
-        self.assertIn(b"Regular +", sum_txt)
-        self.assertIn(b"Jain Plates", sum_txt)
+        desk_vec = self.client.get("/exports/desk.pdf")
+        self.assertEqual(desk_vec.status_code, 200)
+        desk_streams = re_mod.findall(rb"stream\n(.*?)\nendstream", desk_vec.get_data(), flags=re_mod.S)
+        desk_vec.close()
+        desk_txt = b"\n".join(zlib.decompress(s) for s in desk_streams)
+        self.assertIn(b"Room No.", desk_txt)
+        self.assertIn(b"Entry Tick", desk_txt)
+        self.assertIn(b"Single Registrations", desk_txt)
+        self.assertIn(b"Couple Registrations", desk_txt)
+        self.assertNotIn(b"Phone & Club", desk_txt)
 
         # Filtered empty PDF renders cleanly
         r_empty = self.client.get("/reports.pdf?q=NO_MATCH_XYZ_999")
@@ -3485,7 +3490,7 @@ class UdaanHubTestCase(unittest.TestCase):
         sw_res = self.client.get("/service-worker.js")
         sw_txt = sw_res.get_data(as_text=True)
         sw_res.close()
-        self.assertIn("udaan-hub-static-v43", sw_txt)
+        self.assertIn("udaan-hub-static-v44", sw_txt)
         self.assertIn("/static/js/app.js?v=32", sw_txt)
         self.assertIn("/static/js/invoices.js?v=11", sw_txt)
 
@@ -3502,7 +3507,7 @@ class UdaanHubTestCase(unittest.TestCase):
         inv_js_res.close()
         self.assertIn("window.__udaanOpenPreview", inv_js_txt)
 
-        css_res = self.client.get("/static/css/app.css?v=36")
+        css_res = self.client.get("/static/css/app.css?v=37")
         css_txt = css_res.get_data(as_text=True)
         css_res.close()
         self.assertIn(".modal-mobile-hint", css_txt)
@@ -4284,25 +4289,26 @@ class UdaanHubTestCase(unittest.TestCase):
         raw_pdf = pdf_r.get_data()
         pdf_r.close()
         streams = re_mod.findall(rb"stream\n(.*?)\nendstream", raw_pdf, flags=re_mod.S)
-        self.assertEqual(len(streams), 2)
+        self.assertEqual(len(streams), 3)
         page_texts = [zlib.decompress(s).decode("latin-1", errors="replace") for s in streams]
         decompressed = "\n".join(page_texts)
-        # Page 1: Part 1 Single Passes (Name, Slab Name, Price, Room No., Entry Tick)
+        # Page 1: Part 1 Single Passes (Complete roster with Phone, Zone, Food & Status)
         self.assertIn("Part 1", page_texts[0])
         self.assertIn("Single Registrations", page_texts[0])
         self.assertIn("Aarav OG", page_texts[0])
         self.assertIn("Diya S1", page_texts[0])
         self.assertIn("Rishi Santa", page_texts[0])
         self.assertIn("Santa's Special", page_texts[0])
-        self.assertIn("Room No.", page_texts[0])
-        self.assertIn("Entry Tick", page_texts[0])
+        self.assertIn("Phone & Club", page_texts[0])
         self.assertNotIn("Meera Shah", page_texts[0])
-        self.assertNotIn("Phone & Club", page_texts[0])
-        # Page 2: Part 2 Couple Passes separated on its own page
+        # Page 2: Part 2 Couple Passes separated cleanly
         self.assertIn("Part 2", page_texts[1])
         self.assertIn("Couple Registrations", page_texts[1])
         self.assertIn("Meera Shah", page_texts[1])
         self.assertNotIn("Aarav OG", page_texts[1])
+        # Page 3: Slab Counting & Revenue Summary + Zone-Wise Summary
+        self.assertIn("Slab Counting & Revenue Summary", page_texts[2])
+        self.assertIn("Zone-Wise Summary", page_texts[2])
         self.assertNotIn("Club TBD", decompressed)
         self.assertNotIn("UDAAN-00", decompressed)
 
@@ -4760,6 +4766,142 @@ class UdaanHubTestCase(unittest.TestCase):
 
         reg_html = self.client.get("/registrations?slab=Slab+2").get_data(as_text=True)
         self.assertIn("6 Reg", reg_html)
+
+    def test_exports_center_zone_slab_matrix_and_event_desk(self) -> None:
+        import re as re_mod
+        import zipfile
+        import zlib
+        import xml.etree.ElementTree as ET
+        import udaan_hub.db as db_mod
+        from werkzeug.security import generate_password_hash
+
+        self._login()
+        with db_mod.db_conn() as con:
+            og_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) LIKE '%og%'").fetchone()["id"])
+            s1_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) = 'slab 1'").fetchone()["id"])
+            c_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) = 'couple'").fetchone()["id"])
+            con.execute(
+                "INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, home_club, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Z1 Single OG", "z1og@example.com", "9898011101", og_id, 6255, "Paid", "Zone 1", "Regular", "RC Alpha", "tok-exp-1", "manual:exp:1", "2026-12-31T03:00:00+05:30"),
+            )
+            con.execute(
+                "INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, home_club, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Z2 Single S1", "z2s1@example.com", "9898011102", s1_id, 6555, "Pending", "Zone 2", "Jain", "RC Beta", "tok-exp-2", "manual:exp:2", "2026-12-31T03:05:00+05:30"),
+            )
+            con.execute(
+                "INSERT INTO registrations (name, partner_name, guest_count, email, phone, slab_id, amount, payment_status, zone, food, partner_food, home_club, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Z3 Couple A", "Z3 Couple B", 2, "z3c@example.com", "9898011103", c_id, 14555, "Paid", "Zone 3", "Regular", "Jain", "RC Gamma", "tok-exp-3", "manual:exp:3", "2026-12-31T03:10:00+05:30"),
+            )
+
+        # 1. Dedicated Export Center page loads and links all 4 formats (Zone, Slab, Slab+Zone, Event Desk)
+        hub_html = self.client.get("/exports").get_data(as_text=True)
+        for expected_txt in (
+            "PDF &amp; Excel Export Center",
+            "Zone-Wise Report",
+            "Slab-Wise Report",
+            "Slab + Zone Combined Report",
+            "Registration Desk Sheet (Event Day)",
+            "/exports/zone.pdf",
+            "/exports/zone.xlsx",
+            "/exports/slab.pdf",
+            "/exports/slab.xlsx",
+            "/exports/slab-zone.pdf",
+            "/exports/slab-zone.xlsx",
+            "/exports/desk.pdf",
+            "/exports/desk.xlsx",
+        ):
+            self.assertIn(expected_txt, hub_html)
+
+        def _pdf_text(path: str) -> list[str]:
+            r = self.client.get(path)
+            self.assertEqual(r.status_code, 200, f"Expected 200 on {path}")
+            self.assertEqual(r.mimetype, "application/pdf")
+            raw = r.get_data()
+            r.close()
+            streams = re_mod.findall(rb"stream\n(.*?)\nendstream", raw, flags=re_mod.S)
+            self.assertGreaterEqual(len(streams), 1)
+            return [zlib.decompress(s).decode("latin-1", errors="replace") for s in streams]
+
+        def _xlsx_tabs(path: str) -> tuple[str, str]:
+            r = self.client.get(path)
+            self.assertEqual(r.status_code, 200, f"Expected 200 on {path}")
+            self.assertIn("spreadsheetml.sheet", r.headers.get("Content-Type", ""))
+            zf = zipfile.ZipFile(io.BytesIO(r.get_data()))
+            r.close()
+            wb = zf.read("xl/workbook.xml").decode("utf-8")
+            sst = zf.read("xl/sharedStrings.xml").decode("utf-8")
+            for p in zf.namelist():
+                if p.endswith(".xml") or p.endswith(".rels"):
+                    ET.fromstring(zf.read(p))
+            return wb, sst
+
+        # 2. Zone-Wise PDF + Excel
+        z_pages = _pdf_text("/exports/zone.pdf")
+        z_joined = "\n".join(z_pages)
+        self.assertGreaterEqual(len(z_pages), 4)
+        self.assertIn("Zone-Wise Summary", z_pages[0])
+        self.assertIn("Z1 Single OG", z_joined)
+        self.assertIn("Z3 Couple A", z_joined)
+        z_wb, z_sst = _xlsx_tabs("/exports/zone.xlsx")
+        for tab in ("Zone Summary", "Zone 1", "Zone 2", "Zone 3"):
+            self.assertIn(tab, z_wb)
+        self.assertIn("Z2 Single S1", z_sst)
+
+        # 3. Slab-Wise PDF + Excel
+        s_pages = _pdf_text("/exports/slab.pdf")
+        s_joined = "\n".join(s_pages)
+        self.assertIn("OG Gang", s_pages[0])
+        self.assertIn("Z1 Single OG", s_pages[0])
+        self.assertNotIn("Z2 Single S1", s_pages[0])
+        self.assertIn("Slab Counting & Revenue Summary", s_joined)
+        s_wb, _ = _xlsx_tabs("/exports/slab.xlsx")
+        for tab in ("Slab Summary", "OG Gang", "Slab 1", "Couple"):
+            self.assertIn(tab, s_wb)
+
+        # 4. Slab + Zone Combined PDF + Excel
+        sz_pages = _pdf_text("/exports/slab-zone.pdf")
+        sz_joined = "\n".join(sz_pages)
+        self.assertIn("Slab Counting & Revenue Summary", sz_joined)
+        self.assertIn("Zone-Wise Summary", sz_joined)
+        self.assertIn("Cross Breakdown Matrix", sz_joined)
+        self.assertIn("OG Gang", sz_joined)
+        sz_wb, sz_sst = _xlsx_tabs("/exports/slab-zone.xlsx")
+        for tab in ("Slab Summary", "Zone Summary", "Slab x Zone Matrix", "Slab+Zone Roster"):
+            self.assertIn(tab, sz_wb)
+        self.assertIn("Z3 Couple A &amp; Z3 Couple B", sz_sst)
+
+        # 5. Registration Desk PDF + Excel (Single & Couple cleanly split, Room No. + Entry Tick)
+        d_pages = _pdf_text("/exports/desk.pdf")
+        self.assertEqual(len(d_pages), 2)
+        self.assertIn("Part 1", d_pages[0])
+        self.assertIn("Z1 Single OG", d_pages[0])
+        self.assertIn("Room No.", d_pages[0])
+        self.assertIn("Entry Tick", d_pages[0])
+        self.assertNotIn("Z3 Couple A", d_pages[0])
+        self.assertNotIn("Phone & Club", d_pages[0])
+        self.assertIn("Part 2", d_pages[1])
+        self.assertIn("Z3 Couple A", d_pages[1])
+        self.assertIn("Z3 Couple B", d_pages[1])
+        self.assertNotIn("Z1 Single OG", d_pages[1])
+        d_wb, _ = _xlsx_tabs("/exports/desk.xlsx")
+        self.assertIn("Single Desk Sheet", d_wb)
+        self.assertIn("Couple Desk Sheet", d_wb)
+
+        # 6. Empty filter stays graceful across all new formats
+        _pdf_text("/exports/slab-zone.pdf?q=NO_SUCH_DELEGATE_999")
+        _xlsx_tabs("/exports/zone.xlsx?q=NO_SUCH_DELEGATE_999")
+
+        # 7. Visitor role cannot download any /exports route
+        with db_mod.db_conn() as con:
+            con.execute(
+                "INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version) VALUES(?, ?, 'visitor', 1, 0, 1)",
+                ("visit_exp", generate_password_hash("Visit@123")),
+            )
+        vc = self.app.test_client()
+        v_csrf = self._get_csrf(vc.get("/login").get_data(as_text=True))
+        vc.post("/login", data={"_csrf": v_csrf, "username": "visit_exp", "password": "Visit@123"}, follow_redirects=True)
+        for blocked_ep in ("/exports", "/exports/zone.pdf", "/exports/slab.xlsx", "/exports/slab-zone.pdf", "/exports/desk.pdf"):
+            self.assertEqual(vc.get(blocked_ep).status_code, 403, f"Expected 403 for visitor on {blocked_ep}")
 
 
 if __name__ == "__main__":

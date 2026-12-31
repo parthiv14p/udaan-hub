@@ -1872,6 +1872,7 @@
       p === "/reports.csv" ||
       p === "/backup.zip" ||
       p.endsWith(".pdf") ||
+      p.endsWith(".xlsx") ||
       p.endsWith(".csv") ||
       p.endsWith(".zip") ||
       p.endsWith(".gs") ||

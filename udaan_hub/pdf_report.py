@@ -236,6 +236,8 @@ def _pill_colors(val: str) -> tuple[str, str, str] | None:
         return ("#ffe4e6", "#be123c", "#fda4af")
     if "couple" in low or "do dil" in low:
         return ("#f3e8ff", "#6d28d9", "#d8b4fe")
+    if low == "single":
+        return ("#e0f2fe", "#0369a1", "#7dd3fc")
     if "patan" in low:
         return ("#ffedd5", "#c2410c", "#fdba74")
     # Paid / Pending ratio badges (e.g. "10 Paid / 0 Pend")

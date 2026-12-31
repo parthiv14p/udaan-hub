@@ -102,7 +102,7 @@ def _pill_style_for_value(val: str) -> int | None:
         return _STY_PILL_RED
     if low in {"zone 1", "og gang", "venue"} or "slab 1" in low or "printing" in low:
         return _STY_PILL_INDIGO
-    if low in {"zone 2", "regular"} or "slab 2" in low or "catering" in low or "food" in low:
+    if low in {"zone 2", "regular", "single"} or "slab 2" in low or "catering" in low or "food" in low:
         return _STY_PILL_SKY
     if low in {"zone 3", "couple", "do dil, ek bill"} or "sound" in low or "dj" in low:
         return _STY_PILL_VIOLET

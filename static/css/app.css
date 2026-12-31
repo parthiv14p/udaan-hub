@@ -5247,5 +5247,91 @@ button.ig-stat:hover {
   background: linear-gradient(90deg, #10b981, #4f46e5);
 }
 
+/* ---------- Dedicated PDF & Excel Export Center (/exports) ---------- */
+.export-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 900px) {
+  .export-hub-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.export-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-top: 3.5px solid var(--accent);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.export-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+}
+
+.export-card.tone-sky { border-top-color: #0ea5e9; }
+.export-card.tone-indigo { border-top-color: #4f46e5; }
+.export-card.tone-violet { border-top-color: #8b5cf6; }
+.export-card.tone-rose { border-top-color: #e11d48; }
+.export-card.tone-emerald { border-top-color: #10b981; }
+.export-card.tone-amber { border-top-color: #f59e0b; }
+
+.export-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.export-ico {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #4f46e5;
+  background: #eef2ff;
+}
+
+.export-card.tone-sky .export-ico { color: #0284c7; background: #e0f2fe; }
+.export-card.tone-indigo .export-ico { color: #4f46e5; background: #eef2ff; }
+.export-card.tone-violet .export-ico { color: #7c3aed; background: #f3e8ff; }
+.export-card.tone-rose .export-ico { color: #e11d48; background: #ffe4e6; }
+.export-card.tone-emerald .export-ico { color: #059669; background: #d1fae5; }
+.export-card.tone-amber .export-ico { color: #d97706; background: #fef3c7; }
+
+.export-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.export-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.export-ops-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+}
+
+
 
 
