@@ -41,6 +41,11 @@
         {% endfor %}
       {% endwith %}
 
+      <div style="display:flex;gap:6px;margin-bottom:14px">
+        <a class="chip" href="{{ url_for('main.login', next=next_url) if next_url else url_for('main.login') }}" aria-pressed="{{ 'false' if signup_mode else 'true' }}" style="flex:1;justify-content:center">Sign In</a>
+        <a class="chip" href="{{ url_for('main.signup', next=next_url) if next_url else url_for('main.signup') }}" aria-pressed="{{ 'true' if signup_mode else 'false' }}" style="flex:1;justify-content:center">Create Visitor Account</a>
+      </div>
+
       {% if signup_mode %}
         <form method="post" action="{{ url_for('main.signup') }}" style="display:grid;gap:12px">
           <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -48,7 +53,7 @@
           <input type="hidden" name="next" value="{{ next_url or '' }}">
           <div class="field">
             <label for="signup-username">Choose Username *</label>
-            <input id="signup-username" name="username" value="{{ prefill_username or '' }}" autocomplete="username" autocapitalize="none" autocorrect="off" pattern="[a-z0-9_.-]{2,32}" required placeholder="e.g. rahul.patel (letters, numbers, _, ., -)">
+            <input id="signup-username" name="username" value="{{ prefill_username or '' }}" autocomplete="username" autocapitalize="none" autocorrect="off" minlength="2" maxlength="40" required placeholder="e.g. rahul.patel">
           </div>
           <div class="field">
             <label for="signup-display-name">Full Name (Optional)</label>

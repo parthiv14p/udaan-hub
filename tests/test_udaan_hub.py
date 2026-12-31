@@ -4233,6 +4233,144 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn("Zone Roster: Zone 2", decompressed)
         self.assertIn("Zone Roster: Zone 3", decompressed)
 
+    def test_realtime_login_recovery_safe_next_and_spaced_username(self) -> None:
+        import udaan_hub.db as db_mod
+        from udaan_hub.realtime import broker
+
+        start_ver = broker.version
+        c = self.app.test_client()
+
+        # 1. Stale CSRF on /login refreshes gracefully instead of rendering Error 400
+        stale_res = c.post(
+            "/login",
+            data={"_csrf": "expired-token", "username": "Meet Patel", "password": "x"},
+            follow_redirects=True,
+        )
+        self.assertEqual(stale_res.status_code, 200)
+        self.assertIn("Login session refreshed", stale_res.get_data(as_text=True))
+
+        # 2. Entering spaced/mixed-case new name + admin-only ?next=/account guides smoothly to signup
+        fresh_csrf = self._get_csrf(c.get("/login?next=/account").get_data(as_text=True))
+        step1 = c.post(
+            "/login",
+            data={"_csrf": fresh_csrf, "username": "Meet Patel", "password": "MyPass123", "next": "/account"},
+            follow_redirects=True,
+        )
+        self.assertEqual(step1.status_code, 200)
+        s1_html = step1.get_data(as_text=True)
+        self.assertIn("Create Visitor Account", s1_html)
+        self.assertIn('value="meet_patel"', s1_html)
+
+        # 3. Completing signup ignores admin-only next=/account and opens Dashboard cleanly (never Error 403/500)
+        s_csrf = self._get_csrf(s1_html)
+        done = c.post(
+            "/signup",
+            data={
+                "_csrf": s_csrf,
+                "username": "Meet Patel",
+                "password": "MyPass123",
+                "confirm_password": "MyPass123",
+                "next": "/account",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(done.status_code, 200)
+        done_html = done.get_data(as_text=True)
+        self.assertIn("Visitor Explore Mode (@meet_patel)", done_html)
+        self.assertNotIn("Error 403", done_html)
+        self.assertNotIn("Error 500", done_html)
+        self.assertGreater(broker.version, start_ver)
+
+        with db_mod.db_conn() as con:
+            u = con.execute("SELECT role, display_name FROM users WHERE username = 'meet_patel'").fetchone()
+        self.assertEqual(u["role"], "visitor")
+        self.assertEqual(u["display_name"], "Meet Patel")
+
+    def test_invoice_one_click_create_missing_and_mail_all(self) -> None:
+        from unittest.mock import patch
+        import udaan_hub.db as db_mod
+
+        csrf = self._login()
+
+        with db_mod.db_conn() as con:
+            s1_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) LIKE '%slab 1%'").fetchone()["id"])
+            c_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) = 'couple'").fetchone()["id"])
+            con.execute(
+                """
+                INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, ocr_reference, qr_token, source_key, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                ("Paid Person", "paid.person@example.com", "9898010001", s1_id, 6555, "Paid", "Zone 1", "Regular", "UTR001", "tok-b1", "manual:b1", "2026-12-31T01:00:00+05:30"),
+            )
+            con.execute(
+                """
+                INSERT INTO registrations (name, partner_name, guest_count, email, phone, slab_id, amount, payment_status, zone, food, partner_food, qr_token, source_key, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                ("Pend Couple A", "Pend Couple B", 2, "pend.couple@example.com", "9898010002", c_id, 14555, "Pending", "Zone 2", "Jain", "Regular", "tok-b2", "manual:b2", "2026-12-31T01:05:00+05:30"),
+            )
+
+        desk_html = self.client.get("/invoices").get_data(as_text=True)
+        self.assertIn("2 need invoice (1 Paid", desk_html)
+        self.assertIn("Send All to Mail", desk_html)
+
+        # 1. Create Paid missing invoice only -> 1 created, 1 Pending still missing
+        res_paid = self.client.post(
+            "/invoices/create-missing",
+            json={"scope": "Paid"},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(res_paid.status_code, 200)
+        d_paid = res_paid.get_json()
+        self.assertEqual(d_paid["created"], 1)
+        self.assertEqual(d_paid["invoices"][0]["delegate_name"], "Paid Person")
+        self.assertEqual(d_paid["invoices"][0]["invoice_status"], "Paid")
+        self.assertEqual(d_paid["batch_stats"]["missing_total"], 1)
+        self.assertEqual(d_paid["batch_stats"]["missing_pending_count"], 1)
+
+        # 2. Create remaining missing (Pending) -> no duplicate of Paid Person
+        res_all = self.client.post(
+            "/invoices/create-missing",
+            json={"scope": "all"},
+            headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+        )
+        self.assertEqual(res_all.status_code, 200)
+        d_all = res_all.get_json()
+        self.assertEqual(d_all["created"], 1)
+        self.assertEqual(d_all["invoices"][0]["delegate_name"], "Pend Couple A & Pend Couple B")
+        self.assertEqual(d_all["invoices"][0]["invoice_status"], "Pending")
+        self.assertEqual(d_all["batch_stats"]["missing_total"], 0)
+        self.assertEqual(d_all["batch_stats"]["unsent_email_count"], 2)
+
+        # 3. 1-click Send All Unsent to Mail -> mails both Paid & Pending invoices
+        db_mod.set_setting("google_script_url", "https://script.google.com/macros/s/batch/exec")
+        db_mod.set_setting("google_script_token", "tok-batch")
+        sent_to: list[str] = []
+
+        class _FakeMailResp:
+            ok = True
+
+            def raise_for_status(self) -> None:
+                pass
+
+            def json(self) -> dict:
+                return {"ok": True}
+
+        def _capture_mail(url, json=None, timeout=None):
+            sent_to.append(json["to"])
+            return _FakeMailResp()
+
+        with patch("udaan_hub.services.requests.post", side_effect=_capture_mail):
+            mail_all = self.client.post(
+                "/invoices/email-all-unsent",
+                json={},
+                headers={"X-CSRF-Token": csrf, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+            )
+        self.assertEqual(mail_all.status_code, 200)
+        ma_json = mail_all.get_json()
+        self.assertEqual(ma_json["sent"], 2)
+        self.assertEqual(set(sent_to), {"paid.person@example.com", "pend.couple@example.com"})
+
 
 if __name__ == "__main__":
     unittest.main()

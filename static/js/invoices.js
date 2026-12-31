@@ -1518,12 +1518,83 @@
       win.document.close();
     });
 
-    document.getElementById("inv-bulk-mail-paid")?.addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
+    function updateBatchStatsUi(bs) {
+      if (!bs) return;
+      const tot = Number(bs.missing_total || 0);
+      const paid = Number(bs.missing_paid_count || 0);
+      const pend = Number(bs.missing_pending_count || 0);
+      const unsent = Number(bs.unsent_email_count || 0);
+      const badge = document.getElementById("inv-missing-badge");
+      if (badge) {
+        badge.textContent = `${tot} need invoice (${paid} Paid · ${pend} Pending)`;
+        badge.className = `pill ${tot ? "warning" : "paid"} tnum`;
+      }
+      const cAll = document.getElementById("inv-miss-all-cnt");
+      const cPaid = document.getElementById("inv-miss-paid-cnt");
+      const cPend = document.getElementById("inv-miss-pend-cnt");
+      const cMail = document.getElementById("inv-unsent-mail-cnt");
+      if (cAll) cAll.textContent = String(tot);
+      if (cPaid) cPaid.textContent = String(paid);
+      if (cPend) cPend.textContent = String(pend);
+      if (cMail) cMail.textContent = String(unsent);
+      root.querySelectorAll("[data-inv-create-missing]").forEach((b) => {
+        const sc = b.dataset.invCreateMissing;
+        b.disabled = sc === "Paid" ? paid <= 0 : sc === "Pending" ? pend <= 0 : tot <= 0;
+      });
+    }
+
+    root.querySelectorAll("[data-inv-create-missing]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const scope = btn.dataset.invCreateMissing || "all";
+        const origHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.textContent = "Creating…";
+        try {
+          const res = await fetch("/invoices/create-missing", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Requested-With": "XMLHttpRequest",
+              "X-CSRF-Token": getCsrf(),
+              Accept: "application/json",
+            },
+            body: JSON.stringify({ scope }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            toast(data.error || "Could not batch create invoices.", "error");
+            return;
+          }
+          if (Array.isArray(data.invoices) && data.invoices.length) {
+            const added = data.invoices.slice().reverse();
+            setHistory([...added, ...getHistory()]);
+            updateKpis();
+            renderHistoryList();
+            renderPreview(data.invoices[0], false).catch(() => {});
+          }
+          if (data.batch_stats) updateBatchStatsUi(data.batch_stats);
+          toast(data.message || "Batch invoice creation complete!", "success");
+        } catch {
+          toast("Network error while creating missing invoices.", "error");
+        } finally {
+          btn.innerHTML = origHtml;
+          const cntMap = {
+            all: Number(document.getElementById("inv-miss-all-cnt")?.textContent || 0),
+            Paid: Number(document.getElementById("inv-miss-paid-cnt")?.textContent || 0),
+            Pending: Number(document.getElementById("inv-miss-pend-cnt")?.textContent || 0),
+          };
+          btn.disabled = (cntMap[scope] || 0) <= 0;
+        }
+      });
+    });
+
+    async function runBulkEmail(endpoint, btn, busyLabel) {
+      if (!btn) return;
+      const origHtml = btn.innerHTML;
       btn.disabled = true;
-      btn.textContent = "Mailing Paid…";
+      btn.textContent = busyLabel;
       try {
-        const res = await fetch("/invoices/email-unsent-paid", {
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": getCsrf(), Accept: "application/json" },
         });
@@ -1532,38 +1603,27 @@
           toast(data.error || "Bulk mail failed.", "error");
           return;
         }
-        toast(data.message || "Finished bulk mail.", "success");
+        toast(data.message || "Finished bulk mail.", data.failed > 0 && data.sent === 0 ? "error" : "success");
         if (data.sent > 0) window.location.reload();
       } catch {
         toast("Network error during bulk invoice email.", "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Mail Unsent Paid";
+        btn.innerHTML = origHtml;
       }
-    });
+    }
 
-    document.getElementById("inv-bulk-mail-pending")?.addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = "Mailing Pending…";
-      try {
-        const res = await fetch("/invoices/email-unsent-pending", {
-          method: "POST",
-          headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": getCsrf(), Accept: "application/json" },
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) {
-          toast(data.error || "Bulk mail failed.", "error");
-          return;
-        }
-        toast(data.message || "Finished mailing Pending bills.", "success");
-        if (data.sent > 0) window.location.reload();
-      } catch {
-        toast("Network error during bulk pending mail.", "error");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Mail Unsent Pending";
-      }
+    document.getElementById("inv-bulk-mail-all")?.addEventListener("click", (e) => {
+      runBulkEmail("/invoices/email-all-unsent", e.currentTarget, "Mailing All…");
+    });
+    document.getElementById("inv-bulk-mail-all-ledger")?.addEventListener("click", (e) => {
+      runBulkEmail("/invoices/email-all-unsent", e.currentTarget, "Mailing All…");
+    });
+    document.getElementById("inv-bulk-mail-paid")?.addEventListener("click", (e) => {
+      runBulkEmail("/invoices/email-unsent-paid", e.currentTarget, "Mailing Paid…");
+    });
+    document.getElementById("inv-bulk-mail-pending")?.addEventListener("click", (e) => {
+      runBulkEmail("/invoices/email-unsent-pending", e.currentTarget, "Mailing Pending…");
     });
 
     document.getElementById("inv-copy-pending")?.addEventListener("click", async () => {

@@ -151,9 +151,8 @@ def _acquire_pg_conn(db_url: str) -> Any:
             if getattr(raw, "closed", False) or getattr(raw, "broken", False) or (now - last_used) > _PG_IDLE_EVICT_SEC:
                 raw.close()
                 continue
-            if now - last_used > 2.0:
-                raw.execute("SELECT 1").fetchone()
-                raw.commit()
+            raw.execute("SELECT 1").fetchone()
+            raw.commit()
             return raw
         except Exception:
             try:
@@ -173,6 +172,52 @@ def _acquire_pg_conn(db_url: str) -> Any:
                 return psycopg.connect(target_url, row_factory=dict_row, connect_timeout=15, prepare_threshold=None)
     assert last_exc is not None
     raise last_exc
+
+
+def clear_pg_pool() -> None:
+    """Drain cached PostgreSQL connections after a transient socket/SSL error."""
+    while not _PG_POOL.empty():
+        try:
+            raw, _ = _PG_POOL.get_nowait()
+            raw.close()
+        except Exception:
+            pass
+
+
+def run_db_retry(fn: Any) -> Any:
+    """Run a DB callback cleanly, retrying once on transient PostgreSQL socket/SSL drops."""
+    try:
+        return fn()
+    except Exception as exc:
+        if not is_postgres():
+            raise
+        ename = type(exc).__name__.lower()
+        msg = str(exc).lower()
+        is_transient = (
+            "operationalerror" in ename
+            or "interfaceerror" in ename
+            or any(k in msg for k in ("connection", "ssl", "eof", "server closed", "broken pipe", "timeout"))
+        )
+        if not is_transient:
+            raise
+        release_request_pg_conn()
+        clear_pg_pool()
+        return fn()
+
+
+def load_or_create_db_secret_key(fallback: str) -> str:
+    """Persist Flask secret key in app_settings so ephemeral cloud restarts keep sessions & CSRF valid."""
+    env_key = os.environ.get("UDAAN_SECRET_KEY", "").strip()
+    if env_key:
+        return env_key
+    try:
+        existing = get_setting("_flask_secret_key", "").strip()
+        if existing:
+            return existing
+        set_setting("_flask_secret_key", fallback)
+        return fallback
+    except Exception:
+        return fallback
 
 
 def _release_pg_conn(db_url: str, raw: Any) -> None:

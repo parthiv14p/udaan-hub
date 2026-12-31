@@ -25,7 +25,7 @@ from udaan_hub.config import (
     get_server_host_port,
     load_or_create_secret_key,
 )
-from udaan_hub.db import init_db, is_postgres
+from udaan_hub.db import init_db, is_postgres, load_or_create_db_secret_key
 from udaan_hub.realtime import broker
 from udaan_hub.routes import bp
 from udaan_hub.services import configured_sources, get_lan_urls, sync_google_sheets, tunnel_manager
@@ -74,7 +74,7 @@ def create_app() -> Flask:
         template_folder=str(TEMPLATES_DIR),
     )
     application.wsgi_app = ProxyFix(application.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)  # type: ignore[method-assign]
-    application.secret_key = load_or_create_secret_key()
+    application.secret_key = load_or_create_db_secret_key(load_or_create_secret_key())
     application.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     application.config["SESSION_COOKIE_HTTPONLY"] = True
     application.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=14)

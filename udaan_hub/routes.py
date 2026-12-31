@@ -56,6 +56,7 @@ from .db import (
     now_ist_iso,
     record_audit,
     release_request_pg_conn,
+    run_db_retry,
     set_setting,
 )
 from .realtime import broker, format_admin_alert, publish_event, send_external_push_alert
@@ -417,6 +418,10 @@ def protect_mutations():
             sent = body.get("_csrf", "")
         if not sent or sent != session.get("csrf"):
             msg = "Security token missing or expired. Refresh the page and try again."
+            if request.path in {"/login", "/signup"} and not _is_json_request():
+                session["csrf"] = secrets.token_urlsafe(24)
+                flash("Login session refreshed — please submit again.", "error")
+                return redirect(url_for("main.signup" if request.path == "/signup" else "main.login"))
             if _is_json_request():
                 return jsonify({"ok": False, "error": msg}), 400
             abort(400, msg)
@@ -568,7 +573,7 @@ def enforce_active_session():
     uid = session.get("user_id")
     if not uid:
         return
-    if request.path.startswith("/static/") or request.path in ("/health", "/login", "/logout", "/service-worker.js", "/manifest.webmanifest"):
+    if request.path.startswith("/static/") or request.path in ("/health", "/login", "/signup", "/logout", "/service-worker.js", "/manifest.webmanifest"):
         return
     uid_int = int(uid)
     db_key = _current_db_key()
@@ -581,11 +586,14 @@ def enforce_active_session():
             if cached and (now - cached[3]) < _SESSION_CACHE_TTL_SEC:
                 u_row = (cached[0], cached[1], cached[2])
     if u_row is None:
-        with db_conn() as con:
-            u = con.execute(
-                "SELECT id, role, is_active, session_version FROM users WHERE id = ?",
-                (uid_int,),
-            ).fetchone()
+        def _fetch_u():
+            with db_conn() as con:
+                return con.execute(
+                    "SELECT id, role, is_active, session_version FROM users WHERE id = ?",
+                    (uid_int,),
+                ).fetchone()
+
+        u = run_db_retry(_fetch_u)
         if u:
             u_row = (
                 str(u["role"] or "viewer").strip().lower(),
@@ -878,13 +886,70 @@ def _safe_login_next(raw_next: str | None) -> str:
     return ""
 
 
-def _handle_visitor_signup():
-    if session.get("user_id"):
-        return redirect(url_for("main.dashboard"))
+def _is_next_allowed_for_role(next_path: str, role: str) -> bool:
+    """Prevent post-login/signup redirects to pages the signed-in role cannot open."""
+    if not next_path:
+        return False
+    clean = next_path.split("?", 1)[0].split("#", 1)[0].lower()
+    if clean in {"", "/login", "/signup", "/logout"}:
+        return False
+    r = str(role or "viewer").strip().lower()
+    if r == "admin":
+        return True
+    admin_only_prefixes = (
+        "/account",
+        "/slabs",
+        "/google-sync",
+        "/invoices",
+        "/activity",
+        "/desk",
+        "/operations",
+        "/passes",
+        "/announcements",
+        "/registrations/new",
+        "/registrations/import",
+        "/payments/reconcile",
+        "/payments/unclaimed",
+        "/payments/send-missing-emails",
+        "/api/",
+        "/backup.zip",
+    )
+    if any(clean == p or clean.startswith(p + "/") for p in admin_only_prefixes):
+        return False
+    if r == "visitor":
+        visitor_blocked_prefixes = (
+            "/reports.",
+            "/patan.pdf",
+            "/patan.csv",
+            "/expenses.pdf",
+            "/expenses.csv",
+            "/sponsorships.pdf",
+            "/sponsorships.csv",
+            "/rooms.pdf",
+            "/rooms.csv",
+            "/travel.pdf",
+            "/financial-report",
+            "/uploads/",
+            "/qr/",
+        )
+        if any(clean.startswith(p) for p in visitor_blocked_prefixes):
+            return False
+    if r == "finance" and (clean.startswith("/rooms") or clean.startswith("/travel")):
+        return False
+    return True
 
-    raw_uname = request.form.get("username", "").strip().lower()
-    username = re.sub(r"\s+", "_", raw_uname)
-    display_name = request.form.get("display_name", "").strip()[:60]
+
+def _normalize_signup_username(raw_name: str) -> str:
+    low = (raw_name or "").strip().lower()
+    cleaned = re.sub(r"[^a-z0-9_.-]+", "_", low).strip("._-")
+    return cleaned[:32]
+
+
+def _handle_visitor_signup():
+    raw_input = request.form.get("username", "").strip()
+    username = _normalize_signup_username(raw_input)
+    raw_dname = request.form.get("display_name", "").strip()[:60]
+    display_name = raw_dname or (raw_input[:60] if (" " in raw_input and len(raw_input) <= 60) else "")
     password = request.form.get("password", "")
     confirm_password = request.form.get("confirm_password", "")
     safe_next = _safe_login_next(request.form.get("next") or request.args.get("next"))
@@ -897,14 +962,15 @@ def _handle_visitor_signup():
         return render_template("login.html", signup_mode=True, prefill_username=username, prefill_display_name=display_name, next_url=safe_next), 429
 
     if not username or not re.fullmatch(r"[a-z0-9_.-]{2,32}", username):
-        flash("Choose a username with 2–32 characters (letters, numbers, _, ., -).", "error")
+        flash("Choose a username with at least 2 characters (letters, numbers, _, ., -).", "error")
         return render_template("login.html", signup_mode=True, prefill_username=username, prefill_display_name=display_name, next_url=safe_next), 400
 
-    with db_conn() as con:
-        existing = con.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)).fetchone()
-        if existing:
-            flash(f"Account '@{username}' already exists. Please sign in with your password or contact Parthiv (Admin).", "error")
-            return render_template("login.html", signup_mode=False, prefill_username=username, next_url=safe_next)
+    existing = run_db_retry(
+        lambda: _find_user_by_username(username)
+    )
+    if existing:
+        flash(f"Account '@{username}' already exists. Please sign in with your password or contact Parthiv (Admin).", "error")
+        return render_template("login.html", signup_mode=False, prefill_username=username, next_url=safe_next)
 
     if len(password) < 6:
         flash("Password must be at least 6 characters.", "error")
@@ -914,43 +980,69 @@ def _handle_visitor_signup():
         flash("Password and Confirm Password do not match.", "error")
         return render_template("login.html", signup_mode=True, prefill_username=username, prefill_display_name=display_name, next_url=safe_next), 400
 
-    with db_conn() as con:
-        existing = con.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)).fetchone()
-        if existing:
-            flash(f"Account '@{username}' already exists. Sign in with your password.", "error")
-            return render_template("login.html", signup_mode=False, prefill_username=username, next_url=safe_next)
-        con.execute(
-            """
-            INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version, display_name)
-            VALUES(?, ?, 'visitor', 1, 0, 1, ?)
-            """,
-            (username, generate_password_hash(password), display_name or None),
-        )
-        created = con.execute("SELECT * FROM users WHERE LOWER(username) = LOWER(?)", (username,)).fetchone()
+    pw_hash = generate_password_hash(password)
+
+    def _create_visitor():
+        with db_conn() as con:
+            dup = con.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)).fetchone()
+            if dup:
+                return None
+            con.execute(
+                """
+                INSERT INTO users(username, password_hash, role, is_active, max_devices, session_version, display_name)
+                VALUES(?, ?, 'visitor', 1, 0, 1, ?)
+                """,
+                (username, pw_hash, display_name or None),
+            )
+            return con.execute("SELECT * FROM users WHERE LOWER(username) = LOWER(?)", (username,)).fetchone()
+
+    try:
+        created = run_db_retry(_create_visitor)
+    except Exception as exc:
+        ename = type(exc).__name__.lower()
+        if "integrityerror" in ename or "uniqueviolation" in ename or "unique" in str(exc).lower():
+            created = None
+        else:
+            raise
+
+    if not created:
+        flash(f"Account '@{username}' already exists. Sign in with your password.", "error")
+        return render_template("login.html", signup_mode=False, prefill_username=username, next_url=safe_next)
 
     _clear_login_failures(ip, username)
     session.clear()
     session.permanent = True
-    session["user_id"] = created["id"]
+    session["user_id"] = int(created["id"])
     session["username"] = created["username"]
     session["role"] = "visitor"
     session["sv"] = int(created["session_version"] or 1)
     session["csrf"] = secrets.token_urlsafe(24)
     record_audit(created["username"], "New Visitor signed up & signed in", ua_label, f"Role: visitor · IP: {ip}")
+    publish_event("visitor_joined", f"New Visitor @{created['username']} joined (Explore Mode)", scope="admin")
     flash(f"Welcome @{created['username']}! Your Visitor account is active (Explore Only · Editing & Downloads disabled).", "success")
-    return redirect(safe_next or url_for("main.dashboard"))
+    dest = safe_next if _is_next_allowed_for_role(safe_next, "visitor") else url_for("main.dashboard")
+    return redirect(dest)
+
+
+def _find_user_by_username(username: str) -> Any:
+    with db_conn() as con:
+        return con.execute(
+            "SELECT * FROM users WHERE LOWER(username) = LOWER(?)",
+            (username,),
+        ).fetchone()
 
 
 @bp.route("/signup", methods=["GET", "POST"])
 def signup():
-    if session.get("user_id"):
-        return redirect(url_for("main.dashboard"))
     if request.method == "POST":
         return _handle_visitor_signup()
+    if session.get("user_id") and request.args.get("switch") != "1":
+        return redirect(url_for("main.dashboard"))
     return render_template(
         "login.html",
         signup_mode=True,
         prefill_username=request.args.get("username", "").strip().lower(),
+        prefill_display_name=request.args.get("dname", "").strip()[:60],
         auto_signup=request.args.get("auto") == "1",
         next_url=_safe_login_next(request.args.get("next")),
     )
@@ -958,14 +1050,15 @@ def signup():
 
 @bp.route("/login", methods=["GET", "POST"])
 def login():
-    if session.get("user_id") and request.method == "GET":
+    if session.get("user_id") and request.method == "GET" and request.args.get("switch") != "1":
         return redirect(url_for("main.dashboard"))
     safe_next = _safe_login_next(request.form.get("next") if request.method == "POST" else request.args.get("next"))
     if request.method == "POST":
         if request.form.get("form_mode", "").strip().lower() == "signup":
             return _handle_visitor_signup()
 
-        username = request.form.get("username", "").strip().lower()
+        raw_input = request.form.get("username", "").strip()
+        username = raw_input.lower()
         password = request.form.get("password", "")
         ip = _client_ip()
         ua_label = _device_label_from_ua(request.headers.get("User-Agent", ""))
@@ -975,14 +1068,10 @@ def login():
             flash("Too many failed attempts. Please wait 15 minutes or contact Parthiv (Admin & Creator of this software).", "error")
             return render_template("login.html", prefill_username=username, next_url=safe_next), 429
 
-        with db_conn() as con:
-            user = con.execute(
-                "SELECT * FROM users WHERE LOWER(username) = LOWER(?)",
-                (username,),
-            ).fetchone()
+        user = run_db_retry(lambda: _find_user_by_username(username))
 
         if not user:
-            clean_uname = re.sub(r"\s+", "_", username)
+            clean_uname = _normalize_signup_username(raw_input)
             if not clean_uname or not re.fullmatch(r"[a-z0-9_.-]{2,32}", clean_uname):
                 flash(
                     "No account found for that username. Enter 2–32 letters/numbers (_, ., -) to create a Visitor account.",
@@ -990,10 +1079,19 @@ def login():
                 )
                 return redirect(url_for("main.login", mode="signup", next=safe_next))
             flash(
-                f"No account found for '@{clean_uname}'. Set a password below to create your new Visitor account and explore UDAAN HUB.",
+                f"No account found for '@{clean_uname}'. Set & confirm your password below to create your new Visitor account and explore UDAAN HUB.",
                 "success",
             )
-            return redirect(url_for("main.login", mode="signup", username=clean_uname, auto="1", next=safe_next))
+            return redirect(
+                url_for(
+                    "main.login",
+                    mode="signup",
+                    username=clean_uname,
+                    dname=raw_input[:60] if " " in raw_input else "",
+                    auto="1",
+                    next=safe_next,
+                )
+            )
 
         if not int(user["is_active"] if "is_active" in user.keys() and user["is_active"] is not None else 1):
             record_audit(user["username"], "Disabled BoD account blocked", ip, ua_label)
@@ -1010,19 +1108,22 @@ def login():
             return render_template("login.html", prefill_username=username, next_url=safe_next)
 
         _clear_login_failures(ip, username)
+        role_val = str(user["role"] if "role" in user.keys() and user["role"] else "viewer").strip().lower()
         session.clear()
         session.permanent = True
-        session["user_id"] = user["id"]
+        session["user_id"] = int(user["id"])
         session["username"] = user["username"]
-        session["role"] = str(user["role"] if "role" in user.keys() and user["role"] else "viewer").strip().lower()
+        session["role"] = role_val
         session["sv"] = int(user["session_version"] if "session_version" in user.keys() and user["session_version"] else 1)
         session["csrf"] = secrets.token_urlsafe(24)
-        record_audit(user["username"], "Signed in", ua_label, f"Role: {session['role']} · IP: {ip}")
-        return redirect(safe_next or url_for("main.dashboard"))
+        record_audit(user["username"], "Signed in", ua_label, f"Role: {role_val} · IP: {ip}")
+        dest = safe_next if _is_next_allowed_for_role(safe_next, role_val) else url_for("main.dashboard")
+        return redirect(dest)
     return render_template(
         "login.html",
         signup_mode=request.args.get("mode") == "signup",
         prefill_username=request.args.get("username", "").strip().lower(),
+        prefill_display_name=request.args.get("dname", "").strip()[:60],
         auto_signup=request.args.get("auto") == "1",
         next_url=safe_next,
     )
@@ -4931,6 +5032,54 @@ def bridge_sponsors():
     )
 
 
+def _fetch_missing_invoice_registrations(con: Any, scope: str = "all") -> list[Any]:
+    """Return Main Hub active registrations that do not yet have any linked invoice."""
+    extra = ""
+    params: list[Any] = []
+    if scope in {"Paid", "Pending"}:
+        extra = "AND r.payment_status = ?"
+        params.append(scope)
+    return con.execute(
+        f"""
+        SELECT r.*, s.name AS slab_name, s.price AS slab_price
+        FROM registrations r
+        JOIN slabs s ON s.id = r.slab_id
+        WHERE r.payment_status != 'Rejected'
+          AND {_MAIN_REG_COND}
+          AND NOT EXISTS (
+              SELECT 1 FROM invoices i WHERE i.registration_id = r.id
+          )
+          {extra}
+        ORDER BY CASE r.payment_status WHEN 'Paid' THEN 0 ELSE 1 END, r.id ASC
+        """,
+        tuple(params),
+    ).fetchall()
+
+
+def _build_missing_invoice_stats(con: Any) -> dict[str, int]:
+    """Compute counts of delegates still needing invoice creation plus unsent invoice mails."""
+    missing = _fetch_missing_invoice_registrations(con, scope="all")
+    m_paid = [r for r in missing if r["payment_status"] == "Paid"]
+    m_pend = [r for r in missing if r["payment_status"] != "Paid"]
+    unsent_row = con.execute(
+        """
+        SELECT COUNT(*) AS cnt
+        FROM invoices i
+        LEFT JOIN registrations r ON r.id = i.registration_id
+        WHERE COALESCE(i.emailed_at, '') = ''
+          AND (COALESCE(i.email, '') LIKE '%@%' OR COALESCE(r.email, '') LIKE '%@%')
+        """
+    ).fetchone()
+    return {
+        "missing_total": len(missing),
+        "missing_paid_count": len(m_paid),
+        "missing_pending_count": len(m_pend),
+        "missing_paid_amount": sum(int(r["amount"] if r["amount"] is not None else (r["slab_price"] or 0)) for r in m_paid),
+        "missing_pending_amount": sum(int(r["amount"] if r["amount"] is not None else (r["slab_price"] or 0)) for r in m_pend),
+        "unsent_email_count": int(unsent_row["cnt"] or 0) if unsent_row else 0,
+    }
+
+
 @bp.get("/invoices")
 @login_required
 @role_required("admin")
@@ -4951,6 +5100,7 @@ def invoices_desk():
             ORDER BY CASE r.payment_status WHEN 'Pending' THEN 0 ELSE 1 END, r.id DESC
             """
         ).fetchall()
+        batch_stats = _build_missing_invoice_stats(con)
 
     for item in inv_rows:
         item["created_at_ist"] = format_ist_display(item.get("created_at"))
@@ -5003,7 +5153,108 @@ def invoices_desk():
         prefill=prefill,
         cfg=cfg,
         stats=stats,
+        batch_stats=batch_stats,
     )
+
+
+@bp.post("/invoices/create-missing")
+@login_required
+@role_required("admin")
+def create_missing_invoices():
+    """One-click create invoices for all (or Paid/Pending) participants who have none yet."""
+    body = request.get_json(silent=True) or {}
+    scope = str(request.form.get("scope") or body.get("scope") or "all").strip()
+    if scope not in {"all", "Paid", "Pending"}:
+        scope = "all"
+
+    cfg = get_invoice_settings()
+    created_items: list[dict[str, Any]] = []
+    with db_conn() as con:
+        missing = _fetch_missing_invoice_registrations(con, scope=scope)
+        max_row = con.execute("SELECT COALESCE(MAX(id), 0) AS mx FROM invoices").fetchone()
+        seq_base = int(max_row["mx"] or 0) if max_row else 0
+        created_at = now_ist_iso()
+
+        for offset, reg in enumerate(missing):
+            rid = int(reg["id"])
+            is_couple = "couple" in str(reg["slab_name"] or "").lower() or int(reg["guest_count"] or 1) > 1
+            delegate_name = str(reg["name"] or "Delegate").strip()
+            if is_couple and (reg["partner_name"] or "").strip():
+                delegate_name = f"{delegate_name} & {str(reg['partner_name']).strip()}"
+            eff_amt = reg["amount"] if reg["amount"] is not None else reg["slab_price"]
+            total_amt = int(eff_amt) if eff_amt is not None else (cfg["couple_price"] if is_couple else cfg["single_price"])
+            inv_status = "Paid" if reg["payment_status"] == "Paid" else "Pending"
+            zone = format_zone_label(reg["zone"])
+            if zone == "Unassigned":
+                zone = "Zone 3"
+            food = format_food_label(reg["food"])
+            if food == "Unspecified":
+                food = "Regular"
+            p_food = format_food_label(reg["partner_food"]) if (reg["partner_food"] or "").strip() else ""
+            if p_food == "Unspecified":
+                p_food = ""
+            inv_no = generate_invoice_number(seq_base + offset)
+            con.execute(
+                """
+                INSERT INTO invoices (
+                    invoice_no, registration_id, delegate_name, email, phone,
+                    slab_key, slab_label, entry_count, unit_price, total_amount,
+                    invoice_status, payment_method, utr_ref, zone, food, partner_food,
+                    is_direct_entry, notes, created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                """,
+                (
+                    inv_no,
+                    rid,
+                    delegate_name[:140],
+                    str(reg["email"] or "").strip()[:160],
+                    str(reg["phone"] or "").strip()[:40],
+                    "couple" if is_couple else "single",
+                    str(reg["slab_name"] or (cfg["couple_label"] if is_couple else cfg["single_label"]))[:80],
+                    total_amt,
+                    total_amt,
+                    inv_status,
+                    str(reg["payment_method"] or "UPI")[:80],
+                    str(reg["ocr_reference"] or "")[:60],
+                    zone,
+                    food,
+                    p_food,
+                    f"Batch issued for UDAAN-{rid:04d}",
+                    _actor_name(),
+                    created_at,
+                ),
+            )
+            new_row = dict(con.execute("SELECT * FROM invoices WHERE invoice_no = ?", (inv_no,)).fetchone())
+            new_row["created_at_ist"] = format_ist_display(new_row.get("created_at"))
+            new_row["emailed_at_ist"] = ""
+            created_items.append(new_row)
+
+        batch_stats = _build_missing_invoice_stats(con)
+
+    if created_items:
+        paid_cnt = sum(1 for x in created_items if x["invoice_status"] == "Paid")
+        pend_cnt = len(created_items) - paid_cnt
+        record_audit(
+            _actor_name(),
+            "Batch created missing invoices",
+            f"{len(created_items)} invoice(s) ({scope})",
+            f"{paid_cnt} Paid · {pend_cnt} Pending",
+        )
+        publish_event("invoice_created", f"Created {len(created_items)} missing invoice(s)", scope="admin")
+        msg = f"Created {len(created_items)} invoice(s): {paid_cnt} Paid & {pend_cnt} Pending!"
+    else:
+        msg = f"All {'active' if scope == 'all' else scope} registrations already have invoices!"
+
+    if _is_json_request():
+        return jsonify({
+            "ok": True,
+            "created": len(created_items),
+            "invoices": created_items,
+            "batch_stats": batch_stats,
+            "message": msg,
+        })
+    flash(msg, "success")
+    return redirect(url_for("main.invoices_desk"))
 
 
 @bp.post("/invoices")
@@ -5635,34 +5886,63 @@ def email_unsent_pending_invoices():
     return _bulk_email_invoices_by_status("Pending")
 
 
-def _bulk_email_invoices_by_status(status: str):
+@bp.post("/invoices/email-all-unsent")
+@login_required
+@role_required("admin")
+def email_all_unsent_invoices():
+    return _bulk_email_invoices_by_status("ALL")
+
+
+def _bulk_email_invoices_by_status(status: str = "ALL"):
+    extra_sql = "AND i.invoice_status = ?" if status in {"Paid", "Pending"} else ""
+    params: tuple[Any, ...] = (status,) if status in {"Paid", "Pending"} else ()
     with db_conn() as con:
         rows = con.execute(
-            """
-            SELECT id, invoice_no, email
-            FROM invoices
-            WHERE invoice_status = ?
-              AND COALESCE(emailed_at, '') = ''
-              AND COALESCE(email, '') LIKE '%@%'
-            ORDER BY id DESC
-            LIMIT 25
+            f"""
+            SELECT i.id, i.invoice_no, i.invoice_status,
+                   COALESCE(NULLIF(TRIM(i.email), ''), NULLIF(TRIM(r.email), ''), '') AS target_email
+            FROM invoices i
+            LEFT JOIN registrations r ON r.id = i.registration_id
+            WHERE COALESCE(i.emailed_at, '') = ''
+              AND (COALESCE(i.email, '') LIKE '%@%' OR COALESCE(r.email, '') LIKE '%@%')
+              {extra_sql}
+            ORDER BY CASE i.invoice_status WHEN 'Paid' THEN 0 ELSE 1 END, i.id DESC
+            LIMIT 100
             """,
-            (status,),
+            params,
         ).fetchall()
-    kind_lbl = "Paid VIP invoice(s)" if status == "Paid" else "Pending bill(s)"
+    kind_lbl = (
+        "Paid VIP invoice(s)"
+        if status == "Paid"
+        else ("Pending bill(s)" if status == "Pending" else "invoice(s) (Paid & Pending)")
+    )
     if not rows:
-        return jsonify({"ok": True, "sent": 0, "failed": 0, "message": f"All {status} invoices with an email address have already been mailed."})
+        return jsonify({
+            "ok": True,
+            "sent": 0,
+            "failed": 0,
+            "message": f"All {'unsent ' if status == 'ALL' else status + ' '}invoices with an email address have already been mailed.",
+        })
     sent = 0
     failed = 0
+    first_err = ""
     for r in rows:
         try:
-            send_invoice_email(int(r["id"]))
+            send_invoice_email(int(r["id"]), to_email=(str(r["target_email"] or "").strip() or None))
             sent += 1
-        except Exception:
+        except Exception as exc:
             failed += 1
-    record_audit(_actor_name(), f"Bulk mailed {status} invoices", f"{sent} emailed", f"{failed} failed" if failed else "All succeeded")
+            if not first_err:
+                first_err = str(exc)
+    record_audit(
+        _actor_name(),
+        f"Bulk mailed {status} invoices",
+        f"{sent} emailed",
+        f"{failed} failed ({first_err[:120]})" if failed else "All succeeded",
+    )
     publish_event("invoice_emailed", f"Bulk mailed {sent} {kind_lbl}.", scope="admin")
-    return jsonify({"ok": True, "sent": sent, "failed": failed, "message": f"Mailed {sent} {kind_lbl}" + (f" ({failed} failed)." if failed else "!")})
+    msg = f"Mailed {sent} {kind_lbl}" + (f" ({failed} failed: {first_err})" if failed else "!")
+    return jsonify({"ok": True, "sent": sent, "failed": failed, "first_error": first_err, "message": msg})
 
 
 @bp.get("/rooms")

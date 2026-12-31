@@ -93,6 +93,37 @@
     </div>
   </section>
 
+  <!-- 1-Click Batch Invoice Creation (Missing Delegates) & Mail All Strip -->
+  <section class="card" style="margin-bottom:14px;padding:13px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div style="min-width:220px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong style="font-size:14.5px">Batch Invoice Actions</strong>
+        <span class="pill {{ 'warning' if batch_stats.missing_total else 'paid' }} tnum" id="inv-missing-badge">
+          {{ batch_stats.missing_total }} need invoice ({{ batch_stats.missing_paid_count }} Paid · {{ batch_stats.missing_pending_count }} Pending)
+        </span>
+      </div>
+      <div class="sub-text" style="margin:3px 0 0">
+        Create missing Paid/Pending invoices in 1 click or mail all unsent invoices via <strong>{{ cfg.sender_email }}</strong> — manual creation below always remains available.
+      </div>
+    </div>
+    <div class="actions-row" style="gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn small primary inv-btn-icon" data-inv-create-missing="all" {{ 'disabled' if not batch_stats.missing_total else '' }}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+        Create All Missing (<span id="inv-miss-all-cnt">{{ batch_stats.missing_total }}</span>)
+      </button>
+      <button type="button" class="btn small success inv-btn-icon" data-inv-create-missing="Paid" {{ 'disabled' if not batch_stats.missing_paid_count else '' }}>
+        Create Paid (<span id="inv-miss-paid-cnt">{{ batch_stats.missing_paid_count }}</span>)
+      </button>
+      <button type="button" class="btn small inv-btn-icon" data-inv-create-missing="Pending" {{ 'disabled' if not batch_stats.missing_pending_count else '' }}>
+        Create Pending (<span id="inv-miss-pend-cnt">{{ batch_stats.missing_pending_count }}</span>)
+      </button>
+      <button type="button" id="inv-bulk-mail-all" class="btn small success inv-btn-icon">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+        Send All to Mail (<span id="inv-unsent-mail-cnt">{{ batch_stats.unsent_email_count }}</span>)
+      </button>
+    </div>
+  </section>
+
   <!-- Colorful Action Mode Switcher -->
   <nav class="inv-mode-cards" role="tablist" aria-label="Invoice Desk Modes">
     <button type="button" class="inv-mode-btn" role="tab" data-inv-tab="create" aria-selected="true">
@@ -615,6 +646,10 @@
         </div>
       </div>
       <div class="actions-row inv-ledger-actions">
+        <button type="button" id="inv-bulk-mail-all-ledger" class="btn small primary inv-btn-icon">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+          Mail All Unsent
+        </button>
         <button type="button" id="inv-bulk-mail-paid" class="btn small success inv-btn-icon">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
           Mail Unsent Paid
