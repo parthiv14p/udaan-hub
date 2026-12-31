@@ -6,6 +6,7 @@
   <div class="actions-row">
     <a class="hero-cta-ghost" href="{{ url_for('main.registrations') }}">All Registrations</a>
     {% if current_role != 'visitor' %}
+      <a class="hero-cta-ghost" href="{{ url_for('main.export_all_excel') }}" download="UDAAN-HUB-Master-Excel.xlsx">Export All Excel</a>
       <a class="hero-cta-white" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">Download PDF Report</a>
     {% endif %}
   </div>

@@ -59,6 +59,7 @@ from .db import (
     run_db_retry,
     set_setting,
 )
+from .excel_export import render_excel_workbook
 from .pdf_report import render_single_invoice_vector_pdf
 from .realtime import broker, format_admin_alert, publish_event, send_external_push_alert
 from .services import (
@@ -3876,7 +3877,7 @@ def _query_filtered_registrations_export(section: str | None = None) -> tuple[li
         rows = con.execute(
             f"""
             SELECT r.id, r.name, r.email, r.phone, r.slab_id, s.name AS slab, s.price AS slab_price, r.amount,
-                   r.payment_status, r.home_club, r.zone, r.food, r.guest_count,
+                   r.payment_status, r.payment_method, r.home_club, r.zone, r.food, r.guest_count,
                    r.partner_name, r.partner_food, r.ocr_reference,
                    r.room, r.transport, r.checked_in, r.checked_in_at, r.kit_issued, r.boarded, r.created_at
             FROM registrations r
@@ -6890,6 +6891,609 @@ def export_travel_pdf():
         pill_cols={6, 7},
     )
     return _send_no_cache_file(pdf_buf, mimetype="application/pdf", download_name="UDAAN-Travel-Manifest.pdf")
+
+
+_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _build_registrations_excel_sheets(
+    section: str = "main",
+    *,
+    roster_tab: str = "Registrations",
+    summary_prefix: str = "",
+) -> dict[str, Any]:
+    filtered, has_filters = _query_filtered_registrations_export(section=section)
+    with db_conn() as con:
+        if section == "patan":
+            catalog_rows = [dict(s) for s in con.execute("SELECT id, name, price FROM slabs ORDER BY id").fetchall()]
+        else:
+            catalog_rows = [
+                dict(s)
+                for s in con.execute(f"SELECT id, name, price FROM slabs s WHERE {_MAIN_VISIBLE_SLABS_COND} ORDER BY s.id").fetchall()
+            ]
+    seen_slab_ids = {int(s["id"]) for s in catalog_rows}
+    for r in filtered:
+        sid = int(r["slab_id"])
+        if sid not in seen_slab_ids:
+            seen_slab_ids.add(sid)
+            catalog_rows.append({"id": sid, "name": r["slab"], "price": r["slab_price"]})
+
+    summary_data = _build_slab_and_zone_summary_data(
+        filtered, catalog_rows, section=section, has_filters=has_filters
+    )
+    active_rows = [r for r in filtered if r["payment_status"] != "Rejected"]
+    paid_amt = sum(int(r["amount"] or 0) for r in active_rows if r["payment_status"] == "Paid")
+    total_amt = sum(int(r["amount"] or 0) for r in active_rows)
+    total_guests = sum(max(1, int(r["guest_count"] or 1)) for r in active_rows)
+
+    reg_rows = []
+    for idx_r, r in enumerate(filtered, start=1):
+        d_r = dict(r)
+        reg_rows.append([
+            idx_r,
+            d_r["name"],
+            d_r["partner_name"] or "",
+            d_r["slab"],
+            max(1, int(d_r["guest_count"] or 1)),
+            clean_contact_value(d_r["phone"], maxlen=30),
+            clean_contact_value(d_r["email"], maxlen=160),
+            d_r["home_club"] or "",
+            format_zone_label(d_r["zone"]),
+            format_food_label(d_r["food"]),
+            format_food_label(d_r["partner_food"]) if d_r["partner_food"] else "",
+            int(d_r["amount"] or 0),
+            d_r["payment_status"],
+            d_r.get("payment_method") or "UPI",
+            d_r["ocr_reference"] or "",
+            d_r["room"] or "",
+            d_r["transport"] or "",
+            "Checked In" if int(d_r["checked_in"] or 0) == 1 else "No",
+            format_ist_display(d_r["created_at"]),
+        ])
+
+    roster_sheet = {
+        "name": roster_tab,
+        "title": f"{'Patan Contingent ' if section == 'patan' else ''}Registrations Register",
+        "subtitle": f"{len(filtered)} Passes  ·  {total_guests} Guests  ·  Total: ₹{total_amt:,}",
+        "headers": [
+            "No.", "Delegate Name", "Partner Name", "Slab", "Guests",
+            "Phone", "Email", "Home Club", "Zone", "Food", "Partner Food",
+            "Amount (INR)", "Payment", "Mode", "UTR Ref", "Room", "Travel", "Checked In", "Created IST",
+        ],
+        "rows": reg_rows,
+        "totals_row": [
+            "", f"TOTAL ({len(filtered)} Passes)", "", "", total_guests,
+            "", "", "", "", "", "", total_amt, f"Paid: ₹{paid_amt:,}", "", "", "", "", "", "",
+        ],
+        "pill_cols": {3, 8, 9, 12, 17},
+        "bold_cols": {1},
+    }
+
+    slab_sec = summary_data["slab_section"]
+    zone_sec = summary_data["zone_section"]
+    slab_sheet = {
+        "name": f"{summary_prefix}Slab Summary".strip(),
+        "title": slab_sec["heading"],
+        "subtitle": slab_sec["subheading"],
+        "headers": slab_sec["headers"],
+        "rows": slab_sec["rows"],
+        "totals_row": slab_sec["totals_row"],
+        "pill_cols": {0, 4},
+    }
+    zone_sheet = {
+        "name": f"{summary_prefix}Zone Summary".strip(),
+        "title": zone_sec["heading"],
+        "subtitle": zone_sec["subheading"],
+        "headers": zone_sec["headers"],
+        "rows": zone_sec["rows"],
+        "totals_row": zone_sec["totals_row"],
+        "pill_cols": {0, 5},
+    }
+    return {
+        "roster_sheet": roster_sheet,
+        "slab_sheet": slab_sheet,
+        "zone_sheet": zone_sheet,
+        "has_filters": has_filters,
+    }
+
+
+def _build_expenses_excel_sheets() -> list[dict[str, Any]]:
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM expenses ORDER BY expense_date DESC, id DESC").fetchall()
+    paid_rows = [r for r in rows if r["payment_status"] == "Paid"]
+    pend_rows = [r for r in rows if r["payment_status"] != "Paid"]
+    paid_amt = sum(int(r["amount"] or 0) for r in paid_rows)
+    pend_amt = sum(int(r["amount"] or 0) for r in pend_rows)
+    tot_amt = paid_amt + pend_amt
+
+    cat_agg: dict[str, dict[str, int]] = {}
+    for r in rows:
+        cat = str(r["category"] or "Miscellaneous").strip() or "Miscellaneous"
+        entry = cat_agg.setdefault(cat, {"bills": 0, "paid": 0, "pend": 0})
+        entry["bills"] += 1
+        amt = int(r["amount"] or 0)
+        if r["payment_status"] == "Paid":
+            entry["paid"] += amt
+        else:
+            entry["pend"] += amt
+
+    ordered_cats = sorted(cat_agg.keys(), key=lambda c: (-(cat_agg[c]["paid"] + cat_agg[c]["pend"]), c.lower()))
+    cat_rows = [
+        [c, cat_agg[c]["bills"], cat_agg[c]["paid"], cat_agg[c]["pend"], cat_agg[c]["paid"] + cat_agg[c]["pend"]]
+        for c in ordered_cats
+    ]
+    bill_rows = [
+        [
+            idx_b,
+            r["title"],
+            r["category"],
+            r["vendor"] or "",
+            r["payment_method"] or "",
+            r["expense_date"] or "",
+            r["payment_status"],
+            int(r["amount"] or 0),
+            r["notes"] or "",
+        ]
+        for idx_b, r in enumerate(rows, start=1)
+    ]
+    return [
+        {
+            "name": "Expense Categories",
+            "title": "Expense Category Summary",
+            "subtitle": f"{len(ordered_cats)} Categories  ·  Total: ₹{tot_amt:,}",
+            "headers": ["Category", "Bills", "Paid (INR)", "Pending (INR)", "Total Spent (INR)"],
+            "rows": cat_rows,
+            "totals_row": ["TOTAL", len(rows), paid_amt, pend_amt, tot_amt],
+            "pill_cols": {0},
+        },
+        {
+            "name": "Expenses",
+            "title": "Expense Bills Register",
+            "subtitle": f"{len(paid_rows)} Paid  ·  {len(pend_rows)} Pending",
+            "headers": ["No.", "Expense Title", "Category", "Vendor", "Mode", "Date", "Status", "Amount (INR)", "Notes"],
+            "rows": bill_rows,
+            "totals_row": ["", f"TOTAL ({len(rows)} Bills)", "", "", "", "", f"{len(paid_rows)} Paid", tot_amt, ""],
+            "pill_cols": {2, 6},
+            "bold_cols": {1},
+        },
+    ]
+
+
+def _build_sponsorships_excel_sheets() -> list[dict[str, Any]]:
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM sponsorships ORDER BY received_date DESC, id DESC").fetchall()
+    rec_amt = sum(int(r["amount"] or 0) for r in rows if r["payment_status"] == "Received")
+    plg_amt = sum(int(r["amount"] or 0) for r in rows if r["payment_status"] != "Received")
+    tot_amt = rec_amt + plg_amt
+
+    tier_map: dict[str, dict[str, int]] = {}
+    for r in rows:
+        t = str(r["tier"] or "Other").strip() or "Other"
+        entry = tier_map.setdefault(t, {"cnt": 0, "rec": 0, "plg": 0})
+        entry["cnt"] += 1
+        amt = int(r["amount"] or 0)
+        if r["payment_status"] == "Received":
+            entry["rec"] += amt
+        else:
+            entry["plg"] += amt
+
+    tier_rows = [
+        [t, d["cnt"], d["rec"], d["plg"], d["rec"] + d["plg"]]
+        for t, d in sorted(tier_map.items(), key=lambda kv: -(kv[1]["rec"] + kv[1]["plg"]))
+    ]
+    spon_rows = [
+        [
+            idx_s,
+            r["sponsor_name"],
+            r["tier"],
+            r["contact_person"] or "",
+            clean_contact_value(r["phone"], maxlen=30),
+            r["payment_status"],
+            r["payment_method"] or "",
+            r["utr_reference"] or "",
+            r["received_date"] or "",
+            int(r["amount"] or 0),
+            r["notes"] or "",
+        ]
+        for idx_s, r in enumerate(rows, start=1)
+    ]
+    return [
+        {
+            "name": "Sponsorships",
+            "title": "Sponsorships & Funds Register",
+            "subtitle": f"{len(rows)} Sponsors  ·  Received: ₹{rec_amt:,}  ·  Pledged: ₹{plg_amt:,}",
+            "headers": ["No.", "Sponsor Name", "Tier", "Contact Person", "Phone", "Status", "Mode", "UTR Ref", "Date", "Amount (INR)", "Notes"],
+            "rows": spon_rows,
+            "totals_row": ["", f"TOTAL ({len(rows)} Sponsors)", "", "", "", f"Rec: ₹{rec_amt:,}", "", "", "", tot_amt, ""],
+            "pill_cols": {5},
+            "bold_cols": {1},
+        },
+        {
+            "name": "Sponsor Tiers",
+            "title": "Sponsorship Tier Summary",
+            "subtitle": f"Total Committed: ₹{tot_amt:,}",
+            "headers": ["Tier", "Sponsors", "Received (INR)", "Pledged (INR)", "Total Committed (INR)"],
+            "rows": tier_rows,
+            "totals_row": ["TOTAL", len(rows), rec_amt, plg_amt, tot_amt],
+            "bold_cols": {0},
+        },
+    ]
+
+
+def _build_invoices_excel_sheet() -> dict[str, Any]:
+    with db_conn() as con:
+        rows = con.execute("SELECT * FROM invoices ORDER BY id DESC").fetchall()
+    paid_rows = [r for r in rows if r["invoice_status"] == "Paid"]
+    pend_rows = [r for r in rows if r["invoice_status"] != "Paid"]
+    paid_amt = sum(int(r["total_amount"] or 0) for r in paid_rows)
+    pend_amt = sum(int(r["total_amount"] or 0) for r in pend_rows)
+    inv_rows = [
+        [
+            idx_i,
+            r["invoice_no"],
+            r["delegate_name"],
+            clean_contact_value(r["phone"], maxlen=30),
+            clean_contact_value(r["email"], maxlen=160),
+            r["slab_label"],
+            max(1, int(r["entry_count"] or 1)),
+            format_zone_label(r["zone"] or "Zone 3"),
+            r["food"] or "Regular",
+            int(r["total_amount"] or 0),
+            r["invoice_status"],
+            r["payment_method"] or "UPI",
+            r["utr_ref"] or "",
+            clean_contact_value(r["emailed_to"], maxlen=160),
+            format_ist_display(r["emailed_at"]) if r["emailed_at"] else "",
+            format_ist_display(r["created_at"]),
+        ]
+        for idx_i, r in enumerate(rows, start=1)
+    ]
+    return {
+        "name": "Invoices",
+        "title": "Invoice Desk Ledger",
+        "subtitle": f"{len(paid_rows)} Paid (₹{paid_amt:,})  ·  {len(pend_rows)} Pending (₹{pend_amt:,})",
+        "headers": [
+            "No.", "Invoice No.", "Delegate Name", "Phone", "Email", "Slab", "Entries",
+            "Zone", "Food", "Amount (INR)", "Status", "Mode", "UTR Ref", "Emailed To", "Emailed At", "Created IST",
+        ],
+        "rows": inv_rows,
+        "totals_row": [
+            "", f"TOTAL ({len(rows)})", "", "", "", "", "", "", "", paid_amt + pend_amt,
+            f"{len(paid_rows)} Paid", "", "", "", "", "",
+        ],
+        "pill_cols": {5, 7, 8, 10},
+        "bold_cols": {2},
+    }
+
+
+def _build_rooms_excel_sheet() -> dict[str, Any]:
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.name, r.partner_name, r.phone, r.home_club, r.zone, r.food, r.partner_food,
+                   r.guest_count, r.payment_status, r.room, r.checked_in, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY CASE WHEN COALESCE(r.room, '') = '' THEN 1 ELSE 0 END, COALESCE(r.room, ''), r.id
+            """
+        ).fetchall()
+    assigned = sum(1 for r in rows if (r["room"] or "").strip())
+    total_heads = sum(max(1, int(r["guest_count"] or 1)) for r in rows)
+    room_rows = [
+        [
+            idx_rm,
+            r["room"] or "Unassigned",
+            r["name"],
+            r["partner_name"] or "",
+            max(1, int(r["guest_count"] or 1)),
+            clean_contact_value(r["phone"], maxlen=30),
+            r["home_club"] or "",
+            r["slab_name"],
+            format_zone_label(r["zone"]),
+            format_food_label(r["food"]) + (f" + {r['partner_food']}" if r["partner_food"] else ""),
+            r["payment_status"],
+            "Checked In" if int(r["checked_in"] or 0) == 1 else "Waiting",
+        ]
+        for idx_rm, r in enumerate(rows, start=1)
+    ]
+    return {
+        "name": "Hotel Rooms",
+        "title": "SKK The Fern Jaisal · Hotel Room Allotment",
+        "subtitle": f"{assigned}/{len(rows)} Assigned  ·  {total_heads} Total Guests",
+        "headers": ["No.", "Room No.", "Primary Delegate", "Partner", "Guests", "Phone", "Home Club", "Slab", "Zone", "Food", "Payment", "Check-In"],
+        "rows": room_rows,
+        "totals_row": ["", f"{assigned} Assigned", f"TOTAL ({len(rows)} Passes)", "", total_heads, "", "", "", "", "", "", ""],
+        "pill_cols": {8, 9, 10, 11},
+        "bold_cols": {1, 2},
+    }
+
+
+def _build_travel_excel_sheet() -> dict[str, Any]:
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.id, r.name, r.partner_name, r.phone, r.home_club, r.zone, r.guest_count,
+                   r.payment_status, r.transport, r.boarded, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY CASE WHEN COALESCE(r.transport, '') = '' THEN 1 ELSE 0 END, COALESCE(r.transport, ''), r.id
+            """
+        ).fetchall()
+    assigned = sum(1 for r in rows if (r["transport"] or "").strip())
+    boarded = sum(1 for r in rows if int(r["boarded"] or 0) == 1)
+    total_heads = sum(max(1, int(r["guest_count"] or 1)) for r in rows)
+    tr_rows = [
+        [
+            idx_t,
+            r["transport"] or "Unassigned",
+            r["name"] + (f" & {r['partner_name']}" if r["partner_name"] else ""),
+            max(1, int(r["guest_count"] or 1)),
+            clean_contact_value(r["phone"], maxlen=30),
+            r["home_club"] or "",
+            r["slab_name"],
+            format_zone_label(r["zone"]),
+            r["payment_status"],
+            "Boarded" if int(r["boarded"] or 0) == 1 else "Waiting",
+        ]
+        for idx_t, r in enumerate(rows, start=1)
+    ]
+    return {
+        "name": "Travel Manifest",
+        "title": "Patan -> Jaisalmer Travel & Coach Manifest",
+        "subtitle": f"{assigned}/{len(rows)} Coaches Assigned  ·  {boarded} Boarded",
+        "headers": ["No.", "Coach / Mode", "Delegate & Partner", "Guests", "Phone", "Home Club", "Slab", "Zone", "Payment", "Boarding"],
+        "rows": tr_rows,
+        "totals_row": ["", f"{assigned} Assigned", f"TOTAL ({len(rows)} Passes)", total_heads, "", "", "", "", "", f"{boarded} Boarded"],
+        "pill_cols": {7, 8, 9},
+        "bold_cols": {1, 2},
+    }
+
+
+def _build_catering_excel_sheet() -> dict[str, Any]:
+    with db_conn() as con:
+        rows = con.execute(
+            """
+            SELECT r.*, s.name AS slab_name
+            FROM registrations r
+            JOIN slabs s ON s.id = r.slab_id
+            WHERE r.payment_status != 'Rejected'
+            ORDER BY r.id DESC
+            """
+        ).fetchall()
+    breakdowns = build_group_breakdowns(rows)
+    food_cols = [f["label"] for f in breakdowns["foods"]] or ["Regular", "Jain"]
+    matrix_lookup = {m["label"]: m.get("cells", {}) for m in breakdowns["matrix"]}
+    matrix_rows: list[list[Any]] = []
+    tot_all = 0
+    tot_paid = 0
+    tot_pend = 0
+    food_totals = [0] * len(food_cols)
+    for z in breakdowns["zones"]:
+        z_lbl = z["label"]
+        f_cells = matrix_lookup.get(z_lbl, {})
+        row_vals: list[Any] = [z_lbl, z["total"], z["paid"], z["pending"]]
+        for f_i, f_lbl in enumerate(food_cols):
+            cell_obj = f_cells.get(f_lbl, {})
+            cnt = int(cell_obj.get("total", 0) or 0) if isinstance(cell_obj, dict) else int(cell_obj or 0)
+            row_vals.append(cnt)
+            food_totals[f_i] += cnt
+        matrix_rows.append(row_vals)
+        tot_all += z["total"]
+        tot_paid += z["paid"]
+        tot_pend += z["pending"]
+
+    return {
+        "name": "Catering Sheet",
+        "title": "Hotel Catering & Kitchen Plate Matrix",
+        "subtitle": f"Total Meal Plates: {tot_all}  ·  Paid Plates: {tot_paid}  ·  Pending Plates: {tot_pend}",
+        "headers": ["Zone", "Total Plates", "Paid Plates", "Pending Plates", *food_cols],
+        "rows": matrix_rows,
+        "totals_row": ["TOTAL", tot_all, tot_paid, tot_pend, *food_totals],
+        "pill_cols": {0},
+    }
+
+
+def _build_financial_excel_sheets() -> list[dict[str, Any]]:
+    pnl = _fetch_financial_pnl()
+    summary_rows = [
+        ["Registrations Paid Revenue", pnl["reg_paid"]],
+        ["Registrations Pending Dues", pnl["reg_pending"]],
+        ["Sponsorships Received", pnl["spon_received"]],
+        ["Sponsorships Pledged", pnl["spon_pledged"]],
+        ["Total Cash Received (Actual Inflow)", pnl["cash_received"]],
+        ["Total Expenses Paid", -pnl["exp_paid"]],
+        ["Total Expenses Pending", -pnl["exp_pending"]],
+        ["Total Conference Expenses", -pnl["exp_total"]],
+        ["Current Cash In Hand (Received - Paid Exp)", pnl["cash_in_hand"]],
+        ["Projected Final Net Balance", pnl["projected_net"]],
+    ]
+    line_rows: list[list[Any]] = []
+    for s in pnl["slabs"]:
+        p_amt = int(s["paid_amt"] or 0)
+        u_amt = int(s["pend_amt"] or 0)
+        line_rows.append([
+            "Income · Registrations",
+            s["name"],
+            f"{int(s['paid_cnt'] or 0)} Paid / {int(s['pend_cnt'] or 0)} Pend",
+            p_amt,
+            u_amt,
+            p_amt + u_amt,
+            "Paid" if int(s["pend_cnt"] or 0) == 0 else "Pending",
+        ])
+    line_rows.append([
+        "Income · Sponsorships",
+        f"{len(pnl['sponsors'])} Sponsor Deal(s)",
+        "Confirmed + Pledged",
+        pnl["spon_received"],
+        pnl["spon_pledged"],
+        pnl["spon_received"] + pnl["spon_pledged"],
+        "Received" if pnl["spon_pledged"] == 0 else "Pending",
+    ])
+    for ec in pnl["expense_cats"]:
+        line_rows.append([
+            "Expense Category",
+            ec["category"],
+            f"{int(ec['bills'] or 0)} Bill(s)",
+            -int(ec["paid_amt"] or 0),
+            -int(ec["pend_amt"] or 0),
+            -int(ec["tot_amt"] or 0),
+            "Over Budget" if (ec["budget"] and int(ec["tot_amt"] or 0) > ec["budget"]) else ("Paid" if int(ec["pend_amt"] or 0) == 0 else "Pending"),
+        ])
+
+    return [
+        {
+            "name": "P&L Balance Sheet",
+            "title": "Conference Net P&L & Cash Position",
+            "subtitle": f"Cash In Hand: ₹{pnl['cash_in_hand']:,}  ·  Projected Net: ₹{pnl['projected_net']:,}",
+            "headers": ["Line Item", "Paid / Settled (INR)", "Pending (INR)", "Projected Total (INR)", "Health", "Section", "Volume"],
+            "rows": [
+                [r[1], r[3], r[4], r[5], r[6], r[0], r[2]] for r in line_rows
+            ],
+            "totals_row": [
+                "NET BALANCE",
+                pnl["cash_in_hand"],
+                pnl["reg_pending"] + pnl["spon_pledged"] - pnl["exp_pending"],
+                pnl["projected_net"],
+                "Surplus" if pnl["projected_net"] >= 0 else "Deficit",
+                "All Accounts",
+                "",
+            ],
+            "pill_cols": {4},
+            "bold_cols": {0},
+        },
+        {
+            "name": "Cash Snapshot",
+            "title": "Executive Financial Snapshot",
+            "subtitle": "Headline Income, Expenses & Cash Surplus",
+            "headers": ["Metric", "Amount (INR)"],
+            "rows": summary_rows,
+            "bold_cols": {0},
+        },
+    ]
+
+
+@bp.get("/reports.xlsx")
+@login_required
+@role_required("admin", "finance", "viewer")
+def export_registrations_xlsx():
+    section = request.args.get("section", "main").strip().lower()
+    if section == "patan":
+        return export_patan_xlsx()
+    bundle = _build_registrations_excel_sheets("main")
+    buf = render_excel_workbook([bundle["roster_sheet"], bundle["slab_sheet"], bundle["zone_sheet"]])
+    fname = "UDAAN-Registrations-Filtered.xlsx" if bundle["has_filters"] else "UDAAN-Registrations.xlsx"
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name=fname)
+
+
+@bp.get("/reports/summary.xlsx")
+@login_required
+@role_required("admin", "finance", "viewer")
+def export_summary_xlsx():
+    section = request.args.get("section", "main").strip().lower()
+    if section not in {"main", "patan"}:
+        section = "main"
+    bundle = _build_registrations_excel_sheets(section)
+    buf = render_excel_workbook([bundle["slab_sheet"], bundle["zone_sheet"]])
+    fname = "UDAAN-Patan-Summary.xlsx" if section == "patan" else "UDAAN-Slab-Zone-Summary.xlsx"
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name=fname)
+
+
+@bp.get("/patan.xlsx")
+@login_required
+@role_required("admin", "finance", "viewer")
+def export_patan_xlsx():
+    bundle = _build_registrations_excel_sheets("patan", roster_tab="Patan Section", summary_prefix="Patan ")
+    buf = render_excel_workbook([bundle["roster_sheet"], bundle["slab_sheet"], bundle["zone_sheet"]])
+    fname = "UDAAN-Patan-Filtered.xlsx" if bundle["has_filters"] else "UDAAN-Patan-Section.xlsx"
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name=fname)
+
+
+@bp.get("/expenses.xlsx")
+@login_required
+@role_required("admin", "finance", "viewer")
+def export_expenses_xlsx():
+    buf = render_excel_workbook(_build_expenses_excel_sheets())
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name="UDAAN-Expenses.xlsx")
+
+
+@bp.get("/sponsorships.xlsx")
+@login_required
+@role_required("admin", "finance", "viewer")
+def export_sponsorships_xlsx():
+    buf = render_excel_workbook(_build_sponsorships_excel_sheets())
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name="UDAAN-Sponsorships.xlsx")
+
+
+@bp.get("/invoices/export.xlsx")
+@login_required
+@role_required("admin")
+def export_invoices_xlsx():
+    buf = render_excel_workbook([_build_invoices_excel_sheet()])
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name="UDAAN-Invoices.xlsx")
+
+
+@bp.get("/rooms.xlsx")
+@login_required
+@role_required("admin", "viewer")
+def export_rooms_xlsx():
+    buf = render_excel_workbook([_build_rooms_excel_sheet()])
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name="UDAAN-Hotel-Rooms.xlsx")
+
+
+@bp.get("/travel.xlsx")
+@login_required
+@role_required("admin", "viewer")
+def export_travel_xlsx():
+    buf = render_excel_workbook([_build_travel_excel_sheet()])
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name="UDAAN-Travel-Manifest.xlsx")
+
+
+@bp.get("/catering-sheet.xlsx")
+@login_required
+@role_required("admin", "finance", "viewer")
+def export_catering_xlsx():
+    buf = render_excel_workbook([_build_catering_excel_sheet()])
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name="UDAAN-Catering-Sheet.xlsx")
+
+
+@bp.get("/financial-report.xlsx")
+@login_required
+@role_required("admin", "finance")
+def export_financial_xlsx():
+    buf = render_excel_workbook(_build_financial_excel_sheets())
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name="UDAAN-Financial-PnL.xlsx")
+
+
+@bp.get("/export/all.xlsx")
+@login_required
+@role_required("admin", "finance", "viewer")
+def export_all_excel():
+    """Master multi-sheet Excel workbook covering all permitted UDAAN HUB modules in one file."""
+    role = str(session.get("role") or "viewer").strip().lower()
+    main_bundle = _build_registrations_excel_sheets("main")
+    patan_bundle = _build_registrations_excel_sheets("patan", roster_tab="Patan Section", summary_prefix="Patan ")
+
+    sheets: list[dict[str, Any]] = [
+        main_bundle["slab_sheet"],
+        main_bundle["zone_sheet"],
+        main_bundle["roster_sheet"],
+        patan_bundle["roster_sheet"],
+        _build_catering_excel_sheet(),
+    ]
+    if role in {"admin", "viewer"}:
+        sheets.append(_build_rooms_excel_sheet())
+        sheets.append(_build_travel_excel_sheet())
+    sheets.extend(_build_expenses_excel_sheets())
+    sheets.extend(_build_sponsorships_excel_sheets())
+    if role == "admin":
+        sheets.append(_build_invoices_excel_sheet())
+    if role in {"admin", "finance"}:
+        sheets.extend(_build_financial_excel_sheets())
+
+    buf = render_excel_workbook(sheets)
+    return _send_no_cache_file(buf, mimetype=_XLSX_MIME, download_name="UDAAN-HUB-Master-Excel.xlsx")
 
 
 @bp.get("/api/stream")

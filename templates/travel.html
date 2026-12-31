@@ -6,6 +6,7 @@
   <div class="actions-row no-print">
     <a class="hero-cta-ghost" href="{{ url_for('main.hotel_rooms') }}">Hotel Rooms</a>
     {% if current_role != 'visitor' %}
+      <a class="hero-cta-ghost" href="{{ url_for('main.export_travel_xlsx') }}" download="UDAAN-Travel-Manifest.xlsx">Export Excel (.xlsx)</a>
       <a class="hero-cta-white" href="{{ url_for('main.export_travel_pdf') }}" download="UDAAN-Travel-Manifest.pdf">Export Travel PDF</a>
     {% endif %}
   </div>

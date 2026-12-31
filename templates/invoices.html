@@ -12,6 +12,9 @@
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
       Payments Review
     </a>
+    <a class="hero-cta-ghost" href="{{ url_for('main.export_invoices_xlsx') }}" download="UDAAN-Invoices.xlsx">
+      Export Excel (.xlsx)
+    </a>
     <a class="hero-cta-white" href="{{ url_for('main.export_invoices_pdf') }}" download="UDAAN-Invoices-Ledger.pdf">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       Export Invoices PDF
@@ -697,6 +700,7 @@
       </div>
       <div class="actions-row inv-ledger-actions">
         <button type="button" id="inv-copy-pending" class="btn small ghost">Copy Pending List</button>
+        <a class="btn small" href="{{ url_for('main.export_invoices_xlsx') }}" download="UDAAN-Invoices.xlsx">Export Excel</a>
         <a class="btn small" href="{{ url_for('main.export_invoices_pdf') }}" download="UDAAN-Invoices-Ledger.pdf">Export PDF</a>
       </div>
     </div>

@@ -1904,6 +1904,7 @@
     return Boolean(
       link.hasAttribute("download") ||
         p.endsWith(".pdf") ||
+        p.endsWith(".xlsx") ||
         p.endsWith(".csv") ||
         p.endsWith(".zip") ||
         p.endsWith(".gs")

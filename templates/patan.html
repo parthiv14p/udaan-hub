@@ -24,6 +24,9 @@
       <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_patan_pdf', q=q, zone=zone_filter, food=food_filter) }}" download="UDAAN-Patan-Report.pdf">
         Download Patan PDF
       </a>
+      <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_patan_xlsx', q=q, zone=zone_filter, food=food_filter) }}" download="UDAAN-Patan-Section.xlsx">
+        Export Excel (.xlsx)
+      </a>
       <a class="hero-cta-ghost" data-export-filtered-csv href="{{ url_for('main.export_patan_csv', q=q, zone=zone_filter, food=food_filter) }}" download="udaan-patan-report.csv">
         Export CSV
       </a>

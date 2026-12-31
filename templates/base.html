@@ -390,6 +390,10 @@
           </a>
         {% endif %}
         {% if current_role != 'visitor' %}
+          <a class="sheet-link" href="{{ url_for('main.export_all_excel') }}" download="UDAAN-HUB-Master-Excel.xlsx">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+            Master Excel (.xlsx)
+          </a>
           <a class="sheet-link" href="{{ url_for('main.export_registrations_pdf') }}" download="UDAAN-Registrations-Report.pdf">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Registrations PDF
@@ -539,7 +543,7 @@
   {% endif %}
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='js/app.js') }}?v=31" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=32" defer></script>
   {% if session.get('user_id') and current_role == 'admin' %}
     <script src="{{ url_for('static', filename='js/invoices.js') }}?v=11" defer></script>
   {% endif %}

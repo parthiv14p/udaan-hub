@@ -5,6 +5,7 @@
 {% block header_actions %}
   <div class="actions-row no-print">
     <a class="hero-cta-ghost" href="{{ url_for('main.expenses') }}">Expenses Tracker</a>
+    <a class="hero-cta-ghost" href="{{ url_for('main.export_financial_xlsx') }}" download="UDAAN-Financial-PnL.xlsx">Export P&amp;L Excel</a>
     <button type="button" class="hero-cta-ghost" data-print-page>Print Statement</button>
     <a class="hero-cta-white" href="{{ url_for('main.export_financial_pdf') }}" download="UDAAN-Financial-Balance-Sheet.pdf">Download P&amp;L PDF</a>
   </div>

@@ -5,6 +5,9 @@
 {% block header_actions %}
   <div class="actions-row">
     {% if current_role == 'admin' %}
+      <a class="hero-cta-ghost" href="{{ url_for('main.export_all_excel') }}" download="UDAAN-HUB-Master-Excel.xlsx" title="Download All UDAAN HUB data in one formatted Excel workbook">
+        Export All Excel
+      </a>
       <a class="hero-cta-ghost" href="{{ url_for('main.registration_form') }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
         Add registration
@@ -295,7 +298,10 @@
         <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <a class="btn small ghost" href="{{ url_for('main.registrations') }}">View All Registrations &rarr;</a>
           {% if current_role != 'visitor' %}
-            <a class="btn small success" href="{{ url_for('main.export_summary_pdf') }}" download="UDAAN-Slab-Zone-Summary.pdf">Summary PDF</a>
+            <div class="actions-row" style="gap:6px">
+              <a class="btn small success" href="{{ url_for('main.export_summary_pdf') }}" download="UDAAN-Slab-Zone-Summary.pdf">Summary PDF</a>
+              <a class="btn small" href="{{ url_for('main.export_all_excel') }}" download="UDAAN-HUB-Master-Excel.xlsx">Master Excel</a>
+            </div>
           {% endif %}
         </div>
       {% else %}

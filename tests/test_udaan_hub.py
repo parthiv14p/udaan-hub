@@ -2686,7 +2686,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn('id="scroll-top-btn"', home_html)
         self.assertIn('id="topbar-logout-btn"', home_html)
         self.assertIn("app.css?v=36", home_html)
-        self.assertIn("app.js?v=31", home_html)
+        self.assertIn("app.js?v=32", home_html)
         self.assertIn("invoices.js?v=11", home_html)
 
         css_res = self.client.get("/static/css/app.css?v=36")
@@ -3472,11 +3472,11 @@ class UdaanHubTestCase(unittest.TestCase):
         sw_res = self.client.get("/service-worker.js")
         sw_txt = sw_res.get_data(as_text=True)
         sw_res.close()
-        self.assertIn("udaan-hub-static-v42", sw_txt)
-        self.assertIn("/static/js/app.js?v=31", sw_txt)
+        self.assertIn("udaan-hub-static-v43", sw_txt)
+        self.assertIn("/static/js/app.js?v=32", sw_txt)
         self.assertIn("/static/js/invoices.js?v=11", sw_txt)
 
-        app_js_res = self.client.get("/static/js/app.js?v=31")
+        app_js_res = self.client.get("/static/js/app.js?v=32")
         app_js_txt = app_js_res.get_data(as_text=True)
         app_js_res.close()
         self.assertIn("smartMobileDownload", app_js_txt)
@@ -3509,6 +3509,17 @@ class UdaanHubTestCase(unittest.TestCase):
             ("/sponsorships.csv", "text/csv"),
             ("/invoices/export.csv", "text/csv"),
             ("/rooms.csv", "text/csv"),
+            ("/reports.xlsx", "spreadsheetml.sheet"),
+            ("/reports/summary.xlsx", "spreadsheetml.sheet"),
+            ("/patan.xlsx", "spreadsheetml.sheet"),
+            ("/expenses.xlsx", "spreadsheetml.sheet"),
+            ("/sponsorships.xlsx", "spreadsheetml.sheet"),
+            ("/invoices/export.xlsx", "spreadsheetml.sheet"),
+            ("/rooms.xlsx", "spreadsheetml.sheet"),
+            ("/travel.xlsx", "spreadsheetml.sheet"),
+            ("/catering-sheet.xlsx", "spreadsheetml.sheet"),
+            ("/financial-report.xlsx", "spreadsheetml.sheet"),
+            ("/export/all.xlsx", "spreadsheetml.sheet"),
             ("/backup.zip", "application/zip"),
         ):
             r = self.client.get(ep)
@@ -3995,6 +4006,17 @@ class UdaanHubTestCase(unittest.TestCase):
         visitor_blocked_gets = [
             "/reports.pdf",
             "/reports/summary.pdf",
+            "/reports.xlsx",
+            "/reports/summary.xlsx",
+            "/patan.xlsx",
+            "/expenses.xlsx",
+            "/sponsorships.xlsx",
+            "/invoices/export.xlsx",
+            "/rooms.xlsx",
+            "/travel.xlsx",
+            "/catering-sheet.xlsx",
+            "/financial-report.xlsx",
+            "/export/all.xlsx",
             "/reports.csv",
             "/patan.pdf",
             "/patan.csv",
@@ -4537,6 +4559,62 @@ class UdaanHubTestCase(unittest.TestCase):
             )
         self.assertEqual(bad_res.status_code, 400)
         self.assertIn("Gmail App Password", bad_res.get_json()["error"])
+
+    def test_excel_xlsx_workbooks_for_all_sections_and_master_workbook(self) -> None:
+        import zipfile
+        import xml.etree.ElementTree as ET
+        import udaan_hub.db as db_mod
+
+        csrf = self._login()
+        with db_mod.db_conn() as con:
+            s1_id = int(con.execute("SELECT id FROM slabs WHERE LOWER(name) LIKE '%slab 1%'").fetchone()["id"])
+            con.execute(
+                "INSERT INTO registrations (name, email, phone, slab_id, amount, payment_status, zone, food, home_club, qr_token, source_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("=1+1 Excel Delegate", "xl@example.com", "9898011223", s1_id, 6555, "Paid", "Zone 1", "Regular", "RC Patan", "tok-xl-1", "manual:xl:1", "2026-12-31T02:00:00+05:30"),
+            )
+            con.execute(
+                "INSERT INTO expenses (title, category, amount, payment_status, payment_method, vendor, expense_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("Jaisalmer Lighting", "Decor & Stage", 24000, "Paid", "UPI", "GlowCo", "2026-12-31", "2026-12-31T02:05:00+05:30"),
+            )
+
+        res = self.client.get("/export/all.xlsx")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("spreadsheetml.sheet", res.headers.get("Content-Type", ""))
+        raw_xlsx = res.get_data()
+        res.close()
+
+        zf = zipfile.ZipFile(io.BytesIO(raw_xlsx))
+        names = set(zf.namelist())
+        for req_part in ("[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/styles.xml", "xl/sharedStrings.xml"):
+            self.assertIn(req_part, names)
+
+        # Every XML part in workbook parses cleanly with valid XML
+        for part in names:
+            if part.endswith(".xml") or part.endswith(".rels"):
+                ET.fromstring(zf.read(part))
+
+        wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
+        for expected_tab in (
+            "Slab Summary", "Zone Summary", "Registrations", "Patan Section",
+            "Catering Sheet", "Hotel Rooms", "Travel Manifest",
+            "Expense Categories", "Expenses", "Sponsorships", "Invoices", "P&amp;L Balance Sheet",
+        ):
+            self.assertIn(expected_tab, wb_xml)
+
+        sst = zf.read("xl/sharedStrings.xml").decode("utf-8")
+        self.assertIn("'=1+1 Excel Delegate", sst)
+        self.assertIn("Jaisalmer Lighting", sst)
+        self.assertIn("Parthiv Patel", sst)
+
+        # Also verify UI buttons appear on Dashboard, Registrations, Expenses & Account
+        for page_path, marker in (
+            ("/", "Export All Excel"),
+            ("/registrations", "UDAAN-Registrations.xlsx"),
+            ("/expenses", "UDAAN-Expenses.xlsx"),
+            ("/account", "UDAAN-HUB-Master-Excel.xlsx"),
+        ):
+            html_out = self.client.get(page_path).get_data(as_text=True)
+            self.assertIn(marker, html_out)
 
 
 if __name__ == "__main__":

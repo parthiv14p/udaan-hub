@@ -133,7 +133,8 @@
         </div>
       </div>
       <div class="actions-row">
-        <a class="btn primary" href="{{ url_for('main.backup') }}">Download Full Backup (.zip)</a>
+        <a class="btn primary" href="{{ url_for('main.export_all_excel') }}" download="UDAAN-HUB-Master-Excel.xlsx">Download Master Excel (.xlsx)</a>
+        <a class="btn" href="{{ url_for('main.backup') }}">Download Full Backup (.zip)</a>
         <a class="btn" href="{{ url_for('main.reports_csv') }}">Download Report (.csv)</a>
       </div>
       <form method="post" action="{{ url_for('main.restore_backup') }}" enctype="multipart/form-data" data-confirm="Restore this backup ZIP? Existing records on this server will be replaced with the backup contents." style="padding-top:12px;border-top:1px solid var(--border);display:grid;gap:10px">

@@ -11,6 +11,7 @@
       </form>
     {% endif %}
     {% if current_role != 'visitor' %}
+      <a class="hero-cta-ghost" href="{{ url_for('main.export_rooms_xlsx') }}" download="UDAAN-Hotel-Rooms.xlsx">Export Excel (.xlsx)</a>
       <a class="hero-cta-ghost" href="{{ url_for('main.export_rooms_pdf') }}" download="UDAAN-Rooming-Sheet.pdf">Export Rooming PDF</a>
       <button type="button" class="hero-cta-white" data-print-page>Print Room Sheet</button>
     {% endif %}
