@@ -3429,6 +3429,7 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn(b"Delegate Vector 01", decompressed)
         self.assertIn(b"Delegate Vector 29", decompressed)
         self.assertIn(b"Partner 04", decompressed)
+        self.assertNotIn(b"Delegate Vector 03", decompressed)
         self.assertIn(b"Single Registrations", decompressed)
         self.assertIn(b"Couple Registrations", decompressed)
         self.assertIn(b"Phone & Club", decompressed)
@@ -4292,13 +4293,12 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertEqual(len(streams), 3)
         page_texts = [zlib.decompress(s).decode("latin-1", errors="replace") for s in streams]
         decompressed = "\n".join(page_texts)
-        # Page 1: Part 1 Single Passes (Complete roster with Phone, Zone, Food & Status)
+        # Page 1: Part 1 Single Passes (Only Paid entries included & counted; Pending excluded)
         self.assertIn("Part 1", page_texts[0])
         self.assertIn("Single Registrations", page_texts[0])
         self.assertIn("Aarav OG", page_texts[0])
         self.assertIn("Diya S1", page_texts[0])
-        self.assertIn("Rishi Santa", page_texts[0])
-        self.assertIn("Santa's Special", page_texts[0])
+        self.assertNotIn("Rishi Santa", decompressed)
         self.assertIn("Phone & Club", page_texts[0])
         self.assertNotIn("Meera Shah", page_texts[0])
         # Page 2: Part 2 Couple Passes separated cleanly
@@ -4311,6 +4311,11 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn("Zone-Wise Summary", page_texts[2])
         self.assertNotIn("Club TBD", decompressed)
         self.assertNotIn("UDAAN-00", decompressed)
+        # Explicit ?status=all includes Pending if specifically requested
+        all_pdf = self.client.get("/reports.pdf?status=all")
+        all_streams = re_mod.findall(rb"stream\n(.*?)\nendstream", all_pdf.get_data(), flags=re_mod.S)
+        all_pdf.close()
+        self.assertIn("Rishi Santa", "\n".join(zlib.decompress(s).decode("latin-1", errors="replace") for s in all_streams))
 
         # 6. Simplified Minimal & Colorful Expense PDF (Category Summary + Bills, zero EXP- ID clutter)
         with db_mod.db_conn() as con:
@@ -4835,46 +4840,52 @@ class UdaanHubTestCase(unittest.TestCase):
                     ET.fromstring(zf.read(p))
             return wb, sst
 
-        # 2. Zone-Wise PDF + Excel
+        # 2. Zone-Wise PDF + Excel (Paid Only — unpaid Pending entry Z2 Single S1 excluded & not counted)
         z_pages = _pdf_text("/exports/zone.pdf")
         z_joined = "\n".join(z_pages)
-        self.assertGreaterEqual(len(z_pages), 4)
+        self.assertGreaterEqual(len(z_pages), 3)
         self.assertIn("Zone-Wise Summary", z_pages[0])
         self.assertIn("Z1 Single OG", z_joined)
         self.assertIn("Z3 Couple A", z_joined)
+        self.assertNotIn("Z2 Single S1", z_joined)
         z_wb, z_sst = _xlsx_tabs("/exports/zone.xlsx")
-        for tab in ("Zone Summary", "Zone 1", "Zone 2", "Zone 3"):
+        for tab in ("Zone Summary", "Zone 1", "Zone 3"):
             self.assertIn(tab, z_wb)
-        self.assertIn("Z2 Single S1", z_sst)
+        self.assertNotIn("Zone 2", z_wb)
+        self.assertNotIn("Z2 Single S1", z_sst)
 
-        # 3. Slab-Wise PDF + Excel
+        # 3. Slab-Wise PDF + Excel (Paid Only)
         s_pages = _pdf_text("/exports/slab.pdf")
         s_joined = "\n".join(s_pages)
         self.assertIn("OG Gang", s_pages[0])
         self.assertIn("Z1 Single OG", s_pages[0])
-        self.assertNotIn("Z2 Single S1", s_pages[0])
+        self.assertNotIn("Z2 Single S1", s_joined)
         self.assertIn("Slab Counting & Revenue Summary", s_joined)
-        s_wb, _ = _xlsx_tabs("/exports/slab.xlsx")
-        for tab in ("Slab Summary", "OG Gang", "Slab 1", "Couple"):
+        s_wb, s_sst = _xlsx_tabs("/exports/slab.xlsx")
+        for tab in ("Slab Summary", "OG Gang", "Couple"):
             self.assertIn(tab, s_wb)
+        self.assertNotIn("Z2 Single S1", s_sst)
 
-        # 4. Slab + Zone Combined PDF + Excel
+        # 4. Slab + Zone Combined PDF + Excel (Paid Only)
         sz_pages = _pdf_text("/exports/slab-zone.pdf")
         sz_joined = "\n".join(sz_pages)
         self.assertIn("Slab Counting & Revenue Summary", sz_joined)
         self.assertIn("Zone-Wise Summary", sz_joined)
         self.assertIn("Cross Breakdown Matrix", sz_joined)
         self.assertIn("OG Gang", sz_joined)
+        self.assertNotIn("Z2 Single S1", sz_joined)
         sz_wb, sz_sst = _xlsx_tabs("/exports/slab-zone.xlsx")
         for tab in ("Slab Summary", "Zone Summary", "Slab x Zone Matrix", "Slab+Zone Roster"):
             self.assertIn(tab, sz_wb)
         self.assertIn("Z3 Couple A &amp; Z3 Couple B", sz_sst)
+        self.assertNotIn("Z2 Single S1", sz_sst)
 
-        # 5. Registration Desk PDF + Excel (Single & Couple cleanly split, Room No. + Entry Tick)
+        # 5. Registration Desk PDF + Excel (Paid Only, Single & Couple split, Room No. + Entry Tick)
         d_pages = _pdf_text("/exports/desk.pdf")
         self.assertEqual(len(d_pages), 2)
         self.assertIn("Part 1", d_pages[0])
         self.assertIn("Z1 Single OG", d_pages[0])
+        self.assertNotIn("Z2 Single S1", d_pages[0])
         self.assertIn("Room No.", d_pages[0])
         self.assertIn("Entry Tick", d_pages[0])
         self.assertNotIn("Z3 Couple A", d_pages[0])
@@ -4883,9 +4894,22 @@ class UdaanHubTestCase(unittest.TestCase):
         self.assertIn("Z3 Couple A", d_pages[1])
         self.assertIn("Z3 Couple B", d_pages[1])
         self.assertNotIn("Z1 Single OG", d_pages[1])
-        d_wb, _ = _xlsx_tabs("/exports/desk.xlsx")
+        d_wb, d_sst = _xlsx_tabs("/exports/desk.xlsx")
         self.assertIn("Single Desk Sheet", d_wb)
         self.assertIn("Couple Desk Sheet", d_wb)
+        self.assertNotIn("Z2 Single S1", d_sst)
+
+        # Operational PDFs/Excels (Rooms, Travel, Catering) also exclude unpaid Pending entries
+        self.assertNotIn("Z2 Single S1", "\n".join(_pdf_text("/rooms.pdf")))
+        self.assertNotIn("Z2 Single S1", "\n".join(_pdf_text("/travel.pdf")))
+        self.assertNotIn("Z2 Single S1", _xlsx_tabs("/reports.xlsx")[1])
+        self.assertNotIn("Z2 Single S1", _xlsx_tabs("/rooms.xlsx")[1])
+        self.assertNotIn("Z2 Single S1", _xlsx_tabs("/travel.xlsx")[1])
+
+        # Explicit ?status=Pending shows Pending only when explicitly chosen
+        pend_pages = _pdf_text("/exports/desk.pdf?status=Pending")
+        self.assertIn("Z2 Single S1", "\n".join(pend_pages))
+        self.assertNotIn("Z1 Single OG", "\n".join(pend_pages))
 
         # 6. Empty filter stays graceful across all new formats
         _pdf_text("/exports/slab-zone.pdf?q=NO_SUCH_DELEGATE_999")

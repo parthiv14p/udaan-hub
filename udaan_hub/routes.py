@@ -3892,9 +3892,14 @@ def google_webhook():
     return jsonify({"ok": True, "imported": total_imported, "skipped": total_skipped})
 
 
-def _query_filtered_registrations_export(section: str | None = None) -> tuple[list[Any], bool]:
+def _query_filtered_registrations_export(
+    section: str | None = None,
+    *,
+    default_paid_only: bool = False,
+) -> tuple[list[Any], bool]:
     q = request.args.get("q", "").strip().lower()
     status_filter = request.args.get("status", "").strip().lower()
+    effective_status = status_filter if status_filter else ("paid" if default_paid_only else "")
     zone_filter = request.args.get("zone", "").strip().lower()
     food_filter = request.args.get("food", "").strip().lower()
     slab_filter = request.args.get("slab", "").strip().lower()
@@ -3932,7 +3937,7 @@ def _query_filtered_registrations_export(section: str | None = None) -> tuple[li
             for k in ("name", "email", "phone", "home_club", "partner_name")
         ) and q not in f"udaan-{row['id']:04d}":
             continue
-        if status_filter and st_lbl != status_filter:
+        if effective_status and effective_status != "all" and st_lbl != effective_status:
             continue
         if zone_filter and z_lbl != zone_filter:
             continue
@@ -4007,16 +4012,23 @@ def _build_slab_and_zone_summary_data(
     *,
     section: str,
     has_filters: bool,
+    paid_only: bool = True,
 ) -> dict[str, Any]:
     """Compute Slab Counting & Revenue Summary + Zone-Wise Summary tables shared by full & summary PDFs."""
-    active_rows = [r for r in filtered if r["payment_status"] != "Rejected"]
-    paid_rows = [r for r in filtered if r["payment_status"] == "Paid"]
-    pend_rows = [r for r in filtered if r["payment_status"] == "Pending"]
+    active_rows = (
+        [r for r in filtered if r["payment_status"] == "Paid"]
+        if paid_only
+        else [r for r in filtered if r["payment_status"] != "Rejected"]
+    )
+    paid_rows = [r for r in active_rows if r["payment_status"] == "Paid"]
+    pend_rows = [] if paid_only else [r for r in active_rows if r["payment_status"] == "Pending"]
     total_guests = sum(max(1, int(r["guest_count"] or 1)) for r in active_rows)
     paid_amt = sum(int(r["amount"] or 0) for r in paid_rows)
     pend_amt = sum(int(r["amount"] or 0) for r in pend_rows)
     total_amt = paid_amt + pend_amt
-    checked_cnt = sum(1 for r in filtered if int(r["checked_in"] or 0) == 1)
+    checked_cnt = sum(1 for r in active_rows if int(r["checked_in"] or 0) == 1)
+    single_cnt = sum(1 for r in active_rows if not _is_couple_registration(r))
+    couple_cnt = sum(1 for r in active_rows if _is_couple_registration(r))
 
     slab_summary_rows: list[list[str]] = []
     sum_reg = 0
@@ -4027,16 +4039,16 @@ def _build_slab_and_zone_summary_data(
     sum_pend_amt = 0
     for s in catalog_rows:
         sid = int(s["id"])
-        s_rows = [r for r in filtered if int(r["slab_id"]) == sid and r["payment_status"] != "Rejected"]
+        s_rows = [r for r in active_rows if int(r["slab_id"]) == sid]
         if section == "patan" and not s_rows and "patan" not in str(s["name"]).lower():
             continue
         if has_filters and not s_rows:
             continue
         s_paid_cnt = sum(1 for r in s_rows if r["payment_status"] == "Paid")
-        s_pend_cnt = sum(1 for r in s_rows if r["payment_status"] == "Pending")
+        s_pend_cnt = 0 if paid_only else sum(1 for r in s_rows if r["payment_status"] == "Pending")
         s_guests = sum(max(1, int(r["guest_count"] or 1)) for r in s_rows)
         s_p_amt = sum(int(r["amount"] or 0) for r in s_rows if r["payment_status"] == "Paid")
-        s_u_amt = sum(int(r["amount"] or 0) for r in s_rows if r["payment_status"] == "Pending")
+        s_u_amt = 0 if paid_only else sum(int(r["amount"] or 0) for r in s_rows if r["payment_status"] == "Pending")
         s_tot = s_p_amt + s_u_amt
         unit_lbl = f"₹{int(s['price']):,}" if s["price"] is not None else "Custom"
 
@@ -4047,37 +4059,67 @@ def _build_slab_and_zone_summary_data(
         sum_paid_amt += s_p_amt
         sum_pend_amt += s_u_amt
 
-        slab_summary_rows.append([
-            str(s["name"]),
-            unit_lbl,
-            f"{len(s_rows)}",
-            f"{s_guests}",
-            f"{s_paid_cnt} Paid / {s_pend_cnt} Pend",
-            f"₹{s_p_amt:,}",
-            f"₹{s_u_amt:,}",
-            f"₹{s_tot:,}",
-        ])
+        if paid_only:
+            slab_summary_rows.append([
+                str(s["name"]),
+                unit_lbl,
+                f"{len(s_rows)}",
+                f"{s_guests}",
+                f"{s_paid_cnt} Paid",
+                f"₹{s_p_amt:,}",
+            ])
+        else:
+            slab_summary_rows.append([
+                str(s["name"]),
+                unit_lbl,
+                f"{len(s_rows)}",
+                f"{s_guests}",
+                f"{s_paid_cnt} Paid / {s_pend_cnt} Pend",
+                f"₹{s_p_amt:,}",
+                f"₹{s_u_amt:,}",
+                f"₹{s_tot:,}",
+            ])
 
-    slab_section = {
-        "heading": "Slab Counting & Revenue Summary",
-        "subheading": f"{sum_reg} Registrations  ·  Grand Total:  ₹{sum_paid_amt + sum_pend_amt:,}",
-        "accent": "#4f46e5",
-        "headers": ["Slab Name", "Slab Price", "Registrations", "Guest Heads", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
-        "rows": slab_summary_rows,
-        "totals_row": [
-            "TOTAL",
-            "All Slabs",
-            f"{sum_reg}",
-            f"{sum_guests}",
-            f"{sum_paid_cnt} Paid / {sum_pend_cnt} Pend",
-            f"₹{sum_paid_amt:,}",
-            f"₹{sum_pend_amt:,}",
-            f"₹{sum_paid_amt + sum_pend_amt:,}",
-        ],
-        "col_weights": [1.75, 0.95, 0.92, 0.92, 1.45, 1.08, 1.08, 1.12],
-        "pill_cols": {0, 4},
-        "empty_msg": "No slab registrations match this filter.",
-    }
+    if paid_only:
+        slab_section = {
+            "heading": "Slab Counting & Revenue Summary",
+            "subheading": f"{sum_reg} Paid Registrations  ·  Grand Total:  ₹{sum_paid_amt:,}",
+            "accent": "#4f46e5",
+            "headers": ["Slab Name", "Slab Price", "Registrations", "Guest Heads", "Status", "Paid Money"],
+            "rows": slab_summary_rows,
+            "totals_row": [
+                "TOTAL",
+                "Paid Only",
+                f"{sum_reg}",
+                f"{sum_guests}",
+                f"{sum_paid_cnt} Paid",
+                f"₹{sum_paid_amt:,}",
+            ],
+            "col_weights": [1.85, 1.05, 1.00, 1.00, 1.25, 1.30],
+            "pill_cols": {0, 4},
+            "empty_msg": "No paid slab registrations match this filter.",
+        }
+    else:
+        slab_section = {
+            "heading": "Slab Counting & Revenue Summary",
+            "subheading": f"{sum_reg} Registrations  ·  Grand Total:  ₹{sum_paid_amt + sum_pend_amt:,}",
+            "accent": "#4f46e5",
+            "headers": ["Slab Name", "Slab Price", "Registrations", "Guest Heads", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
+            "rows": slab_summary_rows,
+            "totals_row": [
+                "TOTAL",
+                "All Slabs",
+                f"{sum_reg}",
+                f"{sum_guests}",
+                f"{sum_paid_cnt} Paid / {sum_pend_cnt} Pend",
+                f"₹{sum_paid_amt:,}",
+                f"₹{sum_pend_amt:,}",
+                f"₹{sum_paid_amt + sum_pend_amt:,}",
+            ],
+            "col_weights": [1.75, 0.95, 0.92, 0.92, 1.45, 1.08, 1.08, 1.12],
+            "pill_cols": {0, 4},
+            "empty_msg": "No slab registrations match this filter.",
+        }
 
     zone_agg: dict[str, dict[str, int]] = {}
     for r in active_rows:
@@ -4109,13 +4151,7 @@ def _build_slab_and_zone_summary_data(
             z_d["pend"] += 1
             z_d["pend_amt"] += amt
 
-    def _zone_key(lbl: str) -> tuple[int, str]:
-        if lbl == "Unassigned":
-            return (2, lbl)
-        m = re.search(r"(\d+)", lbl)
-        return (0, f"{int(m.group(1)):04d}") if m else (1, lbl.lower())
-
-    ordered_zones = sorted(zone_agg.keys(), key=_zone_key)
+    ordered_zones = sorted(zone_agg.keys(), key=_zone_sort_key)
     zone_summary_rows: list[list[str]] = []
     z_tot_passes = z_tot_guests = z_tot_reg = z_tot_jain = z_tot_paid = z_tot_pend = z_tot_p_amt = z_tot_u_amt = 0
     for z_lbl in ordered_zones:
@@ -4129,48 +4165,88 @@ def _build_slab_and_zone_summary_data(
         z_tot_pend += d["pend"]
         z_tot_p_amt += d["paid_amt"]
         z_tot_u_amt += d["pend_amt"]
-        zone_summary_rows.append([
-            z_lbl,
-            f"{d['passes']}",
-            f"{d['guests']}",
-            f"{d['regular']}",
-            f"{d['jain']}",
-            f"{d['paid']} Paid / {d['pend']} Pend",
-            f"₹{d['paid_amt']:,}",
-            f"₹{d['pend_amt']:,}",
-            f"₹{z_tot:,}",
-        ])
+        if paid_only:
+            zone_summary_rows.append([
+                z_lbl,
+                f"{d['passes']}",
+                f"{d['guests']}",
+                f"{d['regular']}",
+                f"{d['jain']}",
+                f"{d['paid']} Paid",
+                f"₹{d['paid_amt']:,}",
+            ])
+        else:
+            zone_summary_rows.append([
+                z_lbl,
+                f"{d['passes']}",
+                f"{d['guests']}",
+                f"{d['regular']}",
+                f"{d['jain']}",
+                f"{d['paid']} Paid / {d['pend']} Pend",
+                f"₹{d['paid_amt']:,}",
+                f"₹{d['pend_amt']:,}",
+                f"₹{z_tot:,}",
+            ])
 
-    zone_section = {
-        "heading": "Zone-Wise Summary — Passes, Food & Revenue",
-        "subheading": f"{len(ordered_zones)} Zone(s)  ·  {z_tot_reg} Regular + {z_tot_jain} Jain Plates",
-        "accent": "#059669",
-        "headers": ["Zone", "Registrations", "Guests", "Regular", "Jain", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
-        "rows": zone_summary_rows,
-        "totals_row": [
-            "TOTAL",
-            f"{z_tot_passes}",
-            f"{z_tot_guests}",
-            f"{z_tot_reg}",
-            f"{z_tot_jain}",
-            f"{z_tot_paid} Paid / {z_tot_pend} Pend",
-            f"₹{z_tot_p_amt:,}",
-            f"₹{z_tot_u_amt:,}",
-            f"₹{z_tot_p_amt + z_tot_u_amt:,}",
-        ],
-        "col_weights": [1.08, 0.88, 0.78, 0.84, 0.78, 1.45, 1.08, 1.08, 1.12],
-        "pill_cols": {0, 5},
-        "empty_msg": "No zone breakdown available for this filter.",
-    }
-    return {
-        "slab_section": slab_section,
-        "zone_section": zone_section,
-        "kpi_cards": [
-            ("Registrations", f"{len(filtered)} ({total_guests} Guests)", "#4f46e5"),
+    if paid_only:
+        zone_section = {
+            "heading": "Zone-Wise Summary — Passes, Food & Revenue",
+            "subheading": f"{len(ordered_zones)} Zone(s)  ·  {z_tot_reg} Regular + {z_tot_jain} Jain Plates",
+            "accent": "#059669",
+            "headers": ["Zone", "Registrations", "Guests", "Regular", "Jain", "Status", "Paid Money"],
+            "rows": zone_summary_rows,
+            "totals_row": [
+                "TOTAL",
+                f"{z_tot_passes}",
+                f"{z_tot_guests}",
+                f"{z_tot_reg}",
+                f"{z_tot_jain}",
+                f"{z_tot_paid} Paid",
+                f"₹{z_tot_p_amt:,}",
+            ],
+            "col_weights": [1.15, 0.95, 0.85, 0.90, 0.85, 1.20, 1.30],
+            "pill_cols": {0, 5},
+            "empty_msg": "No paid zone breakdown available for this filter.",
+        }
+        kpi_cards = [
+            ("Paid Registrations", f"{len(paid_rows)} ({total_guests} Guests)", "#4f46e5"),
+            ("Paid Revenue", f"₹{paid_amt:,}", "#10b981"),
+            ("Single / Couple", f"{single_cnt} Single · {couple_cnt} Couple", "#8b5cf6"),
+            ("Paid Food Plates", f"{z_tot_reg} Regular · {z_tot_jain} Jain", "#0ea5e9"),
+        ]
+    else:
+        zone_section = {
+            "heading": "Zone-Wise Summary — Passes, Food & Revenue",
+            "subheading": f"{len(ordered_zones)} Zone(s)  ·  {z_tot_reg} Regular + {z_tot_jain} Jain Plates",
+            "accent": "#059669",
+            "headers": ["Zone", "Registrations", "Guests", "Regular", "Jain", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
+            "rows": zone_summary_rows,
+            "totals_row": [
+                "TOTAL",
+                f"{z_tot_passes}",
+                f"{z_tot_guests}",
+                f"{z_tot_reg}",
+                f"{z_tot_jain}",
+                f"{z_tot_paid} Paid / {z_tot_pend} Pend",
+                f"₹{z_tot_p_amt:,}",
+                f"₹{z_tot_u_amt:,}",
+                f"₹{z_tot_p_amt + z_tot_u_amt:,}",
+            ],
+            "col_weights": [1.08, 0.88, 0.78, 0.84, 0.78, 1.45, 1.08, 1.08, 1.12],
+            "pill_cols": {0, 5},
+            "empty_msg": "No zone breakdown available for this filter.",
+        }
+        kpi_cards = [
+            ("Registrations", f"{len(active_rows)} ({total_guests} Guests)", "#4f46e5"),
             ("Paid Collected", f"₹{paid_amt:,} ({len(paid_rows)} Paid)", "#10b981"),
             ("Pending Dues", f"₹{pend_amt:,} ({len(pend_rows)} Pend)", "#f59e0b"),
             ("Total Slab Money", f"₹{total_amt:,} · {z_tot_reg}R/{z_tot_jain}J", "#0ea5e9"),
-        ],
+        ]
+
+    return {
+        "slab_section": slab_section,
+        "zone_section": zone_section,
+        "kpi_cards": kpi_cards,
         "checked_cnt": checked_cnt,
         "total_guests": total_guests,
     }
@@ -4193,12 +4269,17 @@ def _is_couple_registration(r: Any) -> bool:
     )
 
 
-def _load_export_context(section: str | None = None) -> dict[str, Any]:
-    """Load filtered registrations, visible slab catalog, summary stats, and Single/Couple splits."""
+def _load_export_context(section: str | None = None, *, default_paid_only: bool = True) -> dict[str, Any]:
+    """Load filtered Paid-by-default registrations, slab catalog, summary stats, and Single/Couple splits."""
     eff_section = section if section in {"main", "patan"} else request.args.get("section", "main").strip().lower()
     if eff_section not in {"main", "patan"}:
         eff_section = "main"
-    filtered, has_filters = _query_filtered_registrations_export(section=eff_section)
+    status_filter = request.args.get("status", "").strip().lower()
+    paid_only_mode = default_paid_only and status_filter not in {"pending", "all", "rejected"}
+    filtered, has_filters = _query_filtered_registrations_export(
+        section=eff_section,
+        default_paid_only=default_paid_only,
+    )
 
     with db_conn() as con:
         if eff_section == "patan":
@@ -4216,9 +4297,12 @@ def _load_export_context(section: str | None = None) -> dict[str, Any]:
             catalog_rows.append({"id": sid, "name": r["slab"], "price": r["slab_price"]})
 
     summary_data = _build_slab_and_zone_summary_data(
-        filtered, catalog_rows, section=eff_section, has_filters=has_filters
+        filtered,
+        catalog_rows,
+        section=eff_section,
+        has_filters=has_filters,
+        paid_only=paid_only_mode,
     )
-    status_filter = request.args.get("status", "").strip().lower()
     active_rows = list(filtered) if status_filter == "rejected" else [r for r in filtered if r["payment_status"] != "Rejected"]
     single_rows = sorted(
         [r for r in active_rows if not _is_couple_registration(r)],
@@ -4230,6 +4314,7 @@ def _load_export_context(section: str | None = None) -> dict[str, Any]:
     )
     return {
         "section": eff_section,
+        "paid_only": paid_only_mode,
         "filtered": filtered,
         "active_rows": active_rows,
         "has_filters": has_filters,
@@ -4371,42 +4456,22 @@ def _export_registrations_pdf_response(section: str, *, title: str, subtitle_def
 @role_required("admin", "finance", "viewer")
 def export_summary_pdf():
     """Dedicated 1-page minimal & colorful Executive Slab Counting + Zone-Wise Revenue Summary PDF."""
-    section = request.args.get("section", "main").strip().lower()
-    if section not in {"main", "patan"}:
-        section = "main"
-    filtered, has_filters = _query_filtered_registrations_export(section=section)
-
-    with db_conn() as con:
-        if section == "patan":
-            catalog_rows = [dict(s) for s in con.execute("SELECT id, name, price FROM slabs ORDER BY id").fetchall()]
-        else:
-            catalog_rows = [
-                dict(s)
-                for s in con.execute(f"SELECT id, name, price FROM slabs s WHERE {_MAIN_VISIBLE_SLABS_COND} ORDER BY s.id").fetchall()
-            ]
-    seen_slab_ids = {int(s["id"]) for s in catalog_rows}
-    for r in filtered:
-        sid = int(r["slab_id"])
-        if sid not in seen_slab_ids:
-            seen_slab_ids.add(sid)
-            catalog_rows.append({"id": sid, "name": r["slab"], "price": r["slab_price"]})
-
-    summary_data = _build_slab_and_zone_summary_data(
-        filtered, catalog_rows, section=section, has_filters=has_filters
-    )
-    is_patan = section == "patan"
+    ctx = _load_export_context()
+    is_patan = ctx["section"] == "patan"
+    has_filters = ctx["has_filters"]
+    summary_data = ctx["summary_data"]
     title = "Patan Section — Slab & Zone Summary" if is_patan else "UDAAN HUB — Slab & Zone Revenue Summary"
     subtitle = (
         "Filtered Minimal Executive Summary · Slabs, Catering Plates & Revenue"
         if has_filters
-        else "Minimal Executive Summary · Slab Counting & Zone-Wise Revenue"
+        else "Minimal Executive Summary · Paid Registrations, Slab Counting & Zone Revenue"
     )
     pdf_buf = render_multi_section_pdf(
         title=title,
         subtitle=subtitle,
         kpi_cards=summary_data["kpi_cards"],
         sections=[summary_data["slab_section"], summary_data["zone_section"]],
-        records_label=f"Registrations: {len(filtered)}   |   Guests: {summary_data['total_guests']}",
+        records_label=f"Paid Passes: {len(ctx['active_rows'])}   |   Guests: {summary_data['total_guests']}",
         minimal=True,
         colorful_accent=True,
     )
@@ -6676,7 +6741,7 @@ def export_rooms_pdf():
                    r.guest_count, r.payment_status, r.room, r.checked_in, s.name AS slab_name
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
-            WHERE r.payment_status != 'Rejected'
+            WHERE r.payment_status = 'Paid'
             ORDER BY CASE WHEN COALESCE(r.room, '') = '' THEN 1 ELSE 0 END, COALESCE(r.room, ''), r.id
             """
         ).fetchall()
@@ -6985,7 +7050,7 @@ def export_travel_pdf():
                    r.payment_status, r.transport, r.boarded, s.name AS slab_name
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
-            WHERE r.payment_status != 'Rejected'
+            WHERE r.payment_status = 'Paid'
             ORDER BY CASE WHEN COALESCE(r.transport, '') = '' THEN 1 ELSE 0 END, COALESCE(r.transport, ''), r.id
             """
         ).fetchall()
@@ -7033,33 +7098,11 @@ def _build_registrations_excel_sheets(
     couple_tab: str = "Couple Passes",
     summary_prefix: str = "",
 ) -> dict[str, Any]:
-    filtered, has_filters = _query_filtered_registrations_export(section=section)
-    with db_conn() as con:
-        if section == "patan":
-            catalog_rows = [dict(s) for s in con.execute("SELECT id, name, price FROM slabs ORDER BY id").fetchall()]
-        else:
-            catalog_rows = [
-                dict(s)
-                for s in con.execute(f"SELECT id, name, price FROM slabs s WHERE {_MAIN_VISIBLE_SLABS_COND} ORDER BY s.id").fetchall()
-            ]
-    seen_slab_ids = {int(s["id"]) for s in catalog_rows}
-    for r in filtered:
-        sid = int(r["slab_id"])
-        if sid not in seen_slab_ids:
-            seen_slab_ids.add(sid)
-            catalog_rows.append({"id": sid, "name": r["slab"], "price": r["slab_price"]})
-
-    summary_data = _build_slab_and_zone_summary_data(
-        filtered, catalog_rows, section=section, has_filters=has_filters
-    )
-    single_src = sorted(
-        [r for r in filtered if not _is_couple_registration(r)],
-        key=lambda r: (str(r["name"] or "").strip().lower(), int(r["id"] or 0)),
-    )
-    couple_src = sorted(
-        [r for r in filtered if _is_couple_registration(r)],
-        key=lambda r: (str(r["name"] or "").strip().lower(), int(r["id"] or 0)),
-    )
+    ctx = _load_export_context(section)
+    has_filters = ctx["has_filters"]
+    summary_data = ctx["summary_data"]
+    single_src = ctx["single_rows"]
+    couple_src = ctx["couple_rows"]
 
     def _part_totals(part_rows: list[Any], *, default_guests: int = 1) -> tuple[int, int, int]:
         act = [r for r in part_rows if r["payment_status"] != "Rejected"]
@@ -7360,7 +7403,7 @@ def _build_rooms_excel_sheet() -> dict[str, Any]:
                    r.guest_count, r.payment_status, r.room, r.checked_in, s.name AS slab_name
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
-            WHERE r.payment_status != 'Rejected'
+            WHERE r.payment_status = 'Paid'
             ORDER BY CASE WHEN COALESCE(r.room, '') = '' THEN 1 ELSE 0 END, COALESCE(r.room, ''), r.id
             """
         ).fetchall()
@@ -7403,7 +7446,7 @@ def _build_travel_excel_sheet() -> dict[str, Any]:
                    r.payment_status, r.transport, r.boarded, s.name AS slab_name
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
-            WHERE r.payment_status != 'Rejected'
+            WHERE r.payment_status = 'Paid'
             ORDER BY CASE WHEN COALESCE(r.transport, '') = '' THEN 1 ELSE 0 END, COALESCE(r.transport, ''), r.id
             """
         ).fetchall()
@@ -7444,7 +7487,7 @@ def _build_catering_excel_sheet() -> dict[str, Any]:
             SELECT r.*, s.name AS slab_name
             FROM registrations r
             JOIN slabs s ON s.id = r.slab_id
-            WHERE r.payment_status != 'Rejected'
+            WHERE r.payment_status = 'Paid'
             ORDER BY r.id DESC
             """
         ).fetchall()
@@ -7453,13 +7496,11 @@ def _build_catering_excel_sheet() -> dict[str, Any]:
     matrix_lookup = {m["label"]: m.get("cells", {}) for m in breakdowns["matrix"]}
     matrix_rows: list[list[Any]] = []
     tot_all = 0
-    tot_paid = 0
-    tot_pend = 0
     food_totals = [0] * len(food_cols)
     for z in breakdowns["zones"]:
         z_lbl = z["label"]
         f_cells = matrix_lookup.get(z_lbl, {})
-        row_vals: list[Any] = [z_lbl, z["total"], z["paid"], z["pending"]]
+        row_vals: list[Any] = [z_lbl, z["total"]]
         for f_i, f_lbl in enumerate(food_cols):
             cell_obj = f_cells.get(f_lbl, {})
             cnt = int(cell_obj.get("total", 0) or 0) if isinstance(cell_obj, dict) else int(cell_obj or 0)
@@ -7467,16 +7508,14 @@ def _build_catering_excel_sheet() -> dict[str, Any]:
             food_totals[f_i] += cnt
         matrix_rows.append(row_vals)
         tot_all += z["total"]
-        tot_paid += z["paid"]
-        tot_pend += z["pending"]
 
     return {
         "name": "Catering Sheet",
-        "title": "Hotel Catering & Kitchen Plate Matrix",
-        "subtitle": f"Total Meal Plates: {tot_all}  ·  Paid Plates: {tot_paid}  ·  Pending Plates: {tot_pend}",
-        "headers": ["Zone", "Total Plates", "Paid Plates", "Pending Plates", *food_cols],
+        "title": "Hotel Catering & Kitchen Plate Matrix (Paid Guests Only)",
+        "subtitle": f"Verified Paid Plates: {tot_all}  ·  {len(breakdowns['zones'])} Zone(s)",
+        "headers": ["Zone", "Paid Plates", *food_cols],
         "rows": matrix_rows,
-        "totals_row": ["TOTAL", tot_all, tot_paid, tot_pend, *food_totals],
+        "totals_row": ["TOTAL", tot_all, *food_totals],
         "pill_cols": {0},
     }
 
@@ -7911,6 +7950,7 @@ def _build_slab_zone_bundle(ctx: dict[str, Any]) -> dict[str, Any]:
             entry["pend"] += 1
             entry["pend_amt"] += amt
 
+    paid_only = bool(ctx.get("paid_only", True))
     ordered_keys = sorted(combos.keys(), key=lambda k: (slab_order.get(k[0], 999), _zone_sort_key(k[1])))
     matrix_rows: list[list[str]] = []
     tot_p = tot_g = tot_r = tot_j = tot_pd = tot_pn = tot_pa = tot_ua = 0
@@ -7926,34 +7966,63 @@ def _build_slab_zone_bundle(ctx: dict[str, Any]) -> dict[str, Any]:
         tot_pn += d["pend"]
         tot_pa += d["paid_amt"]
         tot_ua += d["pend_amt"]
-        matrix_rows.append([
-            d["slab_name"],
-            d["zone_lbl"],
-            str(p_cnt),
-            str(d["guests"]),
-            str(d["regular"]),
-            str(d["jain"]),
-            f"{d['paid']} Paid / {d['pend']} Pend",
-            f"₹{d['paid_amt']:,}",
-            f"₹{d['pend_amt']:,}",
-            f"₹{t_amt:,}",
-        ])
+        if paid_only:
+            matrix_rows.append([
+                d["slab_name"],
+                d["zone_lbl"],
+                str(p_cnt),
+                str(d["guests"]),
+                str(d["regular"]),
+                str(d["jain"]),
+                f"{d['paid']} Paid",
+                f"₹{d['paid_amt']:,}",
+            ])
+        else:
+            matrix_rows.append([
+                d["slab_name"],
+                d["zone_lbl"],
+                str(p_cnt),
+                str(d["guests"]),
+                str(d["regular"]),
+                str(d["jain"]),
+                f"{d['paid']} Paid / {d['pend']} Pend",
+                f"₹{d['paid_amt']:,}",
+                f"₹{d['pend_amt']:,}",
+                f"₹{t_amt:,}",
+            ])
 
-    matrix_section = {
-        "heading": "Slab × Zone Cross Breakdown Matrix",
-        "subheading": f"{len(ordered_keys)} Active Slab+Zone Group(s)  ·  Total: ₹{tot_pa + tot_ua:,}",
-        "accent": "#8b5cf6",
-        "start_new_page": bool(active_rows),
-        "headers": ["Slab Name", "Zone", "Passes", "Guests", "Regular", "Jain", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
-        "rows": matrix_rows,
-        "totals_row": [
-            "TOTAL", "All Groups", str(tot_p), str(tot_g), str(tot_r), str(tot_j),
-            f"{tot_pd} Paid / {tot_pn} Pend", f"₹{tot_pa:,}", f"₹{tot_ua:,}", f"₹{tot_pa + tot_ua:,}",
-        ],
-        "col_weights": [1.45, 0.95, 0.65, 0.65, 0.68, 0.60, 1.25, 0.98, 0.98, 1.02],
-        "pill_cols": {0, 1, 6},
-        "empty_msg": "No Slab + Zone records match this filter.",
-    }
+    if paid_only:
+        matrix_section = {
+            "heading": "Slab × Zone Cross Breakdown Matrix",
+            "subheading": f"{len(ordered_keys)} Paid Slab+Zone Group(s)  ·  Total: ₹{tot_pa:,}",
+            "accent": "#8b5cf6",
+            "start_new_page": bool(active_rows),
+            "headers": ["Slab Name", "Zone", "Paid Passes", "Guests", "Regular", "Jain", "Status", "Paid Money"],
+            "rows": matrix_rows,
+            "totals_row": [
+                "TOTAL", "Paid Only", str(tot_p), str(tot_g), str(tot_r), str(tot_j),
+                f"{tot_pd} Paid", f"₹{tot_pa:,}",
+            ],
+            "col_weights": [1.55, 1.00, 0.78, 0.72, 0.76, 0.68, 1.08, 1.18],
+            "pill_cols": {0, 1, 6},
+            "empty_msg": "No paid Slab + Zone records match this filter.",
+        }
+    else:
+        matrix_section = {
+            "heading": "Slab × Zone Cross Breakdown Matrix",
+            "subheading": f"{len(ordered_keys)} Active Slab+Zone Group(s)  ·  Total: ₹{tot_pa + tot_ua:,}",
+            "accent": "#8b5cf6",
+            "start_new_page": bool(active_rows),
+            "headers": ["Slab Name", "Zone", "Passes", "Guests", "Regular", "Jain", "Paid / Pending", "Paid Money", "Pending Dues", "Total Money"],
+            "rows": matrix_rows,
+            "totals_row": [
+                "TOTAL", "All Groups", str(tot_p), str(tot_g), str(tot_r), str(tot_j),
+                f"{tot_pd} Paid / {tot_pn} Pend", f"₹{tot_pa:,}", f"₹{tot_ua:,}", f"₹{tot_pa + tot_ua:,}",
+            ],
+            "col_weights": [1.45, 0.95, 0.65, 0.65, 0.68, 0.60, 1.25, 0.98, 0.98, 1.02],
+            "pill_cols": {0, 1, 6},
+            "empty_msg": "No Slab + Zone records match this filter.",
+        }
 
     pdf_sections: list[dict[str, Any]] = [
         ctx["summary_data"]["slab_section"],

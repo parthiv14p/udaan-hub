@@ -21,9 +21,9 @@
       <a class="chip" href="{{ url_for('main.exports_center', section='main', status=status_filter, zone=zone_filter, slab=slab_filter, q=q) }}" aria-pressed="{{ 'true' if section != 'patan' else 'false' }}">Main Hub</a>
       <a class="chip" href="{{ url_for('main.exports_center', section='patan', status=status_filter, zone=zone_filter, slab=slab_filter, q=q) }}" aria-pressed="{{ 'true' if section == 'patan' else 'false' }}">Patan Contingent</a>
       <span style="font-size:12px;font-weight:700;color:var(--muted);margin:0 2px 0 10px">Payment:</span>
-      <a class="chip" href="{{ url_for('main.exports_center', section=section, status='', zone=zone_filter, slab=slab_filter, q=q) }}" aria-pressed="{{ 'true' if not status_filter else 'false' }}">All Active</a>
-      <a class="chip" href="{{ url_for('main.exports_center', section=section, status='Paid', zone=zone_filter, slab=slab_filter, q=q) }}" aria-pressed="{{ 'true' if status_filter == 'Paid' else 'false' }}">Paid Only</a>
-      <a class="chip" href="{{ url_for('main.exports_center', section=section, status='Pending', zone=zone_filter, slab=slab_filter, q=q) }}" aria-pressed="{{ 'true' if status_filter == 'Pending' else 'false' }}">Pending Only</a>
+      <a class="chip" href="{{ url_for('main.exports_center', section=section, status='', zone=zone_filter, slab=slab_filter, q=q) }}" aria-pressed="{{ 'true' if (not status_filter or status_filter|lower == 'paid') else 'false' }}">Paid Only (Default)</a>
+      <a class="chip" href="{{ url_for('main.exports_center', section=section, status='all', zone=zone_filter, slab=slab_filter, q=q) }}" aria-pressed="{{ 'true' if status_filter|lower == 'all' else 'false' }}">Include Unpaid (All)</a>
+      <a class="chip" href="{{ url_for('main.exports_center', section=section, status='Pending', zone=zone_filter, slab=slab_filter, q=q) }}" aria-pressed="{{ 'true' if status_filter|lower == 'pending' else 'false' }}">Unpaid Pending Only</a>
     </div>
 
     <div class="actions-row" style="gap:8px;flex-wrap:wrap">
@@ -50,10 +50,17 @@
   </form>
 
   <div class="actions-row" style="gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px dashed var(--border)">
-    <span class="pill neutral tnum"><strong>{{ stats.total_passes }}</strong>&nbsp;Active Passes</span>
+    {% if not status_filter or status_filter|lower == 'paid' %}
+      <span class="pill paid">Paid Only · Unpaid Excluded</span>
+    {% elif status_filter|lower == 'pending' %}
+      <span class="pill pending">Filtered: Unpaid Pending Only</span>
+    {% else %}
+      <span class="pill neutral">Filtered: Including Pending Dues</span>
+    {% endif %}
+    <span class="pill neutral tnum"><strong>{{ stats.total_passes }}</strong>&nbsp;Counted Passes</span>
     <span class="pill neutral tnum"><strong>{{ stats.single_count }}</strong>&nbsp;Single · <strong>{{ stats.couple_count }}</strong>&nbsp;Couple</span>
     <span class="pill paid tnum"><strong>{{ stats.total_guests }}</strong>&nbsp;Total Guests</span>
-    <span class="pill paid tnum"><strong>{{ stats.total_amount|inr }}</strong>&nbsp;Total Slab Value</span>
+    <span class="pill paid tnum"><strong>{{ stats.total_amount|inr }}</strong>&nbsp;Total Money</span>
     <span class="pill neutral tnum">{{ stats.zones_count }} Zone(s) · {{ stats.slabs_count }} Slab(s)</span>
   </div>
 </div>
